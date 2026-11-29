@@ -192,8 +192,9 @@ class Api {
   }
 
   /// 409 = looks like a duplicate (retry with force), 422 = can't (already in rtorrent).
-  Future<void> addDownload(String source, String lib, String subdir, {bool force = false, bool playlist = false}) =>
-      _req('POST', 'downloads', body: {'source': source, 'lib': lib, 'subdir': subdir, 'force': force, 'playlist': playlist});
+  /// [audio]: YouTube into a music library, "mp3" or "m4a".
+  Future<void> addDownload(String source, String lib, String subdir, {bool force = false, bool playlist = false, String audio = ''}) =>
+      _req('POST', 'downloads', body: {'source': source, 'lib': lib, 'subdir': subdir, 'force': force, 'playlist': playlist, if (audio.isNotEmpty) 'audio': audio});
 
   /// Upload a .torrent file (rtorrent downloads it into the library).
   Future<void> addTorrentFile(String fileName, List<int> bytes, String lib, String subdir, {bool force = false}) async {

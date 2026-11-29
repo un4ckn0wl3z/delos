@@ -1645,6 +1645,7 @@
         <form id="smkv-dlf" class="smkv-dlform">
           <input name="source" placeholder="https://… link, YouTube link / playlist, or magnet:?xt=…" autocomplete="off">
           <label class="smkv-check" id="smkv-ytpl" hidden title="This YouTube link is in a playlist: download every video of it"><input type="checkbox" name="playlist"> Whole playlist</label>
+          <select name="afmt" id="smkv-afmt" hidden title="YouTube into a music library: the audio as M4A (YouTube's AAC as it is) or MP3 (re-encoded, plays everywhere)"><option value="m4a">M4A</option><option value="mp3">MP3</option></select>
           <label class="smkv-tfile" title="Upload .torrent files (you can pick several)"><input type="file" name="file" multiple accept=".torrent,application/x-bittorrent"><span>📎 .torrent</span></label>
           <select name="lib">${libOptions(libs)}</select>
           <input name="subdir" list="smkv-dldirs" placeholder="folder (optional)" autocomplete="off"><datalist id="smkv-dldirs"></datalist>
@@ -1676,10 +1677,16 @@
         f.lib.value = lastLib = id; loadDirs(); drawMine();
       };
       loadDirs();
-      f.source.oninput = () => { // a YouTube video that's part of a playlist: offer the whole playlist
+      try { f.afmt.value = localStorage.getItem('smkv-afmt') || 'm4a'; } catch { /* no storage */ }
+      f.afmt.onchange = () => { try { localStorage.setItem('smkv-afmt', f.afmt.value); } catch { /* no storage */ } };
+      const ytForm = () => { // a YouTube video that's part of a playlist: offer the whole playlist; into music: M4A or MP3
         let u = null; try { u = new URL(f.source.value.trim()); } catch { /* not a URL */ }
-        $('#smkv-ytpl').hidden = !(u && /(^|\.)(youtube\.com|youtu\.be)$/.test(u.hostname) && u.searchParams.get('list') && u.searchParams.get('v'));
+        const yt = !!(u && /(^|\.)(youtube\.com|youtu\.be)$/.test(u.hostname));
+        $('#smkv-ytpl').hidden = !(yt && u.searchParams.get('list') && u.searchParams.get('v'));
+        $('#smkv-afmt').hidden = !(yt && (d.libraries.find((l) => l.id === f.lib.value) || {}).type === 'music');
       };
+      f.source.oninput = ytForm;
+      f.lib.addEventListener('change', ytForm);
       f.file.onchange = () => {
         const n = f.file.files.length;
         f.querySelector('.smkv-tfile span').textContent = n > 1 ? `📎 ${n} files` : n ? '📎 ' + f.file.files[0].name : '📎 .torrent';
@@ -1691,7 +1698,8 @@
         return fetch(new URL('api/downloads/torrent', BASE), { method: 'POST', body: fd, credentials: 'same-origin' });
       };
       const sendLink = (force) => fetch(new URL('api/downloads', BASE), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source: f.source.value.trim(), lib: f.lib.value, subdir: f.subdir.value, force, playlist: !$('#smkv-ytpl').hidden && f.playlist.checked }) });
+        body: JSON.stringify({ source: f.source.value.trim(), lib: f.lib.value, subdir: f.subdir.value, force, playlist: !$('#smkv-ytpl').hidden && f.playlist.checked,
+          audio: $('#smkv-afmt').hidden ? '' : f.afmt.value }) });
       // one download; a duplicate asks first (409 = may download anyway, 422 = can't, e.g. already in rtorrent). false = skipped
       async function addOne(send, label) {
         let r = await send(false);

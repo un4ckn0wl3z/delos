@@ -3,7 +3,7 @@ package main
 // YouTube downloads (videos, music, whole playlists) with yt-dlp.
 //
 // Pasting a YouTube / YouTube Music link into Downloads makes a "youtube" job. Into a music
-// library it saves the audio (m4a, tagged, cover art); into a video library it saves the video
+// library it saves the audio (m4a, or mp3 when asked; tagged, cover art); into a video library it saves the video
 // (≤1080p, mkv). A playlist link (or a video link with "whole playlist" ticked) downloads every
 // entry into a folder named after the playlist; a download archive per folder means running the
 // same playlist again only fetches what's new.
@@ -300,53 +300,10 @@ func (d *Downloads) youtube(ctx context.Context, j *DownloadJob) (int, error) {
 		return 0, err
 	}
 	music := lib.Type == "music"
-	args := []string{"--newline", "--no-colors", "--ignore-errors", "--no-overwrites", "--continue",
-		"--progress", "--no-simulate", "--trim-filenames", "160", "--retries", "5", "--no-mtime",
-		"--replace-in-metadata", "uploader,channel", " - Topic$", "",
-		"--progress-template", "download:SMKVP|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(progress.speed)s",
-		"--print", "before_dl:SMKVI|%(playlist_index|)s|%(n_entries|)s|%(playlist_title|)s|%(title)s",
-		"--print", "after_move:SMKVF|%(id)s|%(filepath)s",
-		"-P", dir, "-P", "temp:" + filepath.Join(dir, ".ytdl-tmp"),
-		"--download-archive", filepath.Join(dir, ".ytdl-archive.txt"),
-	}
-	if j.Playlist {
-		args = append(args, "--yes-playlist")
-	} else {
-		args = append(args, "--no-playlist")
-	}
 	yt.mu.Lock()
 	ver := yt.version
 	yt.mu.Unlock()
-	if js != "" && ver >= "2025.11.12" { // older yt-dlp doesn't know these options
-		args = append(args, "--js-runtimes", js, "--remote-components", "ejs:github")
-	}
-	if ff := d.s.cfg.FFmpeg; strings.ContainsRune(ff, filepath.Separator) {
-		args = append(args, "--ffmpeg-location", ff)
-	}
-	if music {
-		args = append(args, "-f", "bestaudio[ext=m4a]/bestaudio/best", "-x", "--audio-format", "m4a", "--audio-quality", "0",
-			"--embed-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg",
-			"--parse-metadata", "%(artist,creator,uploader|)s:%(meta_artist)s",
-			"--parse-metadata", "%(track,title)s:%(meta_title)s")
-		if j.Playlist {
-			args = append(args,
-				"--parse-metadata", "%(playlist_title|YouTube)s:%(meta_album)s",
-				"--parse-metadata", "%(playlist_index|)s:%(meta_track)s",
-				"-o", "%(playlist_title|Playlist)s/%(playlist_index)03d - %(track,title)s.%(ext)s")
-		} else {
-			args = append(args,
-				"--parse-metadata", "%(album|YouTube)s:%(meta_album)s",
-				"-o", "%(artist,creator,uploader|Unknown)s/%(album|YouTube)s/%(track,title)s.%(ext)s")
-		}
-	} else {
-		args = append(args, "-f", "bv*[height<=?1080]+ba/b", "--merge-output-format", "mkv", "--embed-metadata", "--embed-thumbnail")
-		if j.Playlist {
-			args = append(args, "-o", "%(playlist_title|Playlist)s/%(playlist_index)03d - %(title)s.%(ext)s")
-		} else {
-			args = append(args, "-o", "%(uploader|YouTube)s/%(title)s.%(ext)s")
-		}
-	}
-	args = append(args, "--", j.Source)
+	args := ytArgs(j, dir, music, js, ver, d.s.cfg.FFmpeg)
 
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = append(os.Environ(), "PYTHONUNBUFFERED=1")
@@ -484,4 +441,57 @@ func forgetArchived(dir string, ids []string) {
 		keep = append(keep, l)
 	}
 	os.WriteFile(f, []byte(strings.Join(keep, "\n")+"\n"), 0o644)
+}
+
+// ytArgs: yt-dlp's arguments for job j into dir (music: tagged audio, else video).
+func ytArgs(j *DownloadJob, dir string, music bool, js, ver, ff string) []string {
+	args := []string{"--newline", "--no-colors", "--ignore-errors", "--no-overwrites", "--continue",
+		"--progress", "--no-simulate", "--trim-filenames", "160", "--retries", "5", "--no-mtime",
+		"--replace-in-metadata", "uploader,channel", " - Topic$", "",
+		"--progress-template", "download:SMKVP|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(progress.speed)s",
+		"--print", "before_dl:SMKVI|%(playlist_index|)s|%(n_entries|)s|%(playlist_title|)s|%(title)s",
+		"--print", "after_move:SMKVF|%(id)s|%(filepath)s",
+		"-P", dir, "-P", "temp:" + filepath.Join(dir, ".ytdl-tmp"),
+		"--download-archive", filepath.Join(dir, ".ytdl-archive.txt"),
+	}
+	if j.Playlist {
+		args = append(args, "--yes-playlist")
+	} else {
+		args = append(args, "--no-playlist")
+	}
+	if js != "" && ver >= "2025.11.12" { // older yt-dlp doesn't know these options
+		args = append(args, "--js-runtimes", js, "--remote-components", "ejs:github")
+	}
+	if strings.ContainsRune(ff, filepath.Separator) {
+		args = append(args, "--ffmpeg-location", ff)
+	}
+	if music {
+		if j.Audio == "mp3" { // MP3 for players that want it: the best audio re-encoded, VBR V0 (~245 kb/s)
+			args = append(args, "-f", "bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality", "0")
+		} else { // m4a: YouTube's AAC as it is, no re-encoding
+			args = append(args, "-f", "bestaudio[ext=m4a]/bestaudio/best", "-x", "--audio-format", "m4a", "--audio-quality", "0")
+		}
+		args = append(args, "--embed-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg",
+			"--parse-metadata", "%(artist,creator,uploader|)s:%(meta_artist)s",
+			"--parse-metadata", "%(track,title)s:%(meta_title)s")
+		if j.Playlist {
+			args = append(args,
+				"--parse-metadata", "%(playlist_title|YouTube)s:%(meta_album)s",
+				"--parse-metadata", "%(playlist_index|)s:%(meta_track)s",
+				"-o", "%(playlist_title|Playlist)s/%(playlist_index)03d - %(track,title)s.%(ext)s")
+		} else {
+			args = append(args,
+				"--parse-metadata", "%(album|YouTube)s:%(meta_album)s",
+				"-o", "%(artist,creator,uploader|Unknown)s/%(album|YouTube)s/%(track,title)s.%(ext)s")
+		}
+	} else {
+		args = append(args, "-f", "bv*[height<=?1080]+ba/b", "--merge-output-format", "mkv", "--embed-metadata", "--embed-thumbnail")
+		if j.Playlist {
+			args = append(args, "-o", "%(playlist_title|Playlist)s/%(playlist_index)03d - %(title)s.%(ext)s")
+		} else {
+			args = append(args, "-o", "%(uploader|YouTube)s/%(title)s.%(ext)s")
+		}
+	}
+	args = append(args, "--", j.Source)
+	return args
 }

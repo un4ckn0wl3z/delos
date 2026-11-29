@@ -72,6 +72,10 @@ class Settings {
   /// Where online files are converted: pc | server.
   String get dlnaConvertAt => _p.getString('dlnaConvertAt') ?? 'pc';
   set dlnaConvertAt(String v) => _p.setString('dlnaConvertAt', v);
+  /// YouTube into a music library: "m4a" (as YouTube has it) or "mp3".
+  String get ytAudio => _p.getString('ytAudio') ?? 'm4a';
+  set ytAudio(String v) => _p.setString('ytAudio', v);
+
   /// Play on…: the TVs on this computer's network show up on the phone's device list.
   bool get dlnaCast => _p.getBool('dlnaCast') ?? true;
   set dlnaCast(bool v) => _p.setBool('dlnaCast', v);

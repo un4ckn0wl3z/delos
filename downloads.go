@@ -74,6 +74,7 @@ type DownloadJob struct {
 
 	// youtube (yt-dlp): Items = playlist size, ItemIndex = entry being fetched, Current = its title
 	Playlist  bool     `json:"playlist,omitempty"`
+	Audio     string   `json:"audio,omitempty"` // YouTube into a music library: "mp3", or "" = m4a
 	Items     int      `json:"items,omitempty"`
 	ItemIndex int      `json:"itemIndex,omitempty"`
 	ItemsDone int      `json:"itemsDone,omitempty"`
@@ -747,8 +748,9 @@ func (s *Server) newJob(r *http.Request, kind, source, lib, subdir, name string)
 func (s *Server) handleDownloadAdd(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Source, Lib, Subdir, Name string
-		Force                     bool // download even if it looks like a duplicate
-		Playlist                  bool // YouTube video link: download its whole playlist
+		Force                     bool   // download even if it looks like a duplicate
+		Playlist                  bool   // YouTube video link: download its whole playlist
+		Audio                     string // YouTube into a music library: "mp3" or "m4a" (default)
 	}
 	if !decodeJSON(w, r, &b) {
 		return
@@ -781,6 +783,9 @@ func (s *Server) handleDownloadAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lib, _ := s.libs.Get(j.Lib)
+	if kind == "youtube" && lib.Type == "music" && strings.EqualFold(b.Audio, "mp3") {
+		j.Audio = "mp3"
+	}
 	if kind == "torrent" {
 		var payload any = src
 		var hash, name string

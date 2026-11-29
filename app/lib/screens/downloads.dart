@@ -44,6 +44,7 @@ class _DownloadsViewState extends State<DownloadsView> {
 
   List<Map> get _jobs => List<Map>.from(d?['jobs'] as List? ?? const []);
   List<Map> get _libs => List<Map>.from(d?['libraries'] as List? ?? const []);
+  bool get _musicLib => _libs.any((l) => '${l['id']}' == lib && l['type'] == 'music');
 
   Future<void> _load() async {
     _timer?.cancel();
@@ -124,7 +125,8 @@ class _DownloadsViewState extends State<DownloadsView> {
     }
     setState(() => busy = true);
     try {
-      await _withDupCheck((force) => widget.app.api.addDownload(src, lib!, _sub.text.trim(), force: force, playlist: playlist));
+      final audio = _musicLib ? widget.app.api.settings.ytAudio : '';
+      await _withDupCheck((force) => widget.app.api.addDownload(src, lib!, _sub.text.trim(), force: force, playlist: playlist, audio: audio));
       _src.clear();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Download added')));
       await _load();
@@ -379,6 +381,21 @@ class _DownloadsViewState extends State<DownloadsView> {
             ),
           ),
         ]),
+        if (_musicLib) ...[
+          const SizedBox(height: 10),
+          Row(children: [
+            const Expanded(child: Text('YouTube audio as')),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'm4a', label: Text('M4A'), tooltip: "YouTube's AAC as it is"),
+                ButtonSegment(value: 'mp3', label: Text('MP3'), tooltip: 'Re-encoded, plays everywhere'),
+              ],
+              selected: {widget.app.api.settings.ytAudio},
+              showSelectedIcon: false,
+              onSelectionChanged: (v) => setState(() => widget.app.api.settings.ytAudio = v.first),
+            ),
+          ]),
+        ],
         const SizedBox(height: 10),
         Row(children: [
           Expanded(
