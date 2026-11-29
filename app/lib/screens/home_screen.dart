@@ -827,22 +827,32 @@ class SearchField extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final List<Widget> trailing;
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-        child: Row(children: [
-          Expanded(
-            child: TextField(
-              onChanged: onChanged,
-              decoration: const InputDecoration(
-                hintText: 'Search…',
-                prefixIcon: Icon(Icons.search),
-                isDense: true,
-                border: OutlineInputBorder(),
-              ),
+  Widget build(BuildContext context) {
+    final field = TextField(
+      onChanged: onChanged,
+      decoration: const InputDecoration(
+        hintText: 'Search…',
+        prefixIcon: Icon(Icons.search),
+        isDense: true,
+        border: OutlineInputBorder(),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: LayoutBuilder(builder: (context, c) {
+        // a phone: the search box gets its own row, the dropdown filters go under it
+        // (a lone icon button, like Shuffle, still fits beside it)
+        if (c.maxWidth < 560 && trailing.any((w) => w is DropdownButton)) {
+          return Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [Expanded(child: field), const RawNamesButton()]),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [...(trailing.first is SizedBox ? trailing.skip(1) : trailing)]), // no gap before the first filter
             ),
-          ),
-          ...trailing,
-          const RawNamesButton(),
-        ]),
-      );
+          ]);
+        }
+        return Row(children: [Expanded(child: field), ...trailing, const RawNamesButton()]);
+      }),
+    );
+  }
 }
