@@ -142,6 +142,14 @@ class Api {
       await _req('GET', 'lyrics', q: {'path': path, if (refresh) 'refresh': '1'}) as Map;
   Future<Map> ranking(String period) async => await _req('GET', 'ranking', q: {'period': period}) as Map;
 
+  /// Someone's profile: totals, badges, watching / watched / watchlist cards (or {private: true}).
+  Future<Map> profile(String name) async => await _req('GET', 'profile/${Uri.encodeComponent(name)}') as Map;
+
+  /// My watchlist: {items: [cards], keys: ["lib/m/<id>", "lib/s/<show>"]}.
+  Future<Map> watchlist() async => await _req('GET', 'watchlist') as Map;
+  Future<void> watchlistSet(String lib, {int? movie, String? show, required bool on}) =>
+      _req('POST', 'watchlist', body: {'lib': lib, if (movie != null) 'movie': movie, if (show != null) 'show': show, 'on': on});
+
   Map<String, String> get authHeaders => {if (settings.token != null) 'Authorization': 'Bearer ${settings.token}'};
 
   /// Cover art: a server cover key, or a file already on this device (offline music).

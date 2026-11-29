@@ -7,6 +7,7 @@ import '../trailers.dart';
 import '../util.dart';
 import '../widgets.dart';
 import 'home_screen.dart';
+import 'profile.dart';
 import 'shows.dart' show seriesCards;
 
 class MovieGroup {
@@ -217,7 +218,10 @@ class _MovieScreenState extends State<MovieScreen> {
                   const SizedBox(height: 8),
                   Chips(m?.genres ?? const []),
                   if ((m?.director ?? '').isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Director: ${m!.director}', style: const TextStyle(color: Color(0xFF8B95A5)))),
-                  TrailerButton(app: widget.app, lib: widget.data.info.id, movie: g.key),
+                  Wrap(spacing: 8, children: [
+                    WatchlistButton(app: widget.app, lib: widget.data.info.id, movie: m != null ? int.tryParse(g.key) : null),
+                    TrailerButton(app: widget.app, lib: widget.data.info.id, movie: g.key),
+                  ]),
                 ]),
               ),
             ]),

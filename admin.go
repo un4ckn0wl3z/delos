@@ -172,6 +172,7 @@ func (s *Server) handleAdminDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.progress.Clear(name)
+	s.watchlists.Delete(name)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

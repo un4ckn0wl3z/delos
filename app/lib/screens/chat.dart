@@ -9,6 +9,7 @@ import '../util.dart';
 import '../widgets.dart';
 import 'emoji_picker.dart';
 import 'home_screen.dart';
+import 'profile.dart';
 import 'party_screen.dart';
 import 'ranking.dart';
 import 'requests.dart';
@@ -223,6 +224,19 @@ class ChatView extends StatelessWidget {
                   context, MaterialPageRoute(builder: (_) => app.party!.party != null ? PartyRoomScreen(app: app) : PartyListScreen(app: app))),
             ),
           ListTile(
+            leading: const Icon(Icons.person_outline),
+            title: const Text('My profile'),
+            subtitle: const Text('What you watch, your watchlist — and anyone\'s from the ranking'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProfileScreen(app: app, name: app.api.settings.username))),
+          ),
+          ListTile(
+            leading: const Icon(Icons.star_outline, color: Color(0xFFF3C94C)),
+            title: const Text('Watchlist'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => WatchlistScreen(app: app))),
+          ),
+          ListTile(
             leading: const Icon(Icons.emoji_events_outlined, color: Color(0xFFF5C542)),
             title: const Text('Ranking'),
             subtitle: const Text('Who watched and listened the most · badges'),
@@ -288,7 +302,7 @@ class ChatView extends StatelessWidget {
             value: s.hideActivity,
             onChanged: (v) => s.setHide(v),
             title: const Text("Hide what I'm watching"),
-            subtitle: const Text('Others still see that you are online'),
+            subtitle: const Text('Others still see that you are online; your profile shows only your name'),
           ),
         ]);
       },

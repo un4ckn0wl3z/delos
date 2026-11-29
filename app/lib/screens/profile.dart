@@ -1,0 +1,326 @@
+import 'package:flutter/material.dart';
+
+import '../api.dart';
+import 'chat.dart';
+import 'home_screen.dart';
+import 'movies.dart';
+import 'ranking.dart';
+import 'shows.dart';
+
+/// My watchlist (keys "lib/m/<id>" / "lib/s/<show>"), shared by the buttons and the screens.
+final watchlistKeys = ValueNotifier<Set<String>>({});
+bool _wlLoaded = false;
+
+String _wlKey(String lib, {int? movie, String? show}) => show != null ? '$lib/s/$show' : '$lib/m/$movie';
+
+Future<void> loadWatchlist(Api api, {bool force = false}) async {
+  if (_wlLoaded && !force) return;
+  try {
+    final d = await api.watchlist();
+    watchlistKeys.value = {for (final k in d['keys'] as List? ?? const []) '$k'};
+    _wlLoaded = true;
+  } catch (_) {
+    // older server: no watchlists
+  }
+}
+
+/// ☆ Watchlist / ★ On watchlist, for a film (TMDB id) or a series (key).
+class WatchlistButton extends StatefulWidget {
+  const WatchlistButton({super.key, required this.app, required this.lib, this.movie, this.show});
+  final AppCtx app;
+  final String lib;
+  final int? movie;
+  final String? show;
+  @override
+  State<WatchlistButton> createState() => _WatchlistButtonState();
+}
+
+class _WatchlistButtonState extends State<WatchlistButton> {
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    loadWatchlist(widget.app.api);
+  }
+
+  Future<void> _toggle(bool on) async {
+    setState(() => busy = true);
+    final k = _wlKey(widget.lib, movie: widget.movie, show: widget.show);
+    try {
+      await widget.app.api.watchlistSet(widget.lib, movie: widget.movie, show: widget.show, on: !on);
+      watchlistKeys.value = {...watchlistKeys.value}..removeWhere((x) => x == k);
+      if (!on) watchlistKeys.value = {...watchlistKeys.value, k};
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(on ? 'Removed from your watchlist' : 'Added to your watchlist')));
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.lib == '_legacy' || (widget.movie == null && widget.show == null)) return const SizedBox.shrink();
+    return ValueListenableBuilder<Set<String>>(
+      valueListenable: watchlistKeys,
+      builder: (context, keys, _) {
+        final on = keys.contains(_wlKey(widget.lib, movie: widget.movie, show: widget.show));
+        return Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: OutlinedButton.icon(
+            style: on ? OutlinedButton.styleFrom(foregroundColor: const Color(0xFFF3C94C), side: const BorderSide(color: Color(0xFFD4A72C))) : null,
+            icon: Icon(on ? Icons.star : Icons.star_border, size: 18),
+            label: Text(on ? 'On watchlist' : 'Watchlist'),
+            onPressed: busy ? null : () => _toggle(on),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Opens a profile / watchlist card: the film's or the series' page.
+Future<void> openCard(BuildContext context, AppCtx app, Map c) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final libs = await app.repo.libraries();
+  final info = libs.where((l) => l.id == '${c['lib']}').firstOrNull;
+  if (info == null) {
+    messenger.showSnackBar(const SnackBar(content: Text("You don't have access to that library")));
+    return;
+  }
+  final d = await app.repo.lib(info);
+  if (!context.mounted) return;
+  if (c['kind'] == 'show') {
+    Navigator.push(context, MaterialPageRoute(builder: (_) => ShowScreen(app: app, data: d, show: '${c['show']}')));
+  } else {
+    final movie = (c['movie'] as num?)?.toInt() ?? 0;
+    Navigator.push(context, MaterialPageRoute(builder: (_) => MovieScreen(app: app, data: d, groupKey: movie != 0 ? '$movie' : '${c['path']}')));
+  }
+}
+
+String _ago(int ts) {
+  final s = DateTime.now().millisecondsSinceEpoch / 1000 - ts;
+  if (s < 3600) return '${(s / 60).round().clamp(1, 59)} min ago';
+  if (s < 86400) return '${(s / 3600).round()} h ago';
+  if (s < 86400 * 30) return '${(s / 86400).round()} d ago';
+  final d = DateTime.fromMillisecondsSinceEpoch(ts * 1000);
+  return '${d.day}/${d.month}/${d.year}';
+}
+
+class _Poster extends StatelessWidget {
+  const _Poster(this.app, this.c, {this.when = false});
+  final AppCtx app;
+  final Map c;
+  final bool when;
+  @override
+  Widget build(BuildContext context) {
+    final poster = '${c['poster'] ?? ''}';
+    final pos = (c['pos'] as num?)?.toDouble() ?? 0, dur = (c['duration'] as num?)?.toDouble() ?? 0;
+    final sub = [if ('${c['sub'] ?? ''}'.isNotEmpty) '${c['sub']}', if (when && c['at'] != null) _ago((c['at'] as num).toInt())].join(' · ');
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => openCard(context, app, c),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        AspectRatio(
+          aspectRatio: 2 / 3,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Stack(fit: StackFit.expand, children: [
+              Container(color: const Color(0xFF1D2430)),
+              if (poster.startsWith('http'))
+                Image.network(poster, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox.shrink())
+              else
+                Center(child: Padding(padding: const EdgeInsets.all(8), child: Text('${c['title']}', textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF8B95A5))))),
+              if (pos > 0 && dur > 0)
+                Align(alignment: Alignment.bottomCenter, child: LinearProgressIndicator(value: (pos / dur).clamp(0.0, 1.0), minHeight: 4)),
+            ]),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text('${c['title']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+        if (sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Color(0xFF8B95A5))),
+      ]),
+    );
+  }
+}
+
+Widget _row(AppCtx app, List list, {bool when = false}) => SizedBox(
+      height: 250,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        itemCount: list.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 12),
+        itemBuilder: (_, i) => SizedBox(width: 130, child: _Poster(app, list[i] as Map, when: when)),
+      ),
+    );
+
+Widget _grid(AppCtx app, List list, {bool when = false}) => GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 150, childAspectRatio: 0.52, crossAxisSpacing: 12, mainAxisSpacing: 12),
+      itemCount: list.length,
+      itemBuilder: (_, i) => _Poster(app, list[i] as Map, when: when),
+    );
+
+/// Someone's profile: what they're watching, what they've watched, their watchlist.
+class ProfileScreen extends StatefulWidget {
+  const ProfileScreen({super.key, required this.app, required this.name});
+  final AppCtx app;
+  final String name;
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  Map? p;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await widget.app.api.profile(widget.name);
+      if (!mounted) return;
+      setState(() => p = r);
+      if (r['me'] == true) {
+        watchlistKeys.value = {for (final c in r['watchlist'] as List? ?? const []) _wlKey('${c['lib']}', movie: (c['movie'] as num?)?.toInt(), show: c['show'] == null ? null : '${c['show']}')};
+      }
+    } on ApiException catch (e) {
+      if (mounted) setState(() => error = e.message);
+    }
+  }
+
+  Widget _head(String t, int n) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 10),
+        child: Text(n > 0 ? '$t  ·  $n' : t, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+      );
+
+  Widget _empty(String t) => Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text(t, style: const TextStyle(color: Color(0xFF8B95A5))));
+
+  @override
+  Widget build(BuildContext context) {
+    final p = this.p;
+    final s = widget.app.social;
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.name)),
+      body: error != null
+          ? Center(child: Text(error!))
+          : p == null
+              ? const Center(child: CircularProgressIndicator())
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                      child: Row(children: [
+                        if (s != null) UserAvatar(s, widget.name, radius: 36) else CircleAvatar(radius: 36, child: Text(widget.name[0].toUpperCase())),
+                        const SizedBox(width: 16),
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Row(children: [
+                              Flexible(child: Text(widget.name, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis)),
+                              if (p['admin'] == true) const Padding(padding: EdgeInsets.only(left: 8), child: Text('admin', style: TextStyle(color: Color(0xFF8B95A5)))),
+                            ]),
+                            if (p['private'] != true) ...[
+                              BadgeIcons(List<Map>.from(p['badges'] as List? ?? const []), size: 18),
+                              const SizedBox(height: 4),
+                              Text(
+                                [
+                                  '🎬 ${fmtHours(((p['totals'] as Map?)?['video'] as num?) ?? 0)}',
+                                  '${(p['counts'] as Map?)?['films'] ?? 0} films',
+                                  '${(p['counts'] as Map?)?['episodes'] ?? 0} episodes',
+                                  '🎵 ${fmtHours(((p['totals'] as Map?)?['music'] as num?) ?? 0)}',
+                                  if (((p['streak'] as num?) ?? 0) > 0) '🔥 ${p['streak']} days',
+                                ].join(' · '),
+                                style: const TextStyle(color: Color(0xFF9AA3B2)),
+                              ),
+                            ],
+                          ]),
+                        ),
+                      ]),
+                    ),
+                    if (p['private'] == true)
+                      Padding(padding: const EdgeInsets.all(24), child: Text('🔒 ${widget.name} keeps what they watch private.', style: const TextStyle(color: Color(0xFF8B95A5))))
+                    else ...[
+                      _head('▶ Watching now', (p['watching'] as List).length),
+                      if ((p['watching'] as List).isEmpty) _empty('Nothing started.') else _row(widget.app, p['watching'] as List, when: true),
+                      _head('⭐ Watchlist', (p['watchlist'] as List).length),
+                      if ((p['watchlist'] as List).isEmpty)
+                        _empty(p['me'] == true ? 'Add films and series with ☆ Watchlist on their page.' : 'Empty.')
+                      else
+                        _row(widget.app, p['watchlist'] as List),
+                      _head('✓ Watched', (p['watched'] as List).length),
+                      if ((p['watched'] as List).isEmpty) _empty('Nothing watched to the end yet.') else _grid(widget.app, p['watched'] as List, when: true),
+                      if (p['me'] == true)
+                        const Padding(
+                          padding: EdgeInsets.fromLTRB(16, 24, 16, 0),
+                          child: Text(
+                              "Everyone on this server can see this page (titles in libraries they can't open are left out). "
+                              "To keep it private, turn on “Hide what I'm watching” at the bottom of Chat.",
+                              style: TextStyle(fontSize: 12, color: Color(0xFF8B95A5))),
+                        ),
+                    ],
+                  ]),
+                ),
+    );
+  }
+}
+
+/// My watchlist.
+class WatchlistScreen extends StatefulWidget {
+  const WatchlistScreen({super.key, required this.app});
+  final AppCtx app;
+  @override
+  State<WatchlistScreen> createState() => _WatchlistScreenState();
+}
+
+class _WatchlistScreenState extends State<WatchlistScreen> {
+  List? items;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    watchlistKeys.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    watchlistKeys.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() => _load();
+
+  Future<void> _load() async {
+    try {
+      final d = await widget.app.api.watchlist();
+      if (mounted) setState(() => items = d['items'] as List? ?? const []);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => error = e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Watchlist')),
+        body: error != null
+            ? Center(child: Text(error!))
+            : items == null
+                ? const Center(child: CircularProgressIndicator())
+                : items!.isEmpty
+                    ? const Center(
+                        child: Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text('Nothing yet — open a film or a series and press ☆ Watchlist.', textAlign: TextAlign.center)))
+                    : RefreshIndicator(onRefresh: _load, child: ListView(padding: const EdgeInsets.only(top: 16, bottom: 32), children: [_grid(widget.app, items!)])),
+      );
+}

@@ -40,6 +40,7 @@
 | ⬇️ | **Downloads** from http, torrents (rtorrent) and YouTube straight into a library, with duplicate checks. |
 | 📲 | **Apps for Android, iOS, Windows, macOS, Linux** (mpv inside), offline downloads and your own folders. |
 | 🎉 | **Watch party, chat & ranking** — watch together in sync, see what friends play, badges. |
+| 👤 | **Profiles & watchlists** — anyone's page shows what they're watching, what they've watched and what they want to watch. |
 | 📱 | **Remote control** — your phone drives Delos on the PC / TV, over the internet — and any DLNA TV at home through the desktop app (**Play on… → TV**). |
 | 📺 | **DLNA for TVs** from the desktop app, with on-the-fly audio conversion and TV copies. |
 | 🛡️ | **Multi-user** with roles, per-library access, limits, announcements and a full admin dashboard. |
@@ -379,6 +380,20 @@ Everyone sees their own roles on the card under *Delos* in the web app, in Chats
 
 
 🏆 *Ranking* (web sidebar; app: Chat → Ranking) shows who watched and listened the most this week / month / year / ever, with badges for hours, finished titles, songs, streaks and this month's top watcher / listener. Only time actually playing counts. People who hide their activity aren't ranked.
+
+</details>
+
+<details>
+<summary><strong>👤 Profiles & watchlists</strong></summary>
+
+Everyone has a profile (web: 👤 *My profile* in the sidebar, or click a name on the ranking — `#/u/<name>`; app: Chat → *My profile*, or tap someone on the ranking):
+
+- **Watching now** — films and series started in the last 60 days (one card per series, at the episode they're on).
+- **Watched** — everything watched to the end (90 %), newest first; a series is one card ("12 episodes").
+- **⭐ Watchlist** — films and series they want to watch. Add / remove with **☆ Watchlist** on a film's or a series' page; yours is also under ⭐ *Watchlist* in the sidebar (app: Chat → Watchlist).
+- Hours watched and listened, finished films and episodes, streak and badges.
+
+Anyone signed in can open anyone's profile. Titles from libraries the viewer can't open (someone's private library, a library their role doesn't include) are left out. **Hide what I'm watching** (Chat) makes your profile show only your name — the same switch that keeps you off the ranking and hides what you're playing.
 
 </details>
 

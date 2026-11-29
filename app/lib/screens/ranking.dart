@@ -4,6 +4,7 @@ import '../social.dart';
 import '../widgets.dart';
 import 'chat.dart';
 import 'home_screen.dart';
+import 'profile.dart';
 
 /// Little emoji row for ranking badges (tooltip = name and how it was earned).
 class BadgeIcons extends StatelessWidget {
@@ -73,6 +74,7 @@ class _RankingScreenState extends State<RankingScreen> {
           final name = '${x['user']}';
           return ListTile(
             selected: name == me,
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ProfileScreen(app: widget.app, name: name))),
             leading: SizedBox(
               width: 70,
               child: Row(children: [

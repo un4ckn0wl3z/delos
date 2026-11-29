@@ -229,6 +229,7 @@
 
     // ------------------------------------------------------------ browse: data
     const BR = { libs: [], data: {}, me: null, ctx: null };
+    const WL = { keys: new Set(), loaded: null }; // my watchlist (keys "lib/m/<id>" / "lib/s/<show>")
     const coverUrl = (key) => key ? new URL('api/cover/' + key, BASE).href : '';
     const rawUrl = (path) => { const u = new URL('api/raw', BASE); u.searchParams.set('path', path); return u.href; };
     const libType = (id) => (BR.libs.find((l) => l.id === id) || {}).type;
@@ -274,7 +275,7 @@
     const canDownload = () => !!(BR.me && (BR.me.admin || BR.me.downloader));
     const feat = (k) => !BR.me || !BR.me.features || BR.me.features[k] !== false; // older servers: everything on
     function modeOf(h) {
-      if (/^#\/(downloads|ranking|party)/.test(h)) return BR.mode;
+      if (/^#\/(downloads|ranking|party|u\/|watchlist)/.test(h)) return BR.mode;
       if (/^#\/(music|album|artist|playlist)(\/|$)/.test(h)) return 'music';
       const m = h.match(/^#\/lib\/([^/]+)/);
       if (m && libType(decodeURIComponent(m[1])) === 'music') return 'music';
@@ -321,6 +322,7 @@
         if (ml.length > 1 || ml.some((l) => l.owner)) html += '<div class="smkv-navh">Libraries</div>' + libGroups(ml);
       }
       html += `<div class="smkv-navsep"></div>` + a('#/party', '🎉 Party', cur.startsWith('#/party')) + a('#/ranking', '🏆 Ranking', cur.startsWith('#/ranking'));
+      if (BR.me) html += a('#/watchlist', '⭐ Watchlist', cur.startsWith('#/watchlist'), WL.keys.size || '') + a('#/u/' + encodeURIComponent(BR.me.user), '👤 My profile', cur === '#/u/' + encodeURIComponent(BR.me.user));
       if (feat('requests') && BR.me) html += a('#/requests', '🙋 Requests', cur.startsWith('#/requests'), BR.rqOpen || '');
       if (canDownload()) html += a('#/downloads', '⬇ Downloads', cur.startsWith('#/downloads'));
       $('#smkv-nav').innerHTML = html;
@@ -380,6 +382,8 @@
         }
         if (parts[0] === 'downloads') return await downloadsView();
         if (parts[0] === 'ranking') return await rankingView(parts[1] || 'month');
+        if (parts[0] === 'u') return await profileView(parts[1] || BR.me.user);
+        if (parts[0] === 'watchlist') return await watchlistView();
         if (parts[0] === 'requests') return await requestsView();
         if (parts[0] === 'party') return await partyView();
         if (parts[0] === 'lib') {
@@ -703,7 +707,7 @@
             <div class="smkv-facts">${[m?.year || items[0].year, m?.runtime ? m.runtime + ' min' : '', m?.rating ? '★ ' + m.rating.toFixed(1) : ''].filter(Boolean).map(esc).join(' · ')}</div>
             <div class="smkv-chips">${(m?.genres || []).map((g) => `<a href="#/lib/${encodeURIComponent(lib)}/${encodeURIComponent(g)}">${esc(g)}</a>`).join('')}</div>
             ${m?.director ? `<div class="smkv-dim2">Director: ${esc(m.director)}</div>` : ''}
-            <div class="smkv-trlslot"></div>
+            <div class="smkv-dbtns"><span class="smkv-wlslot"></span><span class="smkv-wlslot"></span><span class="smkv-trlslot"></span></div>
           </div>
         </div>
         ${m?.overview ? `<p class="smkv-ov">${esc(m.overview)}</p>` : ''}
@@ -719,6 +723,7 @@
         ${canEditLib(lib) && lib !== '_legacy' ? `<div class="smkv-admin-row">${m && m.id > 0 ? `TMDB #${m.id}` : m ? 'Edited manually' : 'Not matched'} · <a href="#" class="smkv-fix">✎ Edit / fix match…</a></div>` : ''}`,
         (root, close) => {
           trailerButton(root.querySelector('.smkv-trlslot'), { lib, movie: String(key) }, t);
+          if (m && /^-?\d+$/.test(String(key))) wlButton(root.querySelector('.smkv-wlslot'), { lib, movie: +key });
           root.querySelectorAll('.smkv-file').forEach((row) => {
             row.querySelector('.smkv-play').onclick = () => { close(); playVideo(row.dataset.p); };
             const r = row.querySelector('.smkv-restart');
@@ -937,6 +942,7 @@
         const n = view.querySelector('#smkv-next');
         if (n) n.onclick = () => playVideo(next.path);
         trailerButton(view.querySelector('.smkv-trlslot'), { lib, show: key }, sh.title);
+        wlButton(view.querySelector('.smkv-wlslot'), { lib, show: key });
         const fix = view.querySelector('.smkv-fix');
         if (fix) fix.onclick = (ev) => {
           ev.preventDefault();
@@ -1368,6 +1374,77 @@
       if (Date.now() - LY.userScroll > 4000) sc.scrollTo({ top: cur.offsetTop - sc.clientHeight / 2 + cur.clientHeight / 2, behavior: force ? 'auto' : 'smooth' });
     }
 
+
+    // ------------------------------------------------------------ watchlist + profiles
+    const wlKey = (q) => q.show ? `${q.lib}/s/${q.show}` : `${q.lib}/m/${q.movie}`;
+    function wlLoad(force) {
+      if (!BR.me) return Promise.resolve();
+      if (!WL.loaded || force) WL.loaded = api('watchlist').then((d) => { WL.keys = new Set(d.keys); renderNav(); return d; }).catch(() => null);
+      return WL.loaded;
+    }
+    async function wlButton(slot, q) {
+      if (!slot || q.lib === '_legacy') return;
+      await wlLoad();
+      if (!slot.isConnected) return;
+      const draw = () => {
+        const on = WL.keys.has(wlKey(q));
+        slot.innerHTML = `<button class="smkv-wlbtn${on ? ' on' : ''}" title="${on ? 'Remove from your watchlist' : 'Add to your watchlist (others see it on your profile)'}">${on ? '★ On watchlist' : '☆ Watchlist'}</button>`;
+        slot.firstChild.onclick = async () => {
+          const want = !WL.keys.has(wlKey(q));
+          try { await apiPost('watchlist', { ...q, on: want }); } catch (e) { toast(e.message); return; }
+          want ? WL.keys.add(wlKey(q)) : WL.keys.delete(wlKey(q));
+          WL.loaded = null; draw(); renderNav();
+          toast(want ? 'Added to your watchlist' : 'Removed from your watchlist');
+        };
+      };
+      draw();
+    }
+    // a card on a profile / the watchlist → its page
+    function openCard(c) {
+      if (c.kind === 'show') location.hash = `#/show/${encodeURIComponent(c.lib)}/${encodeURIComponent(c.show)}`;
+      else movieDetail(c.lib, c.movie ? String(c.movie) : c.path);
+    }
+    const cardRow = (list, opts = {}) => list.map((c, i) => posterCard({ key: String(i), title: c.title, img: c.poster || '',
+      sub: [c.sub, opts.when && c.at ? ago(c.at) : ''].filter(Boolean).join(' · '), bar: c.pos ? progressBar({ pos: c.pos, duration: c.duration }) : '' })).join('');
+    function bindCardList(root, list) {
+      root.querySelectorAll('.smkv-card').forEach((el) => el.onclick = () => openCard(list[+el.dataset.k]));
+    }
+    async function profileView(name) {
+      setToolbar('', null);
+      toolbar.querySelector('#smkv-q').style.display = 'none'; $('#smkv-rawbtn').hidden = true;
+      const p = await api('profile/' + encodeURIComponent(name));
+      const head = `<div class="smkv-prof">${avatarHtml(p.user, 76)}<div><h2>${esc(p.user)}${p.admin ? ' <span class="smkv-dim2" style="font-size:13px;font-weight:400">admin</span>' : ''}</h2>
+        ${p.private ? '' : `${badgeIcons(p.badges)}<div class="smkv-dim2">${[
+          `🎬 ${fmtHrs((p.totals || {}).video || 0)}`, `${(p.counts || {}).films || 0} films`, `${(p.counts || {}).episodes || 0} episodes`,
+          `🎵 ${fmtHrs((p.totals || {}).music || 0)}`, p.streak ? `🔥 ${p.streak}-day streak` : '', p.since ? 'since ' + new Date(p.since).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : ''].filter(Boolean).join(' · ')}</div>`}
+        </div></div>`;
+      if (p.private) {
+        view.innerHTML = head + `<div class="smkv-dim" style="margin-top:18px">🔒 ${esc(p.user)} keeps what they watch private.</div>`;
+        return;
+      }
+      const sec = (title, list, empty, opts) => `<h3 class="smkv-h">${title} <span class="smkv-dim2">${list.length || ''}</span></h3>` + (list.length
+        ? `<div class="${opts && opts.grid ? 'smkv-grid' : 'smkv-row'}" data-sec="${title}">${cardRow(list, opts)}</div>` : `<div class="smkv-dim2">${empty}</div>`);
+      view.innerHTML = head
+        + sec('▶ Watching now', p.watching, p.me ? 'Nothing started.' : 'Nothing started.', { when: true })
+        + sec('⭐ Watchlist', p.watchlist, p.me ? 'Add films and series with ☆ Watchlist on their page.' : 'Empty.', {})
+        + sec('✓ Watched', p.watched, 'Nothing watched to the end yet.', { grid: true, when: true })
+        + (p.me ? `<div class="smkv-dim2" style="margin-top:18px">Everyone signed in to this server can see this page (titles in libraries they can't open are left out).
+            To keep it private, turn on <i>Hide what I'm watching from others</i> in 💬 Chat.</div>` : '');
+      const lists = { '▶ Watching now': p.watching, '⭐ Watchlist': p.watchlist, '✓ Watched': p.watched };
+      view.querySelectorAll('[data-sec]').forEach((el) => bindCardList(el, lists[el.dataset.sec]));
+      if (p.me) { WL.keys = new Set(p.watchlist.map((c) => wlKey(c))); renderNav(); }
+    }
+    async function watchlistView() {
+      setToolbar('', null);
+      toolbar.querySelector('#smkv-q').style.display = 'none'; $('#smkv-rawbtn').hidden = true;
+      const d = await wlLoad(true);
+      if (!d) throw new Error("couldn't load your watchlist");
+      view.innerHTML = `<h2 class="smkv-pageh">⭐ Watchlist</h2>` + (d.items.length
+        ? `<div class="smkv-grid" id="smkv-wl">${cardRow(d.items)}</div>`
+        : '<div class="smkv-dim">Nothing yet — open a film or a series and press ☆ Watchlist.</div>');
+      const g = $('#smkv-wl'); if (g) bindCardList(g, d.items);
+    }
+
     // ------------------------------------------------------------ ranking
     const badgeIcons = (list, max) => (list || []).length ? `<span class="smkv-badges">${list.slice(0, max || 99).map((b) => `<i title="${esc(b.name + ' — ' + b.desc)}">${esc(b.icon)}</i>`).join('')}</span>` : '';
     const fmtHrs = (sec) => sec >= 3600 ? `${(sec / 3600).toFixed(sec >= 36000 ? 0 : 1)} h` : `${Math.max(1, Math.round(sec / 60))} min`;
@@ -1384,7 +1461,7 @@
           const v = kind === 'video' ? x.video : x.music;
           return `<div class="smkv-rank${x.user === BR.me.user ? ' me' : ''}">
             <span class="smkv-rkm">${medal(i)}</span>${avatarHtml(x.user, 30)}
-            <div class="smkv-rkb"><div><b>${esc(x.user)}</b>${badgeIcons(r.badges[x.user])}</div>
+            <div class="smkv-rkb"><div><a class="smkv-ulink" href="#/u/${encodeURIComponent(x.user)}"><b>${esc(x.user)}</b></a>${badgeIcons(r.badges[x.user])}</div>
               <div class="smkv-rkbar"><i style="width:${(v / top * 100).toFixed(1)}%"></i></div></div>
             <div class="smkv-rkv"><b>${fmtHrs(v)}</b><span class="smkv-dim2">${kind === 'video' ? `${x.titles} finished` : `${x.songs} songs`}</span></div></div>`;
         }).join('');
@@ -2238,7 +2315,8 @@
       c.innerHTML = `<div class="smkv-ch"><b>Chats</b><span class="smkv-sp"></span><button id="smkv-newgroup">＋ Group</button><button class="smkv-x">✕</button></div>
         <div class="smkv-me">${avatarHtml(BR.me.user, 40)}<div style="flex:1;min-width:0"><b>${esc(BR.me.user)}</b>${adminBadge(BR.me.user)}<div class="smkv-roles">${(BR.me.roles || []).map((r) => `<span class="smkv-role ${r.id === 'guest' ? 'guest' : ''}">${r.id === 'guest' ? '' : '🏷 '}${esc(r.name)}</span>`).join('')}</div>
           <div><button class="smkv-link" id="smkv-avset">Change picture</button>${BR.me.avatar ? ' · <button class="smkv-link" id="smkv-avdel">Remove</button>' : ''}</div></div></div>
-        <label class="smkv-check smkv-priv"><input type="checkbox" id="smkv-hideact" ${SO.hide ? 'checked' : ''}> Hide what I'm watching from others</label>
+        <label class="smkv-check smkv-priv" title="Others still see that you are online; your profile shows only your name"><input type="checkbox" id="smkv-hideact" ${SO.hide ? 'checked' : ''}> Hide what I'm watching from others</label>
+        <a class="smkv-link" href="#/u/${encodeURIComponent(BR.me.user)}" style="display:inline-block;margin:0 0 8px 2px">👤 My profile</a>
         <div class="smkv-convs">${SO.convs.length ? SO.convs.map((v) => `<div class="smkv-conv" data-id="${esc(v.id)}">
           ${v.kind === 'group' ? '<div class="smkv-av">👥</div>' : avatarHtml(v.title, 36, (SO.people.find((x) => x.name === v.title) || {}).online || false)}
           <div class="smkv-cm"><b>${esc(v.title)}${v.kind === 'group' ? '' : adminBadge(v.title)}</b><span class="smkv-dim2">${v.last ? esc((v.last.sys ? '' : v.last.from + ': ') + msgPreview(v.last)) : 'No messages yet'}</span></div>
@@ -3858,6 +3936,7 @@
         BR.me = await api('me');
         $('#smkv-admin').hidden = !BR.me.admin;
         rqCount();
+        wlLoad();
         $('#smkv-side header b').title = `Signed in as ${BR.me.user} · server ${BR.me.version || '?'}`;
         const ver = $('#smkv-ver'), v = BR.me.version || '';
         ver.textContent = v ? (/^\d/.test(v) ? 'v' + v : v) : '';
@@ -4425,6 +4504,12 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 .smkv-trllist button{flex:none;background:#151920;border:1px solid #2a313c;color:#aab3c0;border-radius:8px;padding:6px 10px;font:inherit;font-size:12.5px;cursor:pointer;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .smkv-trllist button.on{border-color:#3b6fd6;color:#fff;background:#1b2a45}
 .smkv-trlslot:empty{display:none}
+.smkv-dbtns{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}.smkv-dbtns:has(span:empty + span:empty){display:none}
+.smkv-dhead .smkv-dbtns .smkv-trlslot{margin-top:0}.smkv-wlslot:empty{display:none}
+.smkv-wlbtn{background:#1d2430;border:1px solid #2f3746;color:#e6e9ee;border-radius:8px;padding:7px 12px;cursor:pointer;font:inherit}
+.smkv-wlbtn.on{border-color:#d4a72c;color:#f3c94c}.smkv-wlbtn:hover{border-color:#4a9eff}
+.smkv-prof{display:flex;gap:18px;align-items:center;margin:6px 0 10px}.smkv-prof h2{margin:0 0 4px}.smkv-prof .smkv-badges{font-size:20px}
+.smkv-ulink{color:inherit;text-decoration:none}.smkv-ulink:hover{text-decoration:underline}
 .smkv-dhead .smkv-trlslot{margin-top:10px}
 .smkv-trlbtn{display:inline-flex;align-items:center;gap:6px}
 .smkv-trlbtn small{background:#2a313c;border-radius:9px;padding:0 6px;font-size:11px}
