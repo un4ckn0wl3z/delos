@@ -1413,7 +1413,11 @@
       setToolbar('', null);
       toolbar.querySelector('#smkv-q').style.display = 'none'; $('#smkv-rawbtn').hidden = true;
       const p = await api('profile/' + encodeURIComponent(name));
-      const head = `<div class="smkv-prof">${avatarHtml(p.user, 76)}<div><h2>${esc(p.user)}${p.admin ? ' <span class="smkv-dim2" style="font-size:13px;font-weight:400">admin</span>' : ''}</h2>
+      const av = p.me
+        ? `<div class="smkv-profav"><button class="smkv-profpic" title="Change your picture">${avatarHtml(p.user, 76)}<i>📷</i></button>
+            <div><button class="smkv-link" id="smkv-pavset">Change picture</button>${BR.me.avatar ? `<br><button class="smkv-link" id="smkv-pavdel">Remove</button>` : ''}</div></div>`
+        : avatarHtml(p.user, 76);
+      const head = `<div class="smkv-prof">${av}<div><h2>${esc(p.user)}${p.admin ? ' <span class="smkv-dim2" style="font-size:13px;font-weight:400">admin</span>' : ''}</h2>
         ${p.private ? '' : `${badgeIcons(p.badges)}<div class="smkv-dim2">${[
           `🎬 ${fmtHrs((p.totals || {}).video || 0)}`, `${(p.counts || {}).films || 0} films`, `${(p.counts || {}).episodes || 0} episodes`,
           `🎵 ${fmtHrs((p.totals || {}).music || 0)}`, p.streak ? `🔥 ${p.streak}-day streak` : '', p.since ? 'since ' + new Date(p.since).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : ''].filter(Boolean).join(' · ')}</div>`}
@@ -1430,6 +1434,12 @@
         + sec('✓ Watched', p.watched, 'Nothing watched to the end yet.', { grid: true, when: true })
         + (p.me ? `<div class="smkv-dim2" style="margin-top:18px">Everyone signed in to this server can see this page (titles in libraries they can't open are left out).
             To keep it private, turn on <i>Hide what I'm watching from others</i> in 💬 Chat.</div>` : '');
+      if (p.me) {
+        const again = () => profileView(name);
+        view.querySelector('.smkv-profpic').onclick = () => changeAvatar(again);
+        $('#smkv-pavset').onclick = () => changeAvatar(again);
+        const del = $('#smkv-pavdel'); if (del) del.onclick = () => removeAvatar(again);
+      }
       const lists = { '▶ Watching now': p.watching, '⭐ Watchlist': p.watchlist, '✓ Watched': p.watched };
       view.querySelectorAll('[data-sec]').forEach((el) => bindCardList(el, lists[el.dataset.sec]));
       if (p.me) { WL.keys = new Set(p.watchlist.map((c) => wlKey(c))); renderNav(); }
@@ -2201,7 +2211,7 @@
       el.title = `Signed in as ${BR.me.user}`;
       el.onclick = () => toggleChat(true);
     }
-    async function changeAvatar() {
+    async function changeAvatar(done) {
       const inp = document.createElement('input');
       inp.type = 'file'; inp.accept = 'image/jpeg,image/png,image/gif';
       inp.onchange = async () => {
@@ -2216,16 +2226,18 @@
           BR.me.avatar = j.avatar; toast('Profile picture updated');
           const me = SO.people.find((x) => x.name === BR.me.user); if (me) me.avatar = j.avatar;
           drawPeople(); if (!SO.open) drawConvs(); else drawMsgs();
+          if (typeof done === 'function') done();
         } catch (x) { toast(x.message, 5000); }
       };
       inp.click();
     }
-    async function removeAvatar() {
+    async function removeAvatar(done) {
       try {
         const r = await fetch(new URL('api/me/avatar', BASE), { method: 'DELETE', credentials: 'same-origin' });
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
         BR.me.avatar = 0; const me = SO.people.find((x) => x.name === BR.me.user); if (me) me.avatar = 0;
         drawPeople(); if (!SO.open) drawConvs();
+        if (typeof done === 'function') done();
       } catch (x) { toast(x.message); }
     }
     function drawPeople() {
@@ -4509,6 +4521,12 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 .smkv-wlbtn{background:#1d2430;border:1px solid #2f3746;color:#e6e9ee;border-radius:8px;padding:7px 12px;cursor:pointer;font:inherit}
 .smkv-wlbtn.on{border-color:#d4a72c;color:#f3c94c}.smkv-wlbtn:hover{border-color:#4a9eff}
 .smkv-prof{display:flex;gap:18px;align-items:center;margin:6px 0 10px}.smkv-prof h2{margin:0 0 4px}.smkv-prof .smkv-badges{font-size:20px}
+.smkv-profav{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12.5px;text-align:center}
+.smkv-prof .smkv-profpic{position:relative;background:none!important;border:0!important;padding:0!important;cursor:pointer;border-radius:50%;box-shadow:none!important}
+.smkv-profav .smkv-link{background:none!important;border:0!important;padding:1px 2px!important;color:#7cc4ff!important;cursor:pointer;font:inherit;font-size:12.5px;min-width:0!important}
+.smkv-profav .smkv-link:hover{text-decoration:underline}
+.smkv-profpic i{position:absolute;right:-2px;bottom:-2px;width:26px;height:26px;border-radius:50%;background:#1d2430;border:1px solid #2f3746;display:grid;place-items:center;font-style:normal;font-size:13px}
+.smkv-profpic:hover .smkv-pav{outline:2px solid #4a9eff;outline-offset:2px}
 .smkv-ulink{color:inherit;text-decoration:none}.smkv-ulink:hover{text-decoration:underline}
 .smkv-dhead .smkv-trlslot{margin-top:10px}
 .smkv-trlbtn{display:inline-flex;align-items:center;gap:6px}

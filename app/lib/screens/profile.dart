@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
@@ -177,6 +178,95 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   Map? p;
   String? error;
+  bool _avBusy = false;
+
+  int get _avatar => widget.app.social?.avatarOf(widget.name) ?? 0;
+
+  Future<void> _pickAvatar() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final r = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['jpg', 'jpeg', 'png', 'gif'], withData: true);
+    final f = r?.files.firstOrNull;
+    if (f == null || f.bytes == null) return;
+    if (f.size > 10 * 1024 * 1024) {
+      messenger.showSnackBar(const SnackBar(content: Text('Pictures can be up to 10 MB')));
+      return;
+    }
+    setState(() => _avBusy = true);
+    try {
+      final v = await widget.app.api.uploadAvatar(f.bytes!, f.name);
+      widget.app.social?.setMyAvatar(v);
+      messenger.showSnackBar(const SnackBar(content: Text('Profile picture updated')));
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _avBusy = false);
+    }
+  }
+
+  Future<void> _removeAvatar() async {
+    setState(() => _avBusy = true);
+    try {
+      await widget.app.api.deleteAvatar();
+      widget.app.social?.setMyAvatar(0);
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _avBusy = false);
+    }
+  }
+
+  void _avatarMenu() {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.photo_library_outlined),
+            title: Text(_avatar > 0 ? 'Change picture' : 'Add a picture'),
+            onTap: () {
+              Navigator.pop(ctx);
+              _pickAvatar();
+            },
+          ),
+          if (_avatar > 0)
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Remove picture'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _removeAvatar();
+              },
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _avatarWidget() {
+    final s = widget.app.social;
+    final av = s != null ? UserAvatar(s, widget.name, radius: 36) : CircleAvatar(radius: 36, child: Text(widget.name[0].toUpperCase()));
+    if (p?['me'] != true) return av;
+    return Tooltip(
+      message: 'Change your picture',
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: _avBusy ? null : _avatarMenu,
+        child: Stack(clipBehavior: Clip.none, children: [
+          av,
+          if (_avBusy) const Positioned.fill(child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
+          Positioned(
+            right: -2,
+            bottom: -2,
+            child: Container(
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(color: const Color(0xFF1D2430), shape: BoxShape.circle, border: Border.all(color: const Color(0xFF2F3746))),
+              child: const Icon(Icons.photo_camera_outlined, size: 15),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -207,7 +297,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final p = this.p;
-    final s = widget.app.social;
     return Scaffold(
       appBar: AppBar(title: Text(widget.name)),
       body: error != null
@@ -220,7 +309,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                       child: Row(children: [
-                        if (s != null) UserAvatar(s, widget.name, radius: 36) else CircleAvatar(radius: 36, child: Text(widget.name[0].toUpperCase())),
+                        _avatarWidget(),
                         const SizedBox(width: 16),
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
