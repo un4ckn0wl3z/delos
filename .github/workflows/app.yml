@@ -48,6 +48,14 @@ jobs:
           else
             echo "::warning::ANDROID_DEBUG_KEYSTORE_B64 secret not set — APK is signed with a throwaway key (updates will need uninstall)"
           fi
+      - name: Gradle cache (fewer downloads from Maven Central)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/**/gradle-wrapper.properties', 'app/pubspec.lock') }}
+          restore-keys: gradle-${{ runner.os }}-
       - name: Build APK
         working-directory: app
         run: |
@@ -58,8 +66,13 @@ jobs:
           echo "version=$VERSION versionCode=$CODE"
           flutter pub get
           dart run flutter_launcher_icons -f icons/android.yaml
-          flutter build apk --release --split-per-abi \
-            --build-name="${VERSION%%-*}" --build-number="$CODE" --dart-define=APP_VERSION="$VERSION"
+          # Maven Central sometimes answers 429 (too many requests) to the shared runners: try again
+          for try in 1 2 3; do
+            flutter build apk --release --split-per-abi \
+              --build-name="${VERSION%%-*}" --build-number="$CODE" --dart-define=APP_VERSION="$VERSION" && break
+            [ $try = 3 ] && exit 1
+            echo "::warning::build failed (attempt $try), retrying in $((try * 60)) s"; sleep $((try * 60))
+          done
           mkdir -p ../dist
           for abi in arm64-v8a armeabi-v7a x86_64; do
             cp build/app/outputs/flutter-apk/app-$abi-release.apk ../dist/streammkv-android-$abi.apk

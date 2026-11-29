@@ -21,19 +21,19 @@ jobs:
         run: |
           mkdir -p ../ff && cd ../ff
           if [ "$RUNNER_OS" = Windows ]; then
-            curl -sSfL -o ff.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
+            curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 -o ff.zip https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
             /c/Windows/System32/tar.exe -xf ff.zip  # the same Windows tar the app uses
             echo "FFMPEG=$(cygpath -w "$(ls -d $PWD/ffmpeg-*/bin)")\\ffmpeg.exe" >> $GITHUB_ENV
           elif [ "$RUNNER_OS" = macOS ]; then
             A=$([ "$(uname -m)" = arm64 ] && echo arm64 || echo amd64)
             for t in ffmpeg ffprobe; do
-              curl -sSfL -o $t.zip "https://ffmpeg.martin-riedl.de/redirect/latest/macos/$A/release/$t.zip"
+              curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 -o $t.zip "https://ffmpeg.martin-riedl.de/redirect/latest/macos/$A/release/$t.zip"
               /usr/bin/ditto -x -k $t.zip .
             done
             chmod 755 ffmpeg ffprobe; codesign -dv ffmpeg 2>&1 | head -3 || true
             echo "FFMPEG=$PWD/ffmpeg" >> $GITHUB_ENV
           else
-            curl -sSfL -o ff.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
+            curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 -o ff.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
             tar -xf ff.tar.xz
             echo "FFMPEG=$(ls -d $PWD/ffmpeg-*/bin)/ffmpeg" >> $GITHUB_ENV
           fi
