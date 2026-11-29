@@ -206,10 +206,10 @@ Or run the deploy script from your PC: [`deploy/deploy.cmd`](deploy/deploy.cmd) 
 
 **📲 Apps** — [download from Releases](https://github.com/un4ckn0wl3z/delos/releases/latest):
 
-| Platform | File |
+| Platform | File | Notes |
 |---|---|---|
-| 🤖 Android | `streammkv-android-arm64-v8a.apk` |
-| 🍎 iOS / iPadOS | `streammkv-ios.ipa` |
+| 🤖 Android | `streammkv-android-arm64-v8a.apk` | open the file to install |
+| 🍎 iOS / iPadOS | `streammkv-ios.ipa` | install with SideStore / AltStore |
 | 🪟 Windows | `streammkv-windows-x64.zip` | unzip → `Delos.exe` |
 | 🐧 Linux | `streammkv-linux-x64.tar.gz` | needs `libmpv2` |
 | 🍏 macOS | `streammkv-macos.zip` | Intel & Apple Silicon |
