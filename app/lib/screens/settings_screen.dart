@@ -7,6 +7,7 @@ import '../dlna/dlna_host.dart';
 import '../dlna/dlna_screen.dart';
 import '../settings.dart';
 import '../social.dart';
+import '../tray.dart';
 import '../update.dart';
 import '../widgets.dart';
 
@@ -186,6 +187,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               subtitle: Text(DlnaHost.instance.running ? 'On — "${DlnaHost.instance.name}"' : 'Off — let a TV play your offline files'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DlnaScreen())).then((_) => setState(() {})),
+            ),
+          ],
+          if (AppTray.supported) ...[
+            const _Section('Desktop'),
+            SwitchListTile(
+              secondary: const Icon(Icons.move_to_inbox_outlined),
+              title: const Text('Keep running in the tray when closed'),
+              subtitle: const Text('Closing the window hides Delos next to the clock: music plays on. '
+                  'Click the icon to come back; right-click for play / pause, next and quit.'),
+              value: s.closeToTray,
+              onChanged: (v) async {
+                await AppTray.instance.setOn(v);
+                setState(() {});
+              },
             ),
           ],
           if (DiscordPresence.platformOk) ...[

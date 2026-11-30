@@ -11,6 +11,8 @@ import 'library.dart';
 import 'lyrics.dart';
 import 'offline/save_button.dart';
 import 'offline/store.dart';
+import 'tray.dart';
+import 'volume.dart';
 import 'widgets.dart';
 
 enum RepeatMode { off, all, one }
@@ -26,7 +28,11 @@ class AudioController extends ChangeNotifier {
         p.setProperty('audio-buffer', '0.5').catchError((_) {});
       }
     }
+    // the tray menu's music controls
+    AppTray.instance.onPlayPause = toggle;
+    AppTray.instance.onNext = next;
     _subs.addAll([
+      rememberVolume(player, api.settings, music: true),
       player.stream.completed.listen((done) {
         if (done) _onCompleted();
       }),
@@ -198,6 +204,9 @@ class AudioController extends ChangeNotifier {
     for (final s in _subs) {
       s.cancel();
     }
+    if (AppTray.instance.onNext == next) {
+      AppTray.instance.onPlayPause = AppTray.instance.onNext = null;
+    }
     player.dispose();
     super.dispose();
   }
@@ -244,6 +253,7 @@ class MiniPlayer extends StatelessWidget {
                               maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Color(0xFF8B95A5))),
                         ]),
                       ),
+                      if (desktopVolume) VolumeControl(player: audio.player, width: 80),
                       IconButton(icon: const Icon(Icons.skip_previous), onPressed: audio.previous),
                       IconButton(icon: Icon(audio.playing ? Icons.pause_circle_filled : Icons.play_circle_filled, size: 36), onPressed: audio.toggle),
                       IconButton(icon: const Icon(Icons.skip_next), onPressed: audio.next),
@@ -343,6 +353,7 @@ class NowPlaying extends StatelessWidget {
                   ),
                 ]),
               ),
+              if (desktopVolume) Center(child: VolumeControl(player: audio.player, width: 180)),
               // extras get their own row (lyrics · save · party) so they never push the transport off-screen
               Builder(builder: (context) {
                 final online = !t.path.startsWith('file:');

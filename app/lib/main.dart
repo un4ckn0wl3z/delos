@@ -12,6 +12,7 @@ import 'offline/store.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'settings.dart';
+import 'tray.dart';
 import 'widgets.dart';
 
 Future<void> main() async {
@@ -26,6 +27,8 @@ Future<void> main() async {
     debugPrint('offline store: $e');
   }
   DiscordPresence.instance.init(settings);
+  // tray mode (desktop): never hold up app start for it
+  await AppTray.instance.init(settings).timeout(const Duration(seconds: 3), onTimeout: () {});
   // DLNA server for TVs (Windows); never hold up app start for it
   DlnaHost.instance.init(settings).catchError((Object e) => debugPrint('dlna: $e'));
   runApp(StreamMkvApp(settings: settings));

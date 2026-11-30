@@ -14,7 +14,9 @@ import '../models.dart';
 import '../offline/save_button.dart';
 import '../party.dart';
 import '../offline/store.dart';
+import '../tray.dart';
 import '../util.dart';
+import '../volume.dart';
 import '../widgets.dart';
 import 'party_screen.dart';
 
@@ -200,7 +202,9 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
       SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     }
+    AppTray.instance.hidden.addListener(_trayHidden);
     _subs.addAll([
+      rememberVolume(_player, widget.api.settings, music: false),
       _player.stream.position.listen((_) {
         if (mounted && _drag == null) setState(() {});
       }),
@@ -261,8 +265,14 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
     _init();
   }
 
+  /// Closed to the tray: a film doesn't play on where nobody sees it.
+  void _trayHidden() {
+    if (AppTray.instance.hidden.value) _player.pause();
+  }
+
   @override
   void dispose() {
+    AppTray.instance.hidden.removeListener(_trayHidden);
     AppFullscreen.instance.removeListener(_fsChanged);
     if (widget.party?.video == this) widget.party!.video = null;
     _saveProgress();
@@ -1124,6 +1134,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
                     Text(fmtTime(pos), style: const TextStyle(color: Colors.white, fontFeatures: [FontFeature.tabularFigures()])),
                     Expanded(child: _seekBar(pos, dur)),
                     Text(fmtTime(dur), style: const TextStyle(color: Colors.white70)),
+                    if (_desktop) ...[const SizedBox(width: 8), VolumeControl(player: _player, color: Colors.white)],
                   ]),
                 ),
               ),

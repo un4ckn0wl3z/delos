@@ -112,6 +112,17 @@ class Settings {
   String get discordGetUrl => _p.getString('discordGetUrl') ?? '';
   set discordGetUrl(String v) => _p.setString('discordGetUrl', v);
 
+  /// Desktop: the app's own volume (0–100), for films and for music.
+  double get videoVolume => _p.getDouble('videoVolume') ?? 100;
+  set videoVolume(double v) => _p.setDouble('videoVolume', v);
+  double get musicVolume => _p.getDouble('musicVolume') ?? 100;
+  set musicVolume(double v) => _p.setDouble('musicVolume', v);
+
+  /// Desktop: closing the window keeps Delos running in the tray (music plays on).
+  /// On by default on Windows; elsewhere a desktop may not show tray icons.
+  bool get closeToTray => _p.getBool('closeToTray') ?? Platform.isWindows;
+  set closeToTray(bool v) => _p.setBool('closeToTray', v);
+
   /// Release the user chose to skip in the update dialog.
   String get skipVersion => _p.getString('skipVersion') ?? '';
   set skipVersion(String v) => _p.setString('skipVersion', v);

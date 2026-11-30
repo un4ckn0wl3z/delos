@@ -10,7 +10,9 @@ import '../api.dart';
 import '../fullscreen.dart';
 import '../settings.dart';
 import '../social.dart';
+import '../tray.dart';
 import '../util.dart';
+import '../volume.dart';
 import '../widgets.dart';
 import 'store.dart';
 
@@ -72,7 +74,9 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
       SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     }
+    AppTray.instance.hidden.addListener(_trayHidden);
     _subs.addAll([
+      rememberVolume(_player, widget.settings, music: false),
       _player.stream.position.listen((_) {
         if (mounted && _drag == null) setState(() {});
       }),
@@ -154,8 +158,14 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
     }
   }
 
+  /// Closed to the tray: a film doesn't play on where nobody sees it.
+  void _trayHidden() {
+    if (AppTray.instance.hidden.value) _player.pause();
+  }
+
   @override
   void dispose() {
+    AppTray.instance.hidden.removeListener(_trayHidden);
     AppFullscreen.instance.removeListener(_fsChanged);
     _hideTimer?.cancel();
     _saveTimer?.cancel();
@@ -612,6 +622,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
                     ),
                   ),
                   Text(fmtTime(dur), style: const TextStyle(color: Colors.white70)),
+                  if (_desktop) ...[const SizedBox(width: 8), VolumeControl(player: _player, color: Colors.white)],
                 ]),
               ),
             ),
