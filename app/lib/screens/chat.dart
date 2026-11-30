@@ -243,6 +243,14 @@ class ChatView extends StatelessWidget {
             trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => RankingScreen(app: app))),
           ),
+          if (app.discordInvite.startsWith('https://'))
+            ListTile(
+              leading: const Icon(Icons.discord, color: Color(0xFF8C9EFF)),
+              title: const Text('Join our Discord'),
+              subtitle: const Text('Chat with everyone on this server\'s Discord'),
+              trailing: const Icon(Icons.open_in_new, size: 18),
+              onTap: () => launchUrl(Uri.parse(app.discordInvite), mode: LaunchMode.externalApplication),
+            ),
           if (app.features['requests'] != false)
             ListTile(
               leading: const Text('🙋', style: TextStyle(fontSize: 20)),

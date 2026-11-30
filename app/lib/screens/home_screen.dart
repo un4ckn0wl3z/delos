@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../autotest.dart';
@@ -63,6 +64,8 @@ class AppCtx {
   List<Map> roles = const [];
   /// Optional parts the admin left on (lyrics, trickplay, requests); missing = on.
   Map<String, dynamic> features = const {};
+  /// The community's Discord invite, when the admin shows a "Join our Discord" button ('' = none).
+  String discordInvite = '';
   /// Remote control (this device as a target + driving your other devices).
   RemoteController? remote;
 }
@@ -181,6 +184,7 @@ class _HomeScreenState extends State<HomeScreen> {
       app.offline = m['offline'] == true || app.admin;
       app.audio.canSave = app.offline;
       app.features = Map<String, dynamic>.from(m['features'] as Map? ?? const {});
+      app.discordInvite = '${m['discordInvite'] ?? ''}';
       app.refreshRequestBadge();
       app.audio.lyrics = app.features['lyrics'] != false;
       if (!app.downloader && section == 3) section = 0;
@@ -388,6 +392,12 @@ class _HomeScreenState extends State<HomeScreen> {
           ..._libGroups(videoLibs, (l) => sel == videoLibs.indexOf(l) + 1, (l) => _select(videoLibs.indexOf(l) + 1, drawer)),
         ],
         const Divider(),
+        if (app.discordInvite.startsWith('https://'))
+          ListTile(
+            leading: const Icon(Icons.discord, color: Color(0xFF8C9EFF)),
+            title: const Text('Join our Discord'),
+            onTap: () => launchUrl(Uri.parse(app.discordInvite), mode: LaunchMode.externalApplication),
+          ),
         ListTile(
           leading: const Icon(Icons.settings_outlined),
           title: const Text('Settings'),

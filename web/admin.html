@@ -291,8 +291,13 @@
         <input name="id" style="width:210px" placeholder="empty = Delos" autocomplete="off"></label>
       <label class="dim"><input type="checkbox" name="off"> Turn off for everyone</label>
       <span style="flex-basis:100%;height:0"></span>
-      <label class="dim">Button 1 <select name="b1"><option value="open">Open this film / song on the web</option><option value="web">Visit the web app</option><option value="get">Get Delos (project page)</option><option value="none">— none —</option></select></label>
-      <label class="dim">Button 2 <select name="b2"><option value="open">Open this film / song on the web</option><option value="web">Visit the web app</option><option value="get">Get Delos (project page)</option><option value="none">— none —</option></select></label>
+      <label class="dim">Button 1 <select name="b1"><option value="open">Open this film / song on the web</option><option value="web">Visit the web app</option><option value="get">Get Delos (project page)</option><option value="join">Join our Discord (invite link)</option><option value="none">— none —</option></select></label>
+      <label class="dim">Button 2 <select name="b2"><option value="open">Open this film / song on the web</option><option value="web">Visit the web app</option><option value="get">Get Delos (project page)</option><option value="join">Join our Discord (invite link)</option><option value="none">— none —</option></select></label>
+      <span style="flex-basis:100%;height:0"></span>
+      <label class="dim" title="Discord → your server → Invite people → Edit invite link: set it to never expire">Invite link
+        <input name="invite" style="width:230px" placeholder="https://discord.gg/…" autocomplete="off"></label>
+      <label class="dim" title="A Join our Discord button in the web app's menu and the apps"><input type="checkbox" name="inviteOn"> Show a "Join our Discord" button to users</label>
+      <span style="flex-basis:100%;height:0"></span>
       <label class="dim" title="Where the web buttons point. Empty = the address each app is connected with.">Link address
         <input name="url" style="width:260px" autocomplete="off"></label>
       <span class="sp" style="flex:1"></span>
@@ -985,6 +990,7 @@
         const b = st.discord.buttons || [];
         df.b1.value = b[0] || 'none'; df.b2.value = b[1] || 'none';
         df.url.value = st.discord.url || '';
+        df.invite.value = st.discord.invite || ''; df.inviteOn.checked = !!st.discord.inviteOn;
         df.url.placeholder = location.origin + location.pathname.replace(/admin\/?$/, '');
       }
     }
@@ -1468,7 +1474,8 @@
     try {
       const buttons = [f.b1.value, f.b2.value];
       if (buttons[0] !== 'none' && buttons[0] === buttons[1]) return toast('Pick two different buttons');
-      renderMeta(await api('admin/settings', { method: 'POST', body: { discordAppId: f.off.checked ? 'off' : f.id.value.trim(), discordButtons: buttons, discordUrl: f.url.value.trim() } }));
+      if ((buttons.includes('join') || f.inviteOn.checked) && !f.invite.value.trim()) return toast('Add the invite link first');
+      renderMeta(await api('admin/settings', { method: 'POST', body: { discordAppId: f.off.checked ? 'off' : f.id.value.trim(), discordButtons: buttons, discordUrl: f.url.value.trim(), discordInvite: f.invite.value.trim(), discordInviteOn: f.inviteOn.checked } }));
       document.activeElement.blur(); toast('Saved — apps pick it up when they next start');
     } catch (x) { toast(x.message); }
   };

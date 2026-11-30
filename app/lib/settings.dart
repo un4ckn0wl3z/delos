@@ -111,6 +111,8 @@ class Settings {
   set discordUrl(String v) => _p.setString('discordUrl', v);
   String get discordGetUrl => _p.getString('discordGetUrl') ?? '';
   set discordGetUrl(String v) => _p.setString('discordGetUrl', v);
+  String get discordInvite => _p.getString('discordInvite') ?? '';
+  set discordInvite(String v) => _p.setString('discordInvite', v);
 
   /// Desktop: the app's own volume (0–100), for films and for music.
   double get videoVolume => _p.getDouble('videoVolume') ?? 100;

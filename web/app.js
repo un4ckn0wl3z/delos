@@ -325,6 +325,7 @@
       if (BR.me) html += a('#/watchlist', '⭐ Watchlist', cur.startsWith('#/watchlist'), WL.keys.size || '') + a('#/u/' + encodeURIComponent(BR.me.user), '👤 My profile', cur === '#/u/' + encodeURIComponent(BR.me.user));
       if (feat('requests') && BR.me) html += a('#/requests', '🙋 Requests', cur.startsWith('#/requests'), BR.rqOpen || '');
       if (canDownload()) html += a('#/downloads', '⬇ Downloads', cur.startsWith('#/downloads'));
+      if (BR.me && BR.me.discordInvite) html += `<a href="${esc(BR.me.discordInvite)}" target="_blank" rel="noopener"${tip('💬 Join our Discord')}>${lbl('💬 Join our Discord')}</a>`;
       $('#smkv-nav').innerHTML = html;
       $('#smkv-nav').querySelectorAll('details.smkv-ngrp').forEach((d) => d.ontoggle = () => {
         if (matchMedia('(max-width:820px)').matches) return;

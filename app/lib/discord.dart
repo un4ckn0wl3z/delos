@@ -67,11 +67,12 @@ class DiscordPresence extends ChangeNotifier {
     final d = me['discord'];
     if (d is Map) {
       final buttons = [for (final b in (d['buttons'] as List? ?? const [])) '$b'];
-      final url = '${d['url'] ?? ''}', getUrl = '${d['getUrl'] ?? ''}';
-      if (buttons.join() != s.discordButtons.join() || url != s.discordUrl || getUrl != s.discordGetUrl) {
+      final url = '${d['url'] ?? ''}', getUrl = '${d['getUrl'] ?? ''}', invite = '${d['invite'] ?? ''}';
+      if (buttons.join() != s.discordButtons.join() || url != s.discordUrl || getUrl != s.discordGetUrl || invite != s.discordInvite) {
         s.discordButtons = buttons;
         s.discordUrl = url;
         s.discordGetUrl = getUrl;
+        s.discordInvite = invite;
         _sentKey = ''; // send again with the new buttons
         _schedule();
       }
@@ -297,6 +298,8 @@ class DiscordPresence extends ChangeNotifier {
           add('Visit Delos', web);
         case 'get':
           add('Get Delos', s.discordGetUrl.isNotEmpty ? s.discordGetUrl : _repo);
+        case 'join':
+          if (s.discordInvite.isNotEmpty) add('Join our Discord', s.discordInvite);
       }
     }
     return out;

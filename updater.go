@@ -307,6 +307,9 @@ type ServerSettings struct {
 	DiscordButtons []string `json:"discordButtons,omitempty"`
 	// The address the "open" / "web" buttons link to ("" = the address the app uses).
 	DiscordURL string `json:"discordUrl,omitempty"`
+	// Invite link to the community's Discord server, and whether users get a "Join" button.
+	DiscordInvite   string `json:"discordInvite,omitempty"`
+	DiscordInviteOn bool   `json:"discordInviteOn,omitempty"`
 	// FTP / FTPS (ftp.go): port (0 = off), passive port range "26490-26499" ("" = any),
 	// address for PASV replies ("" = the one the client reached), clear-text FTP allowed.
 	FTPPort     int    `json:"ftpPort,omitempty"`
@@ -406,6 +409,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		DiscordAppID   *string   `json:"discordAppId"`
 		DiscordButtons *[]string `json:"discordButtons"`
 		DiscordURL     *string   `json:"discordUrl"`
+		DiscordInvite   *string  `json:"discordInvite"`
+		DiscordInviteOn *bool    `json:"discordInviteOn"`
 		FTPPort        *int      `json:"ftpPort"`
 		FTPPassive     *string   `json:"ftpPassive"`
 		FTPPublicIP    *string   `json:"ftpPublicIp"`
@@ -515,8 +520,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, x := range bs {
-			if x != "open" && x != "web" && x != "get" && x != "none" {
-				httpErr(w, 400, `a Discord button is "open", "web", "get" or "none"`)
+			if x != "open" && x != "web" && x != "get" && x != "join" && x != "none" {
+				httpErr(w, 400, `a Discord button is "open", "web", "get", "join" or "none"`)
 				return
 			}
 		}
@@ -535,6 +540,21 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		cur.DiscordURL = v
+	}
+	if b.DiscordInvite != nil {
+		v := strings.TrimSpace(*b.DiscordInvite)
+		if v != "" && !discordInviteRe.MatchString(v) {
+			httpErr(w, 400, "invite link: like https://discord.gg/abc123 (Server settings → Invites in Discord)")
+			return
+		}
+		cur.DiscordInvite = v
+	}
+	if b.DiscordInviteOn != nil {
+		cur.DiscordInviteOn = *b.DiscordInviteOn
+	}
+	if cur.DiscordInviteOn && cur.DiscordInvite == "" {
+		httpErr(w, 400, "add the invite link first")
+		return
 	}
 	if b.FTPPort != nil {
 		if p := *b.FTPPort; p != 0 && (p < 1024 || p > 65535) {
@@ -607,8 +627,26 @@ func (s *Server) discordConfig() map[string]any {
 	if len(buttons) == 0 {
 		buttons = []string{"open", "get"}
 	}
+	if cur.DiscordInvite == "" { // "Join our Discord" needs a link
+		for i, b := range buttons {
+			if b == "join" {
+				buttons[i] = "none"
+			}
+		}
+	}
 	repo := cmp.Or(os.Getenv("STREAMMKV_UPDATE_REPO"), "un4ckn0wl3z/delos")
-	return map[string]any{"appId": cur.DiscordAppID, "buttons": buttons, "url": cur.DiscordURL, "getUrl": "https://github.com/" + repo}
+	return map[string]any{"appId": cur.DiscordAppID, "buttons": buttons, "url": cur.DiscordURL, "getUrl": "https://github.com/" + repo,
+		"invite": cur.DiscordInvite, "inviteOn": cur.DiscordInviteOn}
+}
+
+var discordInviteRe = regexp.MustCompile(`^https://(discord\.gg/|(www\.)?discord(app)?\.com/invite/)[A-Za-z0-9-]{2,64}/?$`)
+
+// discordInvite: the link for the "Join our Discord" button ("" = no button).
+func (s *Server) discordInvite() string {
+	if st := s.settings.Get(); st.DiscordInviteOn {
+		return st.DiscordInvite
+	}
+	return ""
 }
 
 var discordAppIDRe = regexp.MustCompile(`^(|off|[0-9]{17,20})$`)
