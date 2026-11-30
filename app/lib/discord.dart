@@ -21,7 +21,7 @@ class DiscordPresence extends ChangeNotifier {
   static final instance = DiscordPresence._();
 
   /// The "Delos" application in the Discord Developer Portal (its name and icon show on the profile).
-  static const appId = '';
+  static const appId = '1576887610863919255';
 
   static const _logo = 'https://raw.githubusercontent.com/un4ckn0wl3z/delos/main/app/assets/icon.png';
   static const _repo = 'https://github.com/un4ckn0wl3z/delos';

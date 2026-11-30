@@ -43,6 +43,7 @@
 | 👤 | **Profiles & watchlists** — anyone's page shows what they're watching, what they've watched and what they want to watch. |
 | 📱 | **Remote control** — your phone drives Delos on the PC / TV, over the internet — and any DLNA TV at home through the desktop app (**Play on… → TV**). |
 | 📺 | **DLNA for TVs** from the desktop app, with on-the-fly audio conversion and TV copies. |
+| 🎮 | **Discord** — the desktop app shows *Watching …* / *Listening to …* with the poster on your Discord profile (Settings → Discord). |
 | 🛡️ | **Multi-user** with roles, per-library access, limits, announcements and a full admin dashboard. |
 
 ## 📸 Screenshots
