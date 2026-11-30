@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import 'api.dart';
 import 'audio.dart';
+import 'discord.dart';
 
 /// What the video player is showing right now (set by PlayerScreen).
 class NowWatching {
@@ -215,6 +216,7 @@ class Social extends ChangeNotifier {
 
   Future<void> heartbeat({bool force = false}) async {
     final a = _activity();
+    DiscordPresence.instance.update(a);
     final key = a == null ? '' : '${a['kind']}|${a['path']}|${a['title']}|${a['playing']}';
     if (!force && key == _lastAct && !_due()) return;
     _lastAct = key;

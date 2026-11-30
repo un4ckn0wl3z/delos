@@ -4,6 +4,7 @@ import 'package:media_kit/media_kit.dart';
 
 import 'api.dart';
 import 'autotest.dart';
+import 'discord.dart';
 import 'dlna/dlna_host.dart';
 import 'fullscreen.dart';
 import 'offline/offline_home.dart';
@@ -24,6 +25,7 @@ Future<void> main() async {
   } catch (e) {
     debugPrint('offline store: $e');
   }
+  DiscordPresence.instance.init(settings);
   // DLNA server for TVs (Windows); never hold up app start for it
   DlnaHost.instance.init(settings).catchError((Object e) => debugPrint('dlna: $e'));
   runApp(StreamMkvApp(settings: settings));

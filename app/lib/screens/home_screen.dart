@@ -88,6 +88,13 @@ Future<void> openVideo(BuildContext context, AppCtx app, LibData d, Item it, {bo
     return;
   }
   final file = it.toMediaFile(d.labelOf(it));
+  final m = d.movieOf(it), sh = it.show.isNotEmpty ? d.showOf(it) : null;
+  file
+    ..title = sh?.title ?? m?.title ?? ''
+    ..sub = sh != null
+        ? 'S${it.season}E${it.episode}${it.episodeTitle.isNotEmpty ? ' · ${it.episodeTitle}' : ''}'
+        : (m != null && m.year > 0 ? '${m.year}' : '')
+    ..poster = (sh?.poster ?? '').isNotEmpty ? sh!.poster : (m?.poster ?? '');
   await Navigator.of(context).push(MaterialPageRoute(
     builder: (_) => PlayerScreen(
       api: app.api,

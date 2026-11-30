@@ -12,6 +12,8 @@ class MediaFile {
     required this.duration,
   });
   final String path, name, dir;
+  /// For "now watching" (People, Discord): the movie / show title, "2024" or "S1E2 · …", a poster URL.
+  String title = '', sub = '', poster = '';
   final int size;
   double pos, duration;
 

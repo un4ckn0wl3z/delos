@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../discord.dart';
 import '../dlna/dlna_host.dart';
 import '../dlna/dlna_screen.dart';
 import '../settings.dart';
@@ -185,6 +186,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
               subtitle: Text(DlnaHost.instance.running ? 'On — "${DlnaHost.instance.name}"' : 'Off — let a TV play your offline files'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DlnaScreen())).then((_) => setState(() {})),
+            ),
+          ],
+          if (DiscordPresence.supported) ...[
+            const _Section('Discord'),
+            ListenableBuilder(
+              listenable: DiscordPresence.instance,
+              builder: (context, _) {
+                final d = DiscordPresence.instance;
+                final state = switch (d.status) {
+                  'connected' => d.user.isNotEmpty ? 'On — showing on ${d.user}\'s profile' : 'On — connected to Discord',
+                  'connecting' => 'Connecting to Discord…',
+                  'notRunning' => 'On — waiting for Discord (open Discord on this computer)',
+                  _ => 'Off',
+                };
+                return SwitchListTile(
+                  secondary: const Icon(Icons.discord),
+                  title: const Text('Show on my Discord profile'),
+                  subtitle: Text('"Watching …" / "Listening to …" with the poster, while you play here. $state'),
+                  value: d.enabled,
+                  onChanged: (v) => d.setEnabled(v),
+                );
+              },
             ),
           ],
           const _Section('About'),

@@ -416,7 +416,17 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
       await _tuneAudio();
       await _open(start, play: !widget.startPaused);
       if (widget.party?.isHost ?? false) widget.party!.hostChanged();
-      NowWatching.set({'kind': 'video', 'path': path, 'title': widget.file.name, 'pos': start.round(), 'dur': _duration.round(), 'playing': !widget.startPaused});
+      final f = widget.file;
+      NowWatching.set({
+        'kind': 'video',
+        'path': path,
+        'title': f.title.isNotEmpty ? f.title : f.name,
+        if (f.sub.isNotEmpty) 'sub': f.sub,
+        if (f.poster.isNotEmpty) 'image': f.poster,
+        'pos': start.round(),
+        'dur': _duration.round(),
+        'playing': !widget.startPaused,
+      });
       _saveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _saveProgress());
       if (start > 0 && mounted && !partyStart) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(

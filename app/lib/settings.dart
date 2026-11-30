@@ -98,6 +98,10 @@ class Settings {
   double get subScale => _p.getDouble('subScale') ?? 1.0;
   set subScale(double v) => _p.setDouble('subScale', v);
 
+  /// Show what's playing on the Discord profile (desktop, Discord running on this computer).
+  bool get discord => _p.getBool('discord') ?? false;
+  set discord(bool v) => _p.setBool('discord', v);
+
   /// Release the user chose to skip in the update dialog.
   String get skipVersion => _p.getString('skipVersion') ?? '';
   set skipVersion(String v) => _p.setString('skipVersion', v);
