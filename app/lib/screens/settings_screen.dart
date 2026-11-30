@@ -188,12 +188,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DlnaScreen())).then((_) => setState(() {})),
             ),
           ],
-          if (DiscordPresence.supported) ...[
+          if (DiscordPresence.platformOk) ...[
             const _Section('Discord'),
             ListenableBuilder(
               listenable: DiscordPresence.instance,
               builder: (context, _) {
                 final d = DiscordPresence.instance;
+                if (d.offByAdmin) {
+                  return const ListTile(
+                    leading: Icon(Icons.discord),
+                    title: Text('Show on my Discord profile'),
+                    subtitle: Text('Turned off on this server by the admin'),
+                    enabled: false,
+                  );
+                }
                 final state = switch (d.status) {
                   'connected' => d.user.isNotEmpty ? 'On — showing on ${d.user}\'s profile' : 'On — connected to Discord',
                   'connecting' => 'Connecting to Discord…',

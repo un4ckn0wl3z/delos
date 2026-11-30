@@ -397,6 +397,7 @@
         if (parts[0] === 'album') return await albumView(parts[1], parts.slice(2).join('/'));
         if (parts[0] === 'playlist') return await playlistView(parts[1]);
         if (parts[0] === 'artist') return await artistView(parts[1], parts.slice(2).join('/'));
+        if (parts[0] === 'open') return await openPath(parts.slice(1).join('/'));
         view.innerHTML = '<div class="smkv-dim">Not found</div>';
       } catch (e) {
         view.innerHTML = `<div class="smkv-dim">Error: ${esc(e.message)}</div>`;
@@ -690,6 +691,23 @@
       return true;
     }
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && trailerClose()) { e.stopPropagation(); e.preventDefault(); } }, true);
+
+    // #/open/<library>/<path>: a link to one film / episode / song (e.g. from a Discord profile)
+    async function openPath(path) {
+      const lib = path.split('/')[0];
+      const d = await libData(lib).catch(() => null);
+      const it = d && (d.items || []).find((x) => x.path === path);
+      if (!it) {
+        view.innerHTML = '<div class="smkv-dim">Not found — it may have moved, or this library isn\'t shared with you.</div>';
+        return;
+      }
+      const go = (h) => { history.replaceState(null, '', h); return route(); };
+      if (it.show) return go(`#/show/${encodeURIComponent(lib)}/${encodeURIComponent(it.show)}`);
+      if (libType(lib) === 'music') return go(`#/album/${encodeURIComponent(lib)}/${encodeURIComponent(albumKey(it))}`);
+      history.replaceState(null, '', '#/');
+      await homeView();
+      return movieDetail(lib, String(it.movieId || it.path));
+    }
 
     async function movieDetail(lib, key) {
       const d = await libData(lib);

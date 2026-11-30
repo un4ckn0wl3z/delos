@@ -21,15 +21,23 @@ class DiscordPresence extends ChangeNotifier {
   static final instance = DiscordPresence._();
 
   /// The "Delos" application in the Discord Developer Portal (its name and icon show on the profile).
-  static const appId = '1576887610863919255';
+  /// A server admin can set another one (or "off") in the dashboard; it arrives with /api/me.
+  static const defaultAppId = '1576887610863919255';
 
   static const _logo = 'https://raw.githubusercontent.com/un4ckn0wl3z/delos/main/app/assets/icon.png';
   static const _repo = 'https://github.com/un4ckn0wl3z/delos';
 
-  static bool get supported => !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux) && appId != '';
+  /// Desktop only: phones have no Discord IPC.
+  static bool get platformOk => !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
 
   Settings? _settings;
-  bool get enabled => _settings?.discord ?? false;
+
+  /// From the server: '' = Delos, an Application ID, or 'off'.
+  String get serverAppId => _settings?.discordAppId ?? '';
+  String get appId => serverAppId.isEmpty ? defaultAppId : serverAppId;
+  bool get offByAdmin => serverAppId == 'off';
+  bool get supported => platformOk && !offByAdmin;
+  bool get enabled => supported && (_settings?.discord ?? false);
 
   /// off · connecting · connected · notRunning
   String status = 'off';
@@ -50,6 +58,41 @@ class DiscordPresence extends ChangeNotifier {
   void init(Settings s) {
     _settings = s;
     if (supported && enabled) _connect();
+  }
+
+  /// The server's settings, from /api/me: application, buttons and their links.
+  void setServerConfig(Map me) {
+    final s = _settings;
+    if (s == null) return;
+    final d = me['discord'];
+    if (d is Map) {
+      final buttons = [for (final b in (d['buttons'] as List? ?? const [])) '$b'];
+      final url = '${d['url'] ?? ''}', getUrl = '${d['getUrl'] ?? ''}';
+      if (buttons.join() != s.discordButtons.join() || url != s.discordUrl || getUrl != s.discordGetUrl) {
+        s.discordButtons = buttons;
+        s.discordUrl = url;
+        s.discordGetUrl = getUrl;
+        _sentKey = ''; // send again with the new buttons
+        _schedule();
+      }
+    }
+    _setAppId('${(d is Map ? d['appId'] : null) ?? me['discordAppId'] ?? ''}');
+  }
+
+  /// A different application means a reconnect with it.
+  void _setAppId(String v) {
+    final s = _settings;
+    if (s == null || v == s.discordAppId) return;
+    final wasOn = enabled;
+    if (_ipc != null) _clearAndClose(); // take the presence off the old application
+    _compat = 0;
+    s.discordAppId = v;
+    if (enabled) {
+      _connect();
+    } else if (wasOn) {
+      status = 'off';
+    }
+    notifyListeners();
   }
 
   Future<void> setEnabled(bool v) async {
@@ -225,11 +268,38 @@ class DiscordPresence extends ChangeNotifier {
           if (poster.isNotEmpty) 'small_image': _logo,
           if (poster.isNotEmpty) 'small_text': 'Delos',
         },
-      if (_compat < 2)
-        'buttons': [
-          {'label': 'Get Delos', 'url': _repo},
-        ],
+      if (_compat < 2 && _buttons(a).isNotEmpty) 'buttons': _buttons(a),
     };
+  }
+
+  /// The admin's buttons (at most two, http(s) links only). Only other people see them.
+  List<Map<String, String>> _buttons(Map a) {
+    final s = _settings;
+    if (s == null) return const [];
+    var web = s.discordUrl.isNotEmpty ? s.discordUrl : s.server;
+    if (web.isNotEmpty && !web.endsWith('/')) web = '$web/';
+    final path = '${a['path'] ?? ''}';
+    final out = <Map<String, String>>[];
+    void add(String label, String url) {
+      if (out.length < 2 && url.length <= 512 && url.startsWith(RegExp('https?://')) && !out.any((b) => b['url'] == url)) {
+        out.add({'label': label, 'url': url});
+      }
+    }
+    for (final b in s.discordButtons) {
+      switch (b) {
+        case 'open':
+          if (path.isNotEmpty) {
+            add(a['kind'] == 'music' ? 'Listen on Delos' : 'Watch on Delos', '$web#/open/${Uri.encodeComponent(path)}');
+          } else {
+            add('Visit Delos', web);
+          }
+        case 'web':
+          add('Visit Delos', web);
+        case 'get':
+          add('Get Delos', s.discordGetUrl.isNotEmpty ? s.discordGetUrl : _repo);
+      }
+    }
+    return out;
   }
 
   /// Discord wants 2–128 characters.

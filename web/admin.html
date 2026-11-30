@@ -269,6 +269,24 @@
     </form>
   </section>
 
+  <section data-tab="settings">
+    <h2>Discord</h2>
+    <form class="add" id="discord-form" style="border-top:none;font-size:13px;flex-wrap:wrap">
+      <span class="dim">The desktop app can show <i>Watching …</i> / <i>Listening to …</i> on a user's Discord profile (each user turns it on in the app's settings).</span>
+      <label class="dim" title="Leave empty to show as Delos. Your own application (discord.com/developers → New Application) shows its own name and icon.">Application ID
+        <input name="id" style="width:210px" placeholder="empty = Delos" autocomplete="off"></label>
+      <label class="dim"><input type="checkbox" name="off"> Turn off for everyone</label>
+      <span style="flex-basis:100%;height:0"></span>
+      <label class="dim">Button 1 <select name="b1"><option value="open">Open this film / song on the web</option><option value="web">Visit the web app</option><option value="get">Get Delos (project page)</option><option value="none">— none —</option></select></label>
+      <label class="dim">Button 2 <select name="b2"><option value="open">Open this film / song on the web</option><option value="web">Visit the web app</option><option value="get">Get Delos (project page)</option><option value="none">— none —</option></select></label>
+      <label class="dim" title="Where the web buttons point. Empty = the address each app is connected with.">Link address
+        <input name="url" style="width:260px" autocomplete="off"></label>
+      <span class="sp" style="flex:1"></span>
+      <button class="primary">Save</button>
+      <span class="dim" style="flex-basis:100%;font-size:12px">Buttons are seen by everyone who looks at the profile (not by the user themself), so the web buttons show this server's address; people without an account land on the sign-in page.</span>
+    </form>
+  </section>
+
   <section id="tls-sec" data-tab="settings">
     <h2>HTTPS</h2>
     <div id="tls-info" style="padding:4px 18px 14px;font-size:13.5px;line-height:1.7"></div>
@@ -922,6 +940,16 @@
       if (document.activeElement.form !== cf) { cf.mb.value = st.chat.maxMB; cf.days.value = st.chat.keepDays; }
       $('#chatf-used').textContent = `${size(st.chat.usedBytes)} used${st.chat.maxMB ? '' : ' · attachments are off'}${st.chat.keepDays ? '' : ' · kept forever'}`;
     }
+    if (st.discord) {
+      const df = $('#discord-form'), v = st.discord.appId || '';
+      if (document.activeElement.form !== df) {
+        df.off.checked = v === 'off'; df.id.value = v === 'off' ? '' : v; df.id.disabled = v === 'off';
+        const b = st.discord.buttons || [];
+        df.b1.value = b[0] || 'none'; df.b2.value = b[1] || 'none';
+        df.url.value = st.discord.url || '';
+        df.url.placeholder = location.origin + location.pathname.replace(/admin\/?$/, '');
+      }
+    }
     if (st.streams) {
       const lf = $('#lim-form');
       lf.t.value = st.streams.maxTranscode; lf.r.value = st.streams.maxRemux; lf.u.value = st.streams.maxPerUser || 0;
@@ -1382,6 +1410,17 @@
     try {
       renderMeta(await api('admin/settings', { method: 'POST', body: { chatMaxMB: Math.max(0, Math.round(+f.mb.value || 0)), chatKeepDays: Math.max(0, Math.round(+f.days.value || 0)) } }));
       document.activeElement.blur(); toast('Saved');
+    } catch (x) { toast(x.message); }
+  };
+  $('#discord-form').off.onchange = (e) => { $('#discord-form').id.disabled = e.target.checked; };
+  $('#discord-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      const buttons = [f.b1.value, f.b2.value];
+      if (buttons[0] !== 'none' && buttons[0] === buttons[1]) return toast('Pick two different buttons');
+      renderMeta(await api('admin/settings', { method: 'POST', body: { discordAppId: f.off.checked ? 'off' : f.id.value.trim(), discordButtons: buttons, discordUrl: f.url.value.trim() } }));
+      document.activeElement.blur(); toast('Saved — apps pick it up when they next start');
     } catch (x) { toast(x.message); }
   };
   $('#seed-form').onsubmit = async (e) => {

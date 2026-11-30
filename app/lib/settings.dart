@@ -101,6 +101,16 @@ class Settings {
   /// Show what's playing on the Discord profile (desktop, Discord running on this computer).
   bool get discord => _p.getBool('discord') ?? false;
   set discord(bool v) => _p.setBool('discord', v);
+  /// The Discord application the server asks for ('' = Delos, 'off' = turned off by the admin).
+  String get discordAppId => _p.getString('discordAppId') ?? '';
+  set discordAppId(String v) => _p.setString('discordAppId', v);
+  /// Presence buttons the server asks for ("open", "web", "get"), and where they link.
+  List<String> get discordButtons => _p.getStringList('discordButtons') ?? const ['open', 'get'];
+  set discordButtons(List<String> v) => _p.setStringList('discordButtons', v);
+  String get discordUrl => _p.getString('discordUrl') ?? '';
+  set discordUrl(String v) => _p.setString('discordUrl', v);
+  String get discordGetUrl => _p.getString('discordGetUrl') ?? '';
+  set discordGetUrl(String v) => _p.setString('discordGetUrl', v);
 
   /// Release the user chose to skip in the update dialog.
   String get skipVersion => _p.getString('skipVersion') ?? '';

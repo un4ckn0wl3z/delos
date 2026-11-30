@@ -11,8 +11,10 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -296,6 +298,14 @@ type ServerSettings struct {
 	// .lrc files and tags, or the address of another LRCLIB-compatible server
 	// (LRCLIB is open source and can be self-hosted).
 	LyricsSource string `json:"lyricsSource,omitempty"`
+	// Discord Rich Presence in the desktop app: "" = the built-in Delos application,
+	// an Application ID of your own (its name and icon show on profiles), or "off".
+	DiscordAppID string `json:"discordAppId,omitempty"`
+	// Up to two buttons under the presence: "open" (this film / song on the web),
+	// "web" (the web app), "get" (the project page to get Delos) or "none". Empty = open + get.
+	DiscordButtons []string `json:"discordButtons,omitempty"`
+	// The address the "open" / "web" buttons link to ("" = the address the app uses).
+	DiscordURL string `json:"discordUrl,omitempty"`
 }
 
 type SettingsStore struct {
@@ -368,24 +378,27 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 // POST /api/admin/settings — partial update: {"autoUpdate"?, "tmdbKey"?, "tmdbLang"?}
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		AutoUpdate   *bool    `json:"autoUpdate"`
-		TMDBKey      *string  `json:"tmdbKey"`
-		TMDBLang     *string  `json:"tmdbLang"`
-		RTorrent     *string  `json:"rtorrent"`
-		UserLibRoot  *string  `json:"userLibRoot"`
-		MaxRemux     *int     `json:"maxRemux"`
-		MaxTranscode *int     `json:"maxTranscode"`
-		MaxPerUser   *int     `json:"maxPerUser"`
-		SeedRatio    *float64 `json:"seedRatio"`
-		SeedHours    *float64 `json:"seedHours"`
-		SeedAction   *string  `json:"seedAction"`
-		ChatMaxMB    *int     `json:"chatMaxMB"`
-		ChatKeepDays *int     `json:"chatKeepDays"`
-		Lyrics       *bool    `json:"lyrics"`
-		LyricsSource *string  `json:"lyricsSource"`
-		Trickplay    *bool    `json:"trickplay"`
-		Requests     *bool    `json:"requests"`
-		Trailers     *bool    `json:"trailers"`
+		AutoUpdate     *bool     `json:"autoUpdate"`
+		TMDBKey        *string   `json:"tmdbKey"`
+		TMDBLang       *string   `json:"tmdbLang"`
+		RTorrent       *string   `json:"rtorrent"`
+		UserLibRoot    *string   `json:"userLibRoot"`
+		MaxRemux       *int      `json:"maxRemux"`
+		MaxTranscode   *int      `json:"maxTranscode"`
+		MaxPerUser     *int      `json:"maxPerUser"`
+		SeedRatio      *float64  `json:"seedRatio"`
+		SeedHours      *float64  `json:"seedHours"`
+		SeedAction     *string   `json:"seedAction"`
+		ChatMaxMB      *int      `json:"chatMaxMB"`
+		ChatKeepDays   *int      `json:"chatKeepDays"`
+		Lyrics         *bool     `json:"lyrics"`
+		LyricsSource   *string   `json:"lyricsSource"`
+		Trickplay      *bool     `json:"trickplay"`
+		Requests       *bool     `json:"requests"`
+		Trailers       *bool     `json:"trailers"`
+		DiscordAppID   *string   `json:"discordAppId"`
+		DiscordButtons *[]string `json:"discordButtons"`
+		DiscordURL     *string   `json:"discordUrl"`
 	}
 	if !decodeJSON(w, r, &b) {
 		return
@@ -476,6 +489,42 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		cur.LyricsSource = v
 	}
+	if b.DiscordAppID != nil {
+		v := strings.ToLower(strings.TrimSpace(*b.DiscordAppID))
+		if !discordAppIDRe.MatchString(v) {
+			httpErr(w, 400, `Discord Application ID: the number from the Developer Portal (17–20 digits), empty for Delos, or "off"`)
+			return
+		}
+		cur.DiscordAppID = v
+	}
+	if b.DiscordButtons != nil {
+		bs := *b.DiscordButtons
+		if len(bs) > 2 {
+			httpErr(w, 400, "Discord shows at most two buttons")
+			return
+		}
+		for _, x := range bs {
+			if x != "open" && x != "web" && x != "get" && x != "none" {
+				httpErr(w, 400, `a Discord button is "open", "web", "get" or "none"`)
+				return
+			}
+		}
+		cur.DiscordButtons = bs
+	}
+	if b.DiscordURL != nil {
+		v := strings.TrimSpace(*b.DiscordURL)
+		if v != "" {
+			u, err := url.Parse(v)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(v) > 300 {
+				httpErr(w, 400, "the link address must be like https://media.example.com:26480/")
+				return
+			}
+			if !strings.HasSuffix(v, "/") {
+				v += "/"
+			}
+		}
+		cur.DiscordURL = v
+	}
 	if b.UserLibRoot != nil {
 		v := strings.TrimSpace(*b.UserLibRoot)
 		if v != "" {
@@ -507,8 +556,22 @@ func (s *Server) adminSettings() map[string]any {
 	return map[string]any{"autoUpdate": cur.AutoUpdate, "tmdbKeySet": cur.TMDBKey != "", "tmdbLang": cur.TMDBLang, "rtorrent": cur.RTorrent, "userLibRoot": s.userLibRoot(),
 		"seed":     map[string]any{"ratio": cur.SeedRatio, "hours": cur.SeedHours, "action": cmp.Or(cur.SeedAction, "stop")},
 		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff},
-		"chat":     map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status()}
+		"chat":     map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
+		"discord": s.discordConfig()}
 }
+
+// discordConfig: what the desktop app needs for Rich Presence (also in /api/me).
+func (s *Server) discordConfig() map[string]any {
+	cur := s.settings.Get()
+	buttons := cur.DiscordButtons
+	if len(buttons) == 0 {
+		buttons = []string{"open", "get"}
+	}
+	repo := cmp.Or(os.Getenv("STREAMMKV_UPDATE_REPO"), "un4ckn0wl3z/delos")
+	return map[string]any{"appId": cur.DiscordAppID, "buttons": buttons, "url": cur.DiscordURL, "getUrl": "https://github.com/" + repo}
+}
+
+var discordAppIDRe = regexp.MustCompile(`^(|off|[0-9]{17,20})$`)
 
 func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.adminSettings())

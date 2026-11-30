@@ -101,7 +101,10 @@ class Social extends ChangeNotifier {
     heartbeat(force: true);
     try {
       convs = await api.chats();
-      api.me().then((m) => chatMaxMB = (m['chatMaxMB'] as num? ?? 0).toInt()).catchError((_) => 0);
+      api.me().then((m) {
+        DiscordPresence.instance.setServerConfig(m);
+        return chatMaxMB = (m['chatMaxMB'] as num? ?? 0).toInt();
+      }).catchError((_) => 0);
       final p = await api.people();
       people = List<Map>.from(p['people'] as List? ?? const []);
       hideActivity = p['hideActivity'] == true;
