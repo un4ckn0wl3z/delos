@@ -1430,7 +1430,9 @@
         <input name="hosts" style="flex:1;min-width:240px" value="${esc((t.learned || []).join(', '))}" placeholder="media.example.com, 203.0.113.5">
         <button class="primary">Save</button>
       </form>
-      ${t.env && t.env.length ? `<div class="dim">Also from STREAMMKV_TLS_HOSTS: ${esc(t.env.join(', '))}</div>` : ''}`;
+      ${t.env && t.env.length ? `<div class="dim">Also from STREAMMKV_TLS_HOSTS: ${esc(t.env.join(', '))}</div>` : ''}
+      ${t.acme ? acmeHTML(t.acme) : ''}`;
+    if (t.acme) wireACME(t.acme);
     $('#tls-form').onsubmit = (e) => {
       e.preventDefault();
       const hosts = e.target.hosts.value.split(/[\s,]+/).filter(Boolean);
@@ -1438,6 +1440,73 @@
         try { renderTLS(await api('admin/tls', { method: 'POST', body: { hosts } })); toast('Saved'); } catch (err) { toast(err.message); }
       });
     };
+  }
+  // Let's Encrypt (DNS-01 on Cloudflare) for the admin's own domain
+  let acmePoll;
+  function acmeState(a) {
+    let state = '<span class="dim">Off — on your own domain, browsers warn unless the built-in certificate above is installed.</span>';
+    if (a.busy) state = `⏳ ${esc(a.step || 'Working…')}`;
+    else if (a.error) state = `<span style="color:var(--bad)">⚠️ ${esc(a.error)}</span>${a.lastTry ? ` <span class="dim">(${new Date(a.lastTry).toLocaleString()})</span>` : ''}`;
+    else if (a.names && a.names.length) {
+      const host = a.names.find(n => !n.startsWith('*.')) || a.names[0].slice(2);
+      const url = 'https://' + host + (location.port ? ':' + location.port : '') + location.pathname.replace(/admin\/?$/, '');
+      state = `✅ Trusted certificate for <b style="color:#d7dce4">${esc(a.names.join(', '))}</b> from ${esc(a.issuer || "Let's Encrypt")} · renews itself (current one until ${new Date(a.expires).toLocaleDateString()})
+        · <a href="${esc(url)}">${esc(url)}</a>`;
+    }
+    if (!a.busy && !a.error && a.names && a.names.length && a.domains && a.domains.join() !== a.names.join()) state += ' <span class="dim">· names changed, getting a new one…</span>';
+    return state;
+  }
+  function acmeHTML(a) {
+    const envNote = (k, v) => a.env && a.env[k] ? `<span class="dim" style="font-size:11.5px"> (from ${v})</span>` : '';
+    return `<div style="border-top:1px solid #222a35;margin-top:12px;padding-top:10px">
+      <b>Let's Encrypt</b> <span class="dim">— a real certificate for your own domain: no warning, nothing to install on devices. Checked through DNS on Cloudflare, so it works on any port.</span>
+      ${a.staging ? '<div class="dim" style="color:#f0c674">Using the Let\'s Encrypt <b>staging</b> server (STREAMMKV_ACME_DIRECTORY) — its certificates are not trusted by browsers.</div>' : ''}
+      ${a.directory ? `<div class="dim">ACME server: ${esc(a.directory)}</div>` : ''}
+      <div id="acme-state" style="margin:4px 0">${acmeState(a)}</div>
+      <form class="add" id="acme-form" style="border-top:none;padding:4px 0 0;flex-wrap:wrap">
+        <label class="dim">Domain${envNote('domains', 'STREAMMKV_ACME_DOMAINS')}<br><input name="domains" style="width:250px" value="${esc((a.domains || []).join(', '))}" placeholder="media.example.com" ${a.env && a.env.domains ? 'disabled' : ''}></label>
+        <label class="dim">Cloudflare API token${envNote('token', 'STREAMMKV_CF_TOKEN')}<br><input type="password" name="token" style="width:250px" autocomplete="off" placeholder="${a.hasToken ? 'saved — leave empty to keep' : 'paste the token'}" ${a.env && a.env.token ? 'disabled' : ''}></label>
+        <label class="dim">E-mail <span style="font-size:11.5px">(optional, for expiry notices)</span>${envNote('email', 'STREAMMKV_ACME_EMAIL')}<br><input name="email" style="width:220px" value="${esc(a.email || '')}" placeholder="you@example.com" ${a.env && a.env.email ? 'disabled' : ''}></label>
+        <span style="display:flex;gap:6px;align-self:flex-end">
+          <button class="primary" ${a.busy ? 'disabled' : ''}>Save &amp; get certificate</button>
+          ${a.names && a.names.length && !a.busy ? '<button type="button" id="acme-renew">Renew now</button>' : ''}
+          ${a.domains && a.domains.length && !(a.env && a.env.domains) ? '<button type="button" class="danger" id="acme-off">Turn off</button>' : ''}
+        </span>
+      </form>
+      <details class="dim" style="margin-top:6px"><summary style="cursor:pointer">How to set it up</summary>
+        <ol style="margin:6px 0;padding-left:20px">
+          <li>In Cloudflare DNS, add a record for the name (e.g. <code>media</code>): <b>CNAME</b> to your seedbox's host name (or <b>A</b> to its IP) with the proxy <b>off</b> (grey cloud). Cloudflare's proxy can't forward this port and its free plan doesn't allow streaming video.</li>
+          <li>Cloudflare → My Profile → API Tokens → <b>Create Token</b> → template <b>Edit zone DNS</b>. Add a second permission <b>Zone · Zone · Read</b>. Zone Resources: <i>Include · Specific zone ·</i> your domain. Create it and paste it here.</li>
+          <li>Press <b>Save &amp; get certificate</b>. It takes about a minute (a temporary <code>_acme-challenge</code> TXT record is added and removed). It renews by itself before it expires.</li>
+          <li>Open Delos at <code>https://your.domain:${esc(location.port || 'port')}</code> and use that address in the apps too.</li>
+        </ol></details>
+    </div>`;
+  }
+  function wireACME(a) {
+    clearTimeout(acmePoll);
+    // while it works, refresh only the status line (a full redraw would wipe what's being typed)
+    const poll = async () => {
+      const t = await api('admin/tls').catch(() => null);
+      if (!t || !t.acme || !$('#acme-state')) return;
+      if (t.acme.busy) { $('#acme-state').innerHTML = acmeState(t.acme); acmePoll = setTimeout(poll, 2000); } else renderTLS(t);
+    };
+    if (a.busy) acmePoll = setTimeout(poll, 2000);
+    const f = $('#acme-form');
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const body = { domains: f.domains.disabled ? [] : f.domains.value.split(/[\s,]+/).filter(Boolean), email: f.email.value.trim(), token: f.token.value.trim() };
+      if (!f.domains.disabled && !body.domains.length) return toast('Enter a domain');
+      if (!a.hasToken && !body.token) return toast('Paste the Cloudflare API token');
+      try { renderTLS(await api('admin/tls/acme', { method: 'POST', body })); } catch (err) { toast(err.message); }
+    };
+    const rn = $('#acme-renew');
+    if (rn) rn.onclick = () => confirmBox('Get a new certificate now? It renews by itself, so this is only needed if something went wrong. (Let\'s Encrypt allows 5 certificates for the same names per week.)', 'Renew', async () => {
+      try { renderTLS(await api('admin/tls/acme/renew', { method: 'POST' })); } catch (err) { toast(err.message); }
+    }, false);
+    const off = $('#acme-off');
+    if (off) off.onclick = () => confirmBox('Stop using Let\'s Encrypt? The saved token is deleted and the built-in certificate is used again.', 'Turn off', async () => {
+      try { renderTLS(await api('admin/tls/acme', { method: 'POST', body: { domains: [], email: '', token: '' } })); toast('Turned off'); } catch (err) { toast(err.message); }
+    });
   }
   const loadUpdate = () => api('admin/update').then(renderUpdate).catch(() => {});
 

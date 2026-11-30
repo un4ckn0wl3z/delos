@@ -650,6 +650,8 @@ STREAMMKV_PASS='change-me' ./streammkv-linux-amd64 \
 | `-tls` | `STREAMMKV_TLS` | `on` | https ที่ port เดียวกับ http (`off` เพื่อปิด) |
 | `-tls-cert` / `-tls-key` | `STREAMMKV_TLS_CERT` / `_KEY` | — (ใบรับรองในตัว) | ใช้ใบรับรองของคุณเอง (โหลดใหม่เมื่อไฟล์เปลี่ยน) |
 | | `STREAMMKV_TLS_HOSTS` | — | ชื่อ/IP เพิ่มสำหรับใบรับรองในตัว คั่นด้วย comma |
+| | `STREAMMKV_ACME_DOMAINS` / `STREAMMKV_CF_TOKEN` / `STREAMMKV_ACME_EMAIL` | — (ตั้งใน /admin) | Let's Encrypt ผ่าน DNS ของ Cloudflare (ดูด้านล่าง) ถ้าตั้งไว้จะใช้แทนค่าในหน้า admin |
+| | `STREAMMKV_ACME_DIRECTORY` | Let's Encrypt | ACME server อื่น หรือ `staging` สำหรับ server ทดสอบของ Let's Encrypt |
 | `-max-streams` | `STREAMMKV_MAX_STREAMS` | `3` | ค่าเริ่มต้นของขีดจำกัด transcode (เปลี่ยนทีหลังใน /admin) |
 
 #### HTTPS (มีในตัว)
@@ -659,6 +661,17 @@ server ตอบทั้ง **http และ https ที่ port เดีย�
 - ถ้าไม่ได้ตั้งใบรับรอง server จะสร้าง certificate authority เล็กๆ ของตัวเองใน `<data>/tls` เปิดครั้งแรก browser จะเตือน — กด *Advanced → Proceed* ครั้งเดียว หรือติดตั้งใบรับรองจาก **`/tls`** (หน้าช่วยเหลือพร้อมปุ่มดาวน์โหลดและขั้นตอนสำหรับ Windows, macOS, iPhone/iPad, Android, Linux และ Firefox) แล้วจะไม่เตือนอีก
 - ใบรับรองนั้น **จำกัดชื่อ** ไว้เฉพาะชื่อ/IP ของ server นี้ จึงเอาไปใช้กับเว็บอื่นไม่ได้ ชื่อเรียนรู้จาก address ที่ใช้เปิด **/admin** และแก้ได้ในส่วน *HTTPS* ของหน้า admin (เปลี่ยนแล้วจะได้ใบใหม่ที่อุปกรณ์ต้องติดตั้งใหม่)
 - มีใบรับรองจริง (Let's Encrypt, Cloudflare origin cert, …)? ตั้ง `STREAMMKV_TLS_CERT` / `STREAMMKV_TLS_KEY`
+
+#### โดเมนของคุณเองกับ Let's Encrypt (DNS บน Cloudflare)
+
+ถ้า DNS ของโดเมนอยู่บน Cloudflare, Delos ขอใบรับรองจริงที่ browser เชื่อถือได้เอง ไม่มีคำเตือน ไม่ต้องติดตั้งอะไรบนอุปกรณ์ และ**ไม่ต้องใช้ port 80 หรือ 443** จึงใช้ได้กับ port ของ seedbox เช่น `:26480` ใช้วิธี **DNS-01** ของ ACME: ใส่ TXT record `_acme-challenge` ชั่วคราวผ่าน Cloudflare API ให้ Let's Encrypt ตรวจ แล้วลบออก
+
+1. **DNS record** — ใน Cloudflare เพิ่ม `media` (ชื่ออะไรก็ได้) เป็น **CNAME** ไปที่ชื่อ host ของ seedbox หรือ **A** ไปที่ IP โดย**ปิด proxy** (เมฆสีเทา) proxy ของ Cloudflare ส่งต่อ port แปลกๆ ไม่ได้ และแพลนฟรีไม่อนุญาตให้ stream วิดีโอ ข้อมูลจึงวิ่งตรงไป seedbox
+2. **API token** — Cloudflare → *My Profile → API Tokens → Create Token* → เลือก template **Edit zone DNS** เพิ่มสิทธิ์ **Zone · Zone · Read** และจำกัด *Zone Resources* ไว้ที่โดเมนของคุณ
+3. **หน้า admin** — *Settings → HTTPS → Let's Encrypt*: ใส่โดเมนกับ token แล้วกด **Save & get certificate** ใช้เวลาประมาณหนึ่งนาที
+4. เปิด `https://media.example.com:26480` (port ของคุณ) ทั้งใน browser และในแอป
+
+ใบรับรองนี้ใช้กับชื่อของมันเท่านั้น (เลือกจาก SNI) ส่วน IP และชื่ออื่นยังใช้ใบรับรองในตัวเหมือนเดิม อุปกรณ์ที่ติดตั้งไว้แล้วจึงไม่กระทบ ต่ออายุเองเมื่อเหลืออายุหนึ่งในสาม (30 วันสำหรับใบ 90 วัน) ไฟล์อยู่ใน `<data>/tls` (`acme.json` เก็บ token อ่านได้เฉพาะเจ้าของ) ใช้ wildcard (`*.example.com`) ได้ ถ้าจะลองโดยไม่กินโควตาจริง ตั้ง `STREAMMKV_ACME_DIRECTORY=staging`
 
 #### Reverse proxy
 

@@ -81,7 +81,8 @@
   } else {
     st.innerHTML = 'HTTPS is turned off on this server (STREAMMKV_TLS=off). Ask the admin to turn it on.';
   }
-  if (info.mode !== 'builtin') document.getElementById('ca').hidden = true;
+  // a real (Let's Encrypt) certificate covers this address: nothing to install
+  if (info.mode !== 'builtin' || info.trusted) document.getElementById('ca').hidden = true;
   else {
     document.getElementById('fp').textContent = 'SHA-256 ' + (info.fingerprint || '');
     document.getElementById('hosts').textContent = (info.hosts || []).join(', ');

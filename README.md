@@ -660,6 +660,8 @@ To keep it running with no systemd: `nohup ... > streammkv.log 2>&1 &` or `scree
 | `-tls` | `STREAMMKV_TLS` | `on` | https on the same port as http (`off` to disable) |
 | `-tls-cert` / `-tls-key` | `STREAMMKV_TLS_CERT` / `_KEY` | — (built-in certificate) | use your own certificate (reloaded when the file changes) |
 | | `STREAMMKV_TLS_HOSTS` | — | extra names/IPs for the built-in certificate, comma-separated |
+| | `STREAMMKV_ACME_DOMAINS` / `STREAMMKV_CF_TOKEN` / `STREAMMKV_ACME_EMAIL` | — (set in /admin) | Let's Encrypt via Cloudflare DNS (see below); override the dashboard settings |
+| | `STREAMMKV_ACME_DIRECTORY` | Let's Encrypt | another ACME server, or `staging` for Let's Encrypt's test server |
 | `-max-streams` | `STREAMMKV_MAX_STREAMS` | `3` | starting value for the transcode limit (change it later in /admin) |
 
 #### HTTPS (built in)
@@ -669,6 +671,17 @@ The server answers **http and https on the same port** — `http://box:port` and
 - With no certificate configured, the server makes its own small certificate authority in `<data>/tls`. The first visit shows a browser warning — click *Advanced → Proceed* once — or install the certificate from **`/tls`** (a help page with a download button and steps for Windows, macOS, iPhone/iPad, Android, Linux and Firefox) so the warning never appears.
 - That certificate is **name-constrained** to this server's own names/IPs, so it can't be misused for any other website. The names are learned from the address you open **/admin** with, and can be edited in the dashboard's *HTTPS* section (changing them makes a new certificate that devices must install again).
 - Have a real certificate (Let's Encrypt, Cloudflare origin cert, …)? Set `STREAMMKV_TLS_CERT` / `STREAMMKV_TLS_KEY`.
+
+#### Your own domain with Let's Encrypt (Cloudflare DNS)
+
+If your domain's DNS is on Cloudflare, Delos can get a real, trusted certificate by itself — no browser warning and nothing to install on devices — **without port 80 or 443**, so it works on a seedbox port like `:26480`. It uses the ACME **DNS-01** challenge: a temporary `_acme-challenge` TXT record is added through the Cloudflare API, checked by Let's Encrypt and removed again.
+
+1. **DNS record** — in Cloudflare, add `media` (any name) as a **CNAME** to the seedbox's host name, or an **A** record to its IP, with the proxy **off** (grey cloud). Cloudflare's proxy can't forward a custom port and its free plan doesn't allow streaming video, so traffic goes straight to the seedbox.
+2. **API token** — Cloudflare → *My Profile → API Tokens → Create Token* → template **Edit zone DNS**, add the permission **Zone · Zone · Read**, and limit *Zone Resources* to your domain.
+3. **Dashboard** — *Settings → HTTPS → Let's Encrypt*: enter the domain and the token, press **Save & get certificate**. It takes about a minute.
+4. Open `https://media.example.com:26480` (your port) in the browser and the apps.
+
+The certificate is served only for its own names (picked by SNI); the IP and any other name keep the built-in certificate, so devices that installed it are unaffected. It renews by itself when a third of its life is left (30 days for a 90-day certificate). Files live in `<data>/tls` (`acme.json` holds the token, readable only by you). Wildcards (`*.example.com`) work too. To try without touching the real rate limits, set `STREAMMKV_ACME_DIRECTORY=staging`.
 
 #### Reverse proxy
 

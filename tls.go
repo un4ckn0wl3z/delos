@@ -14,6 +14,8 @@ package main
 //     The CA is name-constrained to this server's host names, so even if its key leaked it
 //     could not be used to impersonate any other site. Host names are learned from the
 //     address the admin uses to open the dashboard (and can be edited there).
+//   - on top of the built-in one, an optional Let's Encrypt certificate for your own domain,
+//     obtained with a DNS-01 challenge on Cloudflare (acme.go). It is served for its names only.
 //
 // STREAMMKV_TLS=off (-tls off) turns it all off.
 
@@ -153,6 +155,8 @@ type TLSManager struct {
 	certFile, keyFile string
 	checked           time.Time
 	modTime           time.Time
+
+	acme *ACME // Let's Encrypt for the admin's own domain (built-in mode only)
 }
 
 type tlsState struct {
@@ -186,6 +190,7 @@ func NewTLSManager(cfg Config, mode string) (*TLSManager, error) {
 		json.Unmarshal(b, &st)
 	}
 	m.learned = st.Hosts
+	m.acme = NewACME(m.dir)
 	if err := m.load(); err != nil {
 		log.Printf("tls: %v — making a new certificate authority", err)
 		if err := m.issue(true); err != nil {
@@ -193,12 +198,18 @@ func NewTLSManager(cfg Config, mode string) (*TLSManager, error) {
 		}
 	}
 	go m.renewLoop()
+	m.acme.Maybe(false)
 	return m, nil
 }
 
 func (m *TLSManager) Enabled() bool { return m.mode != "off" }
 
-func (m *TLSManager) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+func (m *TLSManager) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	if m.acme != nil && hello != nil {
+		if c := m.acme.CertFor(hello.ServerName); c != nil {
+			return c, nil
+		}
+	}
 	if m.mode == "custom" {
 		m.mu.RLock()
 		stale := time.Since(m.checked) > 30*time.Second
@@ -410,6 +421,7 @@ func (m *TLSManager) issue(newCA bool) error {
 
 func (m *TLSManager) renewLoop() {
 	for range time.Tick(12 * time.Hour) {
+		m.acme.Maybe(false)
 		m.mu.RLock()
 		exp := m.leafExp
 		m.mu.RUnlock()
@@ -427,7 +439,7 @@ func (m *TLSManager) Learn(hostport string) {
 		return
 	}
 	h := cleanHost(hostport)
-	if h == "" {
+	if h == "" || (m.acme != nil && m.acme.Covers(h)) {
 		return
 	}
 	m.mu.RLock()
@@ -501,6 +513,9 @@ func (m *TLSManager) Status() map[string]any {
 		out["fingerprint"] = strings.ToUpper(fmt.Sprintf("% x", sum[:]))
 		out["caCreated"] = m.caMade
 	}
+	if m.acme != nil {
+		out["acme"] = m.acme.Status()
+	}
 	return out
 }
 
@@ -521,6 +536,9 @@ func (s *Server) tlsRoutes(mux *http.ServeMux) {
 		out := map[string]any{"mode": st["mode"]}
 		if st["mode"] == "builtin" {
 			out["fingerprint"], out["hosts"] = st["fingerprint"], st["hosts"]
+			if s.tls.acme != nil && s.tls.acme.CertFor(cleanHost(r.Host)) != nil {
+				out["trusted"] = true // a real certificate covers the address the user came in by
+			}
 		}
 		writeJSON(w, 200, out)
 	})
@@ -539,6 +557,37 @@ func (s *Server) tlsRoutes(mux *http.ServeMux) {
 			httpErr(w, 400, err.Error())
 			return
 		}
+		writeJSON(w, 200, s.tls.Status())
+	}))
+	// Let's Encrypt settings: {domains, email, token}; an empty token keeps the saved one,
+	// empty domains turn it off. Saving starts getting a certificate in the background.
+	mux.HandleFunc("POST /api/admin/tls/acme", s.adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		if s.tls.acme == nil {
+			httpErr(w, 400, "Let's Encrypt needs the built-in HTTPS mode (no -tls-cert)")
+			return
+		}
+		var body struct {
+			Domains []string `json:"domains"`
+			Email   string   `json:"email"`
+			Token   string   `json:"token"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&body); err != nil {
+			httpErr(w, 400, "bad request")
+			return
+		}
+		if err := s.tls.acme.Save(body.Domains, body.Email, body.Token); err != nil {
+			httpErr(w, 400, err.Error())
+			return
+		}
+		s.tls.acme.Maybe(true)
+		writeJSON(w, 200, s.tls.Status())
+	}))
+	mux.HandleFunc("POST /api/admin/tls/acme/renew", s.adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		if s.tls.acme == nil || !s.tls.acme.Configured() {
+			httpErr(w, 400, "set a domain and a Cloudflare API token first")
+			return
+		}
+		s.tls.acme.Renew()
 		writeJSON(w, 200, s.tls.Status())
 	}))
 }
