@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -306,6 +307,12 @@ type ServerSettings struct {
 	DiscordButtons []string `json:"discordButtons,omitempty"`
 	// The address the "open" / "web" buttons link to ("" = the address the app uses).
 	DiscordURL string `json:"discordUrl,omitempty"`
+	// FTP / FTPS (ftp.go): port (0 = off), passive port range "26490-26499" ("" = any),
+	// address for PASV replies ("" = the one the client reached), clear-text FTP allowed.
+	FTPPort     int    `json:"ftpPort,omitempty"`
+	FTPPassive  string `json:"ftpPassive,omitempty"`
+	FTPPublicIP string `json:"ftpPublicIp,omitempty"`
+	FTPPlain    bool   `json:"ftpPlain,omitempty"`
 }
 
 type SettingsStore struct {
@@ -399,6 +406,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		DiscordAppID   *string   `json:"discordAppId"`
 		DiscordButtons *[]string `json:"discordButtons"`
 		DiscordURL     *string   `json:"discordUrl"`
+		FTPPort        *int      `json:"ftpPort"`
+		FTPPassive     *string   `json:"ftpPassive"`
+		FTPPublicIP    *string   `json:"ftpPublicIp"`
+		FTPPlain       *bool     `json:"ftpPlain"`
 	}
 	if !decodeJSON(w, r, &b) {
 		return
@@ -525,6 +536,32 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		cur.DiscordURL = v
 	}
+	if b.FTPPort != nil {
+		if p := *b.FTPPort; p != 0 && (p < 1024 || p > 65535) {
+			httpErr(w, 400, "FTP port: 1024–65535, or 0 to turn FTP off")
+			return
+		}
+		cur.FTPPort = *b.FTPPort
+	}
+	if b.FTPPassive != nil {
+		v := strings.ReplaceAll(strings.TrimSpace(*b.FTPPassive), " ", "")
+		if lo, _ := parsePortRange(v); v != "" && lo == 0 {
+			httpErr(w, 400, "passive ports: a range like 26490-26499 (1024–65535, at most 1000 ports), or empty for any")
+			return
+		}
+		cur.FTPPassive = v
+	}
+	if b.FTPPublicIP != nil {
+		v := strings.TrimSpace(*b.FTPPublicIP)
+		if v != "" && net.ParseIP(v).To4() == nil {
+			httpErr(w, 400, "public IP: an IPv4 address like 203.0.113.5, or empty")
+			return
+		}
+		cur.FTPPublicIP = v
+	}
+	if b.FTPPlain != nil {
+		cur.FTPPlain = *b.FTPPlain
+	}
 	if b.UserLibRoot != nil {
 		v := strings.TrimSpace(*b.UserLibRoot)
 		if v != "" {
@@ -548,6 +585,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if metaChanged {
 		go s.index.RefreshAllMetadata(b.TMDBLang != nil)
 	}
+	if b.FTPPort != nil {
+		s.ftp.Apply()
+	}
 	writeJSON(w, 200, s.adminSettings())
 }
 
@@ -557,7 +597,7 @@ func (s *Server) adminSettings() map[string]any {
 		"seed":     map[string]any{"ratio": cur.SeedRatio, "hours": cur.SeedHours, "action": cmp.Or(cur.SeedAction, "stop")},
 		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff},
 		"chat":     map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
-		"discord": s.discordConfig()}
+		"discord": s.discordConfig(), "ftp": s.ftp.Status()}
 }
 
 // discordConfig: what the desktop app needs for Rich Presence (also in /api/me).

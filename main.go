@@ -63,6 +63,7 @@ type Server struct {
 	chat       *Chat
 	avatars    *Avatars
 	tls        *TLSManager
+	ftp        *FTPServer
 	playlists  *Playlists
 	stats      *Stats
 	watchlists *Watchlists
@@ -211,6 +212,8 @@ func main() {
 		log.Printf("tls: %v — HTTPS disabled", err)
 		s.tls = &TLSManager{mode: "off"}
 	}
+	s.ftp = NewFTPServer(s)
+	s.ftp.Apply()
 	go s.index.Loop()
 	s.updater = NewUpdater(s, s.settings)
 	go s.updater.Loop()

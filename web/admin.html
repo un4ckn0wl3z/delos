@@ -270,6 +270,20 @@
   </section>
 
   <section data-tab="settings">
+    <h2>FTP</h2>
+    <form class="add" id="ftp-form" style="border-top:none;font-size:13px;flex-wrap:wrap">
+      <span class="dim" style="flex-basis:100%">Move files in and out by hand with FileZilla / WinSCP, signing in with Delos accounts: admins, and users you give FTP access (Users → FTP). The folders are the libraries each user can see; uploads are picked up by a rescan.</span>
+      <label class="dim" title="0 = off. A free port on this server, like the web port + 1.">Port <input type="number" name="port" min="0" max="65535" style="width:90px"></label>
+      <label class="dim" title="The data connections use these ports. Empty = any free port (fine without a firewall).">Passive ports <input name="pasv" style="width:120px" placeholder="any"></label>
+      <label class="dim" title="Only if FileZilla says it can't connect for listings: the server's public IPv4 for PASV replies.">Public IP <input name="ip" style="width:130px" placeholder="automatic"></label>
+      <label class="dim" title="Passwords would cross the internet unencrypted. Leave off: every FTP client does FTPS."><input type="checkbox" name="plain"> Allow plain FTP</label>
+      <span class="sp" style="flex:1"></span>
+      <button class="primary">Save</button>
+      <span class="dim" id="ftp-state" style="flex-basis:100%;font-size:12.5px"></span>
+    </form>
+  </section>
+
+  <section data-tab="settings">
     <h2>Discord</h2>
     <form class="add" id="discord-form" style="border-top:none;font-size:13px;flex-wrap:wrap">
       <span class="dim">The desktop app can show <i>Watching …</i> / <i>Listening to …</i> on a user's Discord profile (each user turns it on in the app's settings).</span>
@@ -664,7 +678,7 @@
     const pu = page('users', d.users, () => renderUsers(lastUsers));
     $('#users').innerHTML = `<table><tr><th>User</th><th class="h-m">Last seen</th><th class="h-m">Watching</th><th class="h-m">Created</th><th></th></tr>${
       pu.items.map((u) => `<tr data-u="${esc(u.name)}">
-        <td>${u.avatar ? `<img src="${BASE}api/avatar/${encodeURIComponent(u.name)}?v=${u.avatar}" alt="" style="width:26px;height:26px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:7px">` : ''}<b>${esc(u.name)}</b>${u.admin ? '<span class="badge">admin</span>' : ''}${!u.admin && u.editor ? '<span class="badge t-tv">editor</span>' : ''}${!u.admin && u.downloader ? '<span class="badge t-music">downloader</span>' : ''}${!u.admin && u.offline ? '<span class="badge t-videos" title="May save files to their own device">offline</span>' : ''}${!u.admin ? ((u.roles || []).length ? u.roles.map((id) => `<span class="badge role" title="Role">🏷 ${esc(roleName(id))}</span>`).join('') : '<span class="badge guest" title="No role yet: sees the libraries set for them alone">Guest</span>') : ''}${u.name === d.me ? '<span class="badge you">you</span>' : ''}
+        <td>${u.avatar ? `<img src="${BASE}api/avatar/${encodeURIComponent(u.name)}?v=${u.avatar}" alt="" style="width:26px;height:26px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:7px">` : ''}<b>${esc(u.name)}</b>${u.admin ? '<span class="badge">admin</span>' : ''}${!u.admin && u.editor ? '<span class="badge t-tv">editor</span>' : ''}${!u.admin && u.downloader ? '<span class="badge t-music">downloader</span>' : ''}${!u.admin && u.offline ? '<span class="badge t-videos" title="May save files to their own device">offline</span>' : ''}${!u.admin && u.ftp ? `<span class="badge" title="FTP access">ftp ${u.ftp === 'upload' ? '⇅' : '↓'}</span>` : ''}${!u.admin ? ((u.roles || []).length ? u.roles.map((id) => `<span class="badge role" title="Role">🏷 ${esc(roleName(id))}</span>`).join('') : '<span class="badge guest" title="No role yet: sees the libraries set for them alone">Guest</span>') : ''}${u.name === d.me ? '<span class="badge you">you</span>' : ''}
           ${u.streams ? `<span class="dim"> · ${u.streams} stream${u.streams > 1 ? 's' : ''}</span>` : ''}
           ${(u.clients || []).length ? `<div class="clients">${u.clients.slice(0, 4).map((c) => `<span class="client${c.outdated ? ' old' : ''}" title="${esc(clientLabel(c))} · last used ${ago(c.last)}${c.outdated ? ' · older than the server — update the app' : ''}">${clientIcon(c)} ${esc(clientLabel(c))}${c.outdated ? ' ⚠' : ''}</span>`).join('')}</div>` : ''}</td>
         <td class="h-m dim">${ago(u.lastSeen)}</td>
@@ -678,6 +692,7 @@
           ${u.admin ? '' : `<button data-a="editor" title="Editors can fix wrong movie / show / music info">${u.editor ? 'Remove editor' : 'Make editor'}</button>`}
           ${u.admin ? '' : `<button data-a="downloader" title="Downloaders can add HTTP and torrent downloads into libraries they can see">${u.downloader ? 'Remove downloader' : 'Make downloader'}</button>`}
           ${u.admin ? '' : `<button data-a="limits" title="Limit the user's personal libraries">Limits${u.maxItems || u.maxBytes ? ' ✓' : ''}</button>`}
+          ${u.admin ? '' : `<button data-a="ftp" title="Sign in to the FTP server with their Delos account">FTP${u.ftp ? (u.ftp === 'upload' ? ': upload' : ': read') : ''}</button>`}
           ${u.admin ? '' : `<button data-a="offline" title="Let them save movies to their own device (app offline library / browser download)">${u.offline ? 'Revoke offline' : 'Allow offline'}</button>`}
           <button data-a="role">${u.admin ? 'Remove admin' : 'Make admin'}</button>
           ${u.avatar ? '<button data-a="avatar" title="Remove this user\'s profile picture">Remove picture</button>' : ''}
@@ -724,6 +739,21 @@
               try {
                 await api(`admin/users/${n}/limits`, { method: 'POST', body: { maxItems: Math.max(0, parseInt(b.querySelector('#mi').value, 10) || 0), maxBytes: Math.round(Math.max(0, parseFloat(b.querySelector('#mb').value) || 0) * 1073741824) } });
                 close(); toast('Limits saved'); loadUsers();
+              } catch (x) { b.querySelector('#e').textContent = x.message; }
+            };
+          });
+      } else if (a === 'ftp') {
+        modal(`<h3>FTP access · ${esc(u.name)}</h3>
+          <div class="dim" style="margin-bottom:8px">They sign in with their Delos user name and password and see the libraries they can see.</div>
+          <label><input type="radio" name="lv" value="" ${!u.ftp ? 'checked' : ''}> No FTP</label><br>
+          <label><input type="radio" name="lv" value="read" ${u.ftp === 'read' ? 'checked' : ''}> Download only</label><br>
+          <label><input type="radio" name="lv" value="upload" ${u.ftp === 'upload' ? 'checked' : ''}> Download and upload <span class="dim">(new files and folders; they can change or delete only what they uploaded)</span></label>
+          <div class="err" id="e"></div><div class="row"><button data-close>Cancel</button><button class="primary" id="ok">Save</button></div>`,
+          (b, close) => {
+            b.querySelector('#ok').onclick = async () => {
+              try {
+                await api(`admin/users/${n}/ftp`, { method: 'POST', body: { ftp: b.querySelector('input[name=lv]:checked').value } });
+                close(); toast('FTP access saved'); loadUsers();
               } catch (x) { b.querySelector('#e').textContent = x.message; }
             };
           });
@@ -939,6 +969,14 @@
       const cf = $('#chatf-form');
       if (document.activeElement.form !== cf) { cf.mb.value = st.chat.maxMB; cf.days.value = st.chat.keepDays; }
       $('#chatf-used').textContent = `${size(st.chat.usedBytes)} used${st.chat.maxMB ? '' : ' · attachments are off'}${st.chat.keepDays ? '' : ' · kept forever'}`;
+    }
+    if (st.ftp) {
+      const ff2 = $('#ftp-form'), x = st.ftp;
+      if (document.activeElement.form !== ff2) { ff2.port.value = x.port || 0; ff2.pasv.value = x.passive || ''; ff2.ip.value = x.publicIP || ''; ff2.plain.checked = !!x.plain; }
+      const host = location.hostname;
+      $('#ftp-state').innerHTML = !x.port ? 'Off.'
+        : x.error ? `<span style="color:var(--bad)">⚠️ Port ${x.port}: ${esc(x.error)}</span>`
+        : `✅ Running — in FileZilla: host <code>${esc(host)}</code>, port <code>${x.port}</code>, protocol <b>FTP</b>, encryption <b>Require explicit FTP over TLS</b>, your Delos user name and password.${x.connections ? ` · ${x.connections} connected${(x.users || []).length ? ': ' + x.users.map(esc).join(', ') : ''}` : ''}${x.tls ? '' : ' <span style="color:var(--bad)">HTTPS is off, so FTPS is too — only plain FTP would work.</span>'}`;
     }
     if (st.discord) {
       const df = $('#discord-form'), v = st.discord.appId || '';
@@ -1411,6 +1449,17 @@
       renderMeta(await api('admin/settings', { method: 'POST', body: { chatMaxMB: Math.max(0, Math.round(+f.mb.value || 0)), chatKeepDays: Math.max(0, Math.round(+f.days.value || 0)) } }));
       document.activeElement.blur(); toast('Saved');
     } catch (x) { toast(x.message); }
+  };
+  $('#ftp-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const go = async () => {
+      try {
+        renderMeta(await api('admin/settings', { method: 'POST', body: { ftpPort: Math.max(0, parseInt(f.port.value, 10) || 0), ftpPassive: f.pasv.value.trim(), ftpPublicIp: f.ip.value.trim(), ftpPlain: f.plain.checked } }));
+        document.activeElement.blur(); toast('Saved');
+      } catch (x) { toast(x.message); }
+    };
+    if (f.plain.checked) confirmBox('Allow plain FTP? Passwords and files would cross the internet unencrypted.', 'Allow', go); else go();
   };
   $('#discord-form').off.onchange = (e) => { $('#discord-form').id.disabled = e.target.checked; };
   $('#discord-form').onsubmit = async (e) => {

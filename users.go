@@ -45,6 +45,8 @@ type User struct {
 	// Roles (ids) the user has: they add libraries and permissions. With roles, Libraries
 	// above means extra libraries for this user only (nil = none extra).
 	Roles []string `json:"roles,omitempty"`
+	// FTP: "" (none), "read" or "upload" (see ftp.go). Admins always have full access.
+	FTP string `json:"ftp,omitempty"`
 }
 
 type UserView struct {
@@ -62,6 +64,7 @@ type UserView struct {
 	// What the user can see in the end (roles + own); nil = all.
 	Access  *[]string `json:"access"`
 	Offline bool      `json:"offline"`
+	FTP     string    `json:"ftp,omitempty"`
 }
 
 // UserStore keeps users.json in memory. The file is re-read when it changes on
@@ -222,7 +225,7 @@ func (us *UserStore) List() []UserView {
 	defer us.mu.Unlock()
 	out := make([]UserView, 0, len(us.users))
 	for n, u := range us.users {
-		v := UserView{Name: n, Admin: u.Admin, Created: u.Created, LastSeen: us.lastSeen[n], Libraries: u.Libraries, Editor: u.Editor, Downloader: u.Downloader, MaxItems: u.MaxItems, MaxBytes: u.MaxBytes, Offline: u.Offline, Roles: append([]string{}, u.Roles...)}
+		v := UserView{Name: n, Admin: u.Admin, Created: u.Created, LastSeen: us.lastSeen[n], Libraries: u.Libraries, Editor: u.Editor, Downloader: u.Downloader, MaxItems: u.MaxItems, MaxBytes: u.MaxBytes, Offline: u.Offline, Roles: append([]string{}, u.Roles...), FTP: u.FTP}
 		if acc := us.librariesLocked(u); acc != nil {
 			v.Access = &acc
 		}
@@ -331,6 +334,30 @@ func (us *UserStore) SetDownloader(name string, on bool) error {
 		return errors.New("no such user")
 	}
 	u.Downloader = on
+	return us.saveLocked()
+}
+
+// FTP: the user's FTP access ("", "read", "upload"); admins: see Server.ftpLevel.
+func (us *UserStore) FTP(name string) string {
+	us.mu.Lock()
+	defer us.mu.Unlock()
+	if u, ok := us.users[name]; ok {
+		return u.FTP
+	}
+	return ""
+}
+
+func (us *UserStore) SetFTP(name, level string) error {
+	if level != "" && level != "read" && level != "upload" {
+		return errors.New(`FTP access is "", "read" or "upload"`)
+	}
+	us.mu.Lock()
+	defer us.mu.Unlock()
+	u, ok := us.users[name]
+	if !ok {
+		return errors.New("no such user")
+	}
+	u.FTP = level
 	return us.saveLocked()
 }
 

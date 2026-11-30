@@ -689,6 +689,15 @@ location /streammkv/ {
 
 แล้วเปิด `https://your.box/streammkv/`
 
+#### FTP (FileZilla / WinSCP)
+
+ไว้ย้ายไฟล์เข้าออกเอง Delos มี server **FTPS** ในตัว login ด้วย**บัญชี Delos** เปิดได้ในหน้า admin (*Settings → FTP*): เลือก port ว่าง (เช่น port เว็บ + 1) และถ้า seedbox มี firewall ให้ตั้งช่วง passive port เล็กๆ (เช่น `26490-26499`)
+
+- **ใครเข้าได้:** admin และ user ที่ให้สิทธิ์ใน *Users → FTP*: **โหลดอย่างเดียว** หรือ **โหลดและอัปโหลด** (ไฟล์และโฟลเดอร์ใหม่ เขียนทับ เปลี่ยนชื่อ หรือลบได้เฉพาะที่ตัวเองอัปโหลด)
+- **เห็นอะไร:** โฟลเดอร์บนสุดคือ library ที่ user นั้นเห็น แต่ละอันคือโฟลเดอร์ของ library บนดิสก์ อัปโหลด เปลี่ยนชื่อ หรือลบแล้ว library จะ scan ใหม่เอง
+- **วิธีเข้า:** FileZilla → host = server ของคุณ, port = port FTP, *Require explicit FTP over TLS*, user / password ของ Delos ใช้ใบรับรองเดียวกับ https (ใบ Let's Encrypt ถ้าเข้าด้วยโดเมน) FTP แบบไม่เข้ารหัสถูกปฏิเสธเว้นแต่จะอนุญาต ใช้ passive mode เท่านั้น
+- ลิมิตของ library ส่วนตัวใช้กับการอัปโหลดด้วย และใส่รหัสผิด 8 ครั้งจาก address เดียวจะถูกล็อก 15 นาที
+
 </details>
 
 <details>

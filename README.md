@@ -684,6 +684,15 @@ If your domain's DNS is on Cloudflare, Delos can get a real, trusted certificate
 
 The certificate is served only for its own names (picked by SNI); the IP and any other name keep the built-in certificate, so devices that installed it are unaffected. It renews by itself when a third of its life is left (30 days for a 90-day certificate). Files live in `<data>/tls` (`acme.json` holds the token, readable only by you). Wildcards (`*.example.com`) work too. To try without touching the real rate limits, set `STREAMMKV_ACME_DIRECTORY=staging`.
 
+#### FTP (FileZilla / WinSCP)
+
+For moving files by hand, Delos has a built-in **FTPS** server that signs in with **Delos accounts**. Turn it on in the dashboard (*Settings → FTP*): pick a free port (e.g. the web port + 1) and, if the seedbox has a firewall, a small passive range (e.g. `26490-26499`).
+
+- **Who:** admins, and users you give access in *Users → FTP*: **download only**, or **download and upload** (new files and folders; they can overwrite, rename or delete only what they uploaded themselves).
+- **What:** the top folder lists the libraries that user can see; each is the library's folder on disk. Uploads, renames and deletes start a rescan of the library.
+- **How:** FileZilla → host = your server, port = the FTP port, *Require explicit FTP over TLS*, your Delos user name and password. The certificate is the same as for https (the Let's Encrypt one on your domain). Plain FTP is refused unless you allow it; passive mode only.
+- Personal-library limits apply to uploads, and 8 wrong passwords from one address lock it out for 15 minutes.
+
 #### Reverse proxy
 
 If the seedbox already has nginx with a real certificate, you can also mount Delos under a subpath:

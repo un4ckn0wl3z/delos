@@ -664,6 +664,18 @@ func (s *Server) downloadRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/downloads/{id}/retry", s.downloader(s.handleDownloadRetry))
 	mux.HandleFunc("DELETE /api/downloads/{id}", s.downloader(s.handleDownloadDelete))
 	mux.HandleFunc("POST /api/admin/users/{name}/downloader", s.adminOnly(s.handleAdminDownloader))
+	// FTP access: {"ftp": "" | "read" | "upload"}
+	mux.HandleFunc("POST /api/admin/users/{name}/ftp", s.adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		var b struct{ FTP string }
+		if !decodeJSON(w, r, &b) {
+			return
+		}
+		if err := s.users.SetFTP(r.PathValue("name"), b.FTP); err != nil {
+			httpErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}))
 	mux.HandleFunc("POST /api/admin/rtorrent/test", s.adminOnly(s.handleRTorrentTest))
 }
 
