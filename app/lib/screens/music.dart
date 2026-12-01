@@ -292,6 +292,9 @@ class AlbumScreen extends StatelessWidget {
                       OutlinedButton.icon(icon: const Icon(Icons.shuffle), label: const Text('Shuffle'), onPressed: () => app.audio.playQueue(album.tracks, 0, shuffled: true)),
                       OutlinedButton.icon(icon: const Icon(Icons.queue_music), label: const Text('Queue'), onPressed: () => queueMenu(context, app, album.tracks)),
                       OutlinedButton.icon(icon: const Icon(Icons.playlist_add), label: const Text('Playlist'), onPressed: () => addToPlaylist(context, app, album.tracks)),
+                      if (app.playSave)
+                        OutlinedButton.icon(
+                            icon: const Icon(Icons.play_for_work), label: const Text('Play & save'), onPressed: () => app.audio.playQueue(album.tracks, 0, save: true)),
                       if (app.offline)
                         OutlinedButton.icon(icon: const Icon(Icons.download_for_offline_outlined), label: const Text('Save'), onPressed: () => saveMusic(context, app, album.tracks)),
                     ]),

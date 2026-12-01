@@ -245,6 +245,15 @@ class _MovieScreenState extends State<MovieScreen> {
                           if (mounted) setState(() {});
                         },
                       ),
+                      if (widget.app.playSave && OfflineStore.instance.byServer(widget.app.api.settings.server, it.path) == null)
+                        IconButton(
+                          tooltip: 'Play and save offline',
+                          icon: const Icon(Icons.download_for_offline_outlined),
+                          onPressed: () async {
+                            await openVideo(context, widget.app, widget.data, it, save: true);
+                            if (mounted) setState(() {});
+                          },
+                        ),
                       const SizedBox(width: 12),
                       Expanded(child: Text('${it.name}\n${fmtSize(it.size)}', maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Color(0xFF9AA3B2)))),
                     ]),

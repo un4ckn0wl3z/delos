@@ -38,11 +38,45 @@ func (us *UserStore) SetOffline(name string, on bool) error {
 	return us.saveLocked()
 }
 
+// CanPlaySave: the apps may save what this user plays to their device while it plays —
+// they need the offline permission, and an admin can turn just this off.
+func (us *UserStore) CanPlaySave(name string) bool {
+	if !us.IsOffline(name) {
+		return false
+	}
+	us.mu.Lock()
+	defer us.mu.Unlock()
+	u, ok := us.users[name]
+	return ok && (u.Admin || !u.NoPlaySave)
+}
+
+func (us *UserStore) SetPlaySave(name string, on bool) error {
+	us.mu.Lock()
+	defer us.mu.Unlock()
+	u, ok := us.users[name]
+	if !ok {
+		return errors.New("no such user")
+	}
+	u.NoPlaySave = !on
+	return us.saveLocked()
+}
+
 func (s *Server) offlineRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/download", s.auth(s.handleDownloadFile))
 	mux.HandleFunc("POST /api/download/zip", s.auth(s.handleDownloadZip))
 	mux.HandleFunc("POST /api/meta/lookup", s.auth(s.handleMetaLookup))
 	mux.HandleFunc("POST /api/admin/users/{name}/offline", s.adminOnly(s.handleAdminOffline))
+	mux.HandleFunc("POST /api/admin/users/{name}/playsave", s.adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		var b struct{ On bool }
+		if !decodeJSON(w, r, &b) {
+			return
+		}
+		if err := s.users.SetPlaySave(r.PathValue("name"), b.On); err != nil {
+			httpErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}))
 }
 
 var offlineActive = struct {

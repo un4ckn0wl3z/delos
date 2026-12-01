@@ -47,6 +47,9 @@ type User struct {
 	Roles []string `json:"roles,omitempty"`
 	// FTP: "" (none), "read" or "upload" (see ftp.go). Admins always have full access.
 	FTP string `json:"ftp,omitempty"`
+	// NoPlaySave: an admin took away "save while playing" (on by default for users who may
+	// save offline; see offline.go).
+	NoPlaySave bool `json:"noPlaySave,omitempty"`
 }
 
 type UserView struct {
@@ -62,9 +65,10 @@ type UserView struct {
 	MaxBytes   int64     `json:"maxBytes,omitempty"`
 	Roles      []string  `json:"roles"`
 	// What the user can see in the end (roles + own); nil = all.
-	Access  *[]string `json:"access"`
-	Offline bool      `json:"offline"`
-	FTP     string    `json:"ftp,omitempty"`
+	Access   *[]string `json:"access"`
+	Offline  bool      `json:"offline"`
+	FTP      string    `json:"ftp,omitempty"`
+	PlaySave bool      `json:"playSave"`
 }
 
 // UserStore keeps users.json in memory. The file is re-read when it changes on
@@ -225,7 +229,7 @@ func (us *UserStore) List() []UserView {
 	defer us.mu.Unlock()
 	out := make([]UserView, 0, len(us.users))
 	for n, u := range us.users {
-		v := UserView{Name: n, Admin: u.Admin, Created: u.Created, LastSeen: us.lastSeen[n], Libraries: u.Libraries, Editor: u.Editor, Downloader: u.Downloader, MaxItems: u.MaxItems, MaxBytes: u.MaxBytes, Offline: u.Offline, Roles: append([]string{}, u.Roles...), FTP: u.FTP}
+		v := UserView{Name: n, Admin: u.Admin, Created: u.Created, LastSeen: us.lastSeen[n], Libraries: u.Libraries, Editor: u.Editor, Downloader: u.Downloader, MaxItems: u.MaxItems, MaxBytes: u.MaxBytes, Offline: u.Offline, Roles: append([]string{}, u.Roles...), FTP: u.FTP, PlaySave: !u.NoPlaySave}
 		if acc := us.librariesLocked(u); acc != nil {
 			v.Access = &acc
 		}

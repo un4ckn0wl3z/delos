@@ -279,6 +279,12 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                 icon: const Icon(Icons.shuffle),
                 label: const Text('Shuffle'),
                 onPressed: tracks.isEmpty ? null : () => app.audio.playQueue(tracks, 0, shuffled: true)),
+            if (app.playSave)
+              IconButton(
+                tooltip: 'Play and save offline',
+                icon: const Icon(Icons.play_for_work),
+                onPressed: tracks.isEmpty ? null : () => app.audio.playQueue(tracks, 0, save: true),
+              ),
           ]),
         ),
         Expanded(

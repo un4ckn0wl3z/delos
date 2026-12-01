@@ -699,6 +699,7 @@
           ${u.admin ? '' : `<button data-a="limits" title="Limit the user's personal libraries">Limits${u.maxItems || u.maxBytes ? ' ✓' : ''}</button>`}
           ${u.admin ? '' : `<button data-a="ftp" title="Sign in to the FTP server with their Delos account">FTP${u.ftp ? (u.ftp === 'upload' ? ': upload' : ': read') : ''}</button>`}
           ${u.admin ? '' : `<button data-a="offline" title="Let them save movies to their own device (app offline library / browser download)">${u.offline ? 'Revoke offline' : 'Allow offline'}</button>`}
+          ${u.admin ? '' : `<button data-a="playsave" title="The apps can also save what they play to their device, while it plays (needs offline). On by default.">${u.playSave ? 'Save while playing: on' : 'Save while playing: off'}</button>`}
           <button data-a="role">${u.admin ? 'Remove admin' : 'Make admin'}</button>
           ${u.avatar ? '<button data-a="avatar" title="Remove this user\'s profile picture">Remove picture</button>' : ''}
           <button data-a="revoke" title="Sign this user out on every device">Sign out</button>
@@ -728,6 +729,9 @@
               r.password ? showPassword('Password reset', u.name, r.password) : toast('Password changed');
             } catch (x) { b.querySelector('#e').textContent = x.message; }
           });
+      } else if (a === 'playsave') {
+        await api(`admin/users/${n}/playsave`, { method: 'POST', body: { on: !u.playSave } });
+        toast(u.playSave ? 'Save while playing turned off for ' + u.name : 'Save while playing turned on for ' + u.name + (u.offline ? '' : ' (they also need offline)')); loadUsers();
       } else if (a === 'offline') {
         await api(`admin/users/${n}/offline`, { method: 'POST', body: { offline: !u.offline } });
         toast(u.offline ? 'Offline downloads revoked' : 'Can now save files to their device'); loadUsers();

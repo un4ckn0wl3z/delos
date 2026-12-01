@@ -114,6 +114,13 @@ class Settings {
   String get discordInvite => _p.getString('discordInvite') ?? '';
   set discordInvite(String v) => _p.setString('discordInvite', v);
 
+  /// Save what you play from the server to this device while it plays (off by default).
+  bool get playSaveAll => _p.getBool('playSaveAll') ?? false;
+  set playSaveAll(bool v) => _p.setBool('playSaveAll', v);
+  /// The server lets this user save while playing (offline permission + not turned off).
+  bool get playSaveAllowed => _p.getBool('playSaveAllowed') ?? false;
+  set playSaveAllowed(bool v) => _p.setBool('playSaveAllowed', v);
+
   /// Desktop: the app's own volume (0–100), for films and for music.
   double get videoVolume => _p.getDouble('videoVolume') ?? 100;
   set videoVolume(double v) => _p.setDouble('videoVolume', v);

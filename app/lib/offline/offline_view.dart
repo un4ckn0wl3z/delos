@@ -360,6 +360,7 @@ Future<void> offlineSettings(BuildContext context, Settings s) async {
   final lang = TextEditingController(text: s.tmdbLang);
   var wifi = s.wifiOnly;
   var dir = s.offlineDir;
+  var playSave = s.playSaveAll;
   final choices = await OfflineStore.downloadDirChoices();
   final desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
   if (!context.mounted) return;
@@ -376,6 +377,15 @@ Future<void> offlineSettings(BuildContext context, Settings s) async {
               onChanged: (v) => set(() => wifi = v),
               title: const Text('Download on Wi-Fi only'),
             ),
+            if (s.playSaveAllowed)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: playSave,
+                onChanged: (v) => set(() => playSave = v),
+                title: const Text('Save while playing'),
+                subtitle: const Text('Everything you play from the server is also saved to this device, '
+                    'so the next time it plays from here. Or use "Play and save offline" on one film or album.'),
+              ),
             const SizedBox(height: 4),
             const Align(alignment: Alignment.centerLeft, child: Text('Save downloads to', style: TextStyle(fontSize: 12, color: Color(0xFF8B95A5)))),
             for (final (label, path) in choices)
@@ -422,6 +432,7 @@ Future<void> offlineSettings(BuildContext context, Settings s) async {
               s.tmdbKey = key.text;
               s.tmdbLang = lang.text.isEmpty ? 'en-US' : lang.text;
               s.wifiOnly = wifi;
+              s.playSaveAll = playSave;
               s.offlineDir = dir;
               Navigator.pop(ctx);
             },

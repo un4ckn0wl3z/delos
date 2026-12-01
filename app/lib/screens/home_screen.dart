@@ -64,6 +64,8 @@ class AppCtx {
   List<Map> roles = const [];
   /// Optional parts the admin left on (lyrics, trickplay, requests); missing = on.
   Map<String, dynamic> features = const {};
+  /// May save what they play to this device while it plays (see openVideo / AudioController).
+  bool playSave = false;
   /// The community's Discord invite, when the admin shows a "Join our Discord" button ('' = none).
   String discordInvite = '';
   /// Remote control (this device as a target + driving your other devices).
@@ -71,7 +73,10 @@ class AppCtx {
 }
 
 /// Plays a video item; for episodes, offers the next one when it ends.
-Future<void> openVideo(BuildContext context, AppCtx app, LibData d, Item it, {bool startOver = false, double? startAt, bool startPaused = false}) async {
+/// [save]: also save it to this device while it plays ("Play and save offline"); the
+/// "Save while playing" setting does that for everything.
+Future<void> openVideo(BuildContext context, AppCtx app, LibData d, Item it,
+    {bool startOver = false, double? startAt, bool startPaused = false, bool save = false}) async {
   app.audio.pause();
   FocusManager.instance.primaryFocus?.unfocus(); // a search field's keyboard would squeeze the player
   Item? next;
@@ -90,6 +95,14 @@ Future<void> openVideo(BuildContext context, AppCtx app, LibData d, Item it, {bo
     app.repo.setPos(it.path, local.pos);
     return;
   }
+  if (app.playSave && (save || app.api.settings.playSaveAll) && startAt == null) {
+    final store = OfflineStore.instance;
+    final o = store.byServer(app.api.settings.server, it.path);
+    if (o == null || o.status == 'failed') {
+      unawaited(store.download(app.api, it.path, offlineInfo(d, it)));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Also saving it to this device — see Offline')));
+    }
+  }
   final file = it.toMediaFile(d.labelOf(it));
   final m = d.movieOf(it), sh = it.show.isNotEmpty ? d.showOf(it) : null;
   file
@@ -105,7 +118,7 @@ Future<void> openVideo(BuildContext context, AppCtx app, LibData d, Item it, {bo
       startOver: startOver,
       nextLabel: next == null ? null : 'S${next.season}E${next.episode}${next.episodeTitle.isNotEmpty ? ' · ${next.episodeTitle}' : ''}',
       onProgress: (pos) => app.repo.setPos(it.path, pos),
-      onPlayNext: next == null ? null : () => openVideo(context, app, d, next!),
+      onPlayNext: next == null ? null : () => openVideo(context, app, d, next!, save: save),
       saveInfo: app.offline ? offlineInfo(d, it) : null,
       party: app.party,
       startAt: startAt,
@@ -183,6 +196,9 @@ class _HomeScreenState extends State<HomeScreen> {
       app.downloader = m['downloader'] == true || app.admin;
       app.offline = m['offline'] == true || app.admin;
       app.audio.canSave = app.offline;
+      app.playSave = app.offline && m['playSave'] == true;
+      app.audio.canPlaySave = app.playSave;
+      app.api.settings.playSaveAllowed = app.playSave;
       app.features = Map<String, dynamic>.from(m['features'] as Map? ?? const {});
       app.discordInvite = '${m['discordInvite'] ?? ''}';
       app.refreshRequestBadge();

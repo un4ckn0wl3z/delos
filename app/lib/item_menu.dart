@@ -53,6 +53,13 @@ Future<void> showItemMenu(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
           child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(ctx).textTheme.titleMedium),
         ),
+        if (play != null && app.playSave && store.byServer(server, play.path) == null)
+          ListTile(
+            leading: const Icon(Icons.download_for_offline_outlined),
+            title: const Text('Play and save offline'),
+            subtitle: const Text('Saves it to this device while you watch'),
+            onTap: () => Navigator.pop(ctx, 'playsave'),
+          ),
         if (play != null)
           ListTile(
             leading: const Icon(Icons.play_arrow),
@@ -136,6 +143,8 @@ Future<void> showItemMenu(
       }
     case 'play':
       await openVideo(context, app, d, play!);
+    case 'playsave':
+      await openVideo(context, app, d, play!, save: true);
     case 'playon':
       await playOnDevice(context, app, play!);
     case 'restart':

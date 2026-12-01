@@ -51,6 +51,10 @@ class AudioController extends ChangeNotifier {
   final Api api;
   /// The user may save songs to this device ("offline" permission).
   bool canSave = false;
+  /// May save songs while they play (offline permission + "save while playing" allowed).
+  bool canPlaySave = false;
+  /// This queue was started with "Play and save": every song in it is saved as it plays.
+  bool saveQueue = false;
   /// The server has lyrics turned on.
   bool lyrics = true;
   final player = Player(configuration: const PlayerConfiguration(title: 'Delos music'));
@@ -98,7 +102,9 @@ class AudioController extends ChangeNotifier {
     }
   }
 
-  Future<void> playQueue(List<Item> items, int start, {bool shuffled = false}) async {
+  /// [save]: "Play and save" — save each song to this device as it plays.
+  Future<void> playQueue(List<Item> items, int start, {bool shuffled = false, bool save = false}) async {
+    saveQueue = save;
     queue = List.of(items);
     if (shuffled) queue.shuffle(math.Random());
     index = shuffled ? 0 : start;
@@ -134,6 +140,10 @@ class AudioController extends ChangeNotifier {
     } else {
       await api.ensureSession();
       await player.open(Media(api.rawUrl(t.path)), play: true);
+      // save while playing: the song is on its way here for next time
+      if (canPlaySave && (saveQueue || api.settings.playSaveAll)) {
+        unawaited(OfflineStore.instance.downloadMusic(api, [t]).catchError((Object e) => 0));
+      }
     }
     notifyListeners();
   }
