@@ -238,8 +238,8 @@ func (u *Updater) Install() error {
 		return err
 	}
 	log.Printf("updated %s → %s, restarting", version, rel.Version)
-	u.s.progress.flush()
 	time.Sleep(300 * time.Millisecond) // let the HTTP response go out
+	u.s.flushAll()                     // what is still waiting in memory goes to disk before the new binary starts
 	return restartSelf(exe)
 }
 
@@ -388,33 +388,33 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 // POST /api/admin/settings — partial update: {"autoUpdate"?, "tmdbKey"?, "tmdbLang"?}
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		AutoUpdate     *bool     `json:"autoUpdate"`
-		TMDBKey        *string   `json:"tmdbKey"`
-		TMDBLang       *string   `json:"tmdbLang"`
-		RTorrent       *string   `json:"rtorrent"`
-		UserLibRoot    *string   `json:"userLibRoot"`
-		MaxRemux       *int      `json:"maxRemux"`
-		MaxTranscode   *int      `json:"maxTranscode"`
-		MaxPerUser     *int      `json:"maxPerUser"`
-		SeedRatio      *float64  `json:"seedRatio"`
-		SeedHours      *float64  `json:"seedHours"`
-		SeedAction     *string   `json:"seedAction"`
-		ChatMaxMB      *int      `json:"chatMaxMB"`
-		ChatKeepDays   *int      `json:"chatKeepDays"`
-		Lyrics         *bool     `json:"lyrics"`
-		LyricsSource   *string   `json:"lyricsSource"`
-		Trickplay      *bool     `json:"trickplay"`
-		Requests       *bool     `json:"requests"`
-		Trailers       *bool     `json:"trailers"`
-		DiscordAppID   *string   `json:"discordAppId"`
-		DiscordButtons *[]string `json:"discordButtons"`
-		DiscordURL     *string   `json:"discordUrl"`
-		DiscordInvite   *string  `json:"discordInvite"`
-		DiscordInviteOn *bool    `json:"discordInviteOn"`
-		FTPPort        *int      `json:"ftpPort"`
-		FTPPassive     *string   `json:"ftpPassive"`
-		FTPPublicIP    *string   `json:"ftpPublicIp"`
-		FTPPlain       *bool     `json:"ftpPlain"`
+		AutoUpdate      *bool     `json:"autoUpdate"`
+		TMDBKey         *string   `json:"tmdbKey"`
+		TMDBLang        *string   `json:"tmdbLang"`
+		RTorrent        *string   `json:"rtorrent"`
+		UserLibRoot     *string   `json:"userLibRoot"`
+		MaxRemux        *int      `json:"maxRemux"`
+		MaxTranscode    *int      `json:"maxTranscode"`
+		MaxPerUser      *int      `json:"maxPerUser"`
+		SeedRatio       *float64  `json:"seedRatio"`
+		SeedHours       *float64  `json:"seedHours"`
+		SeedAction      *string   `json:"seedAction"`
+		ChatMaxMB       *int      `json:"chatMaxMB"`
+		ChatKeepDays    *int      `json:"chatKeepDays"`
+		Lyrics          *bool     `json:"lyrics"`
+		LyricsSource    *string   `json:"lyricsSource"`
+		Trickplay       *bool     `json:"trickplay"`
+		Requests        *bool     `json:"requests"`
+		Trailers        *bool     `json:"trailers"`
+		DiscordAppID    *string   `json:"discordAppId"`
+		DiscordButtons  *[]string `json:"discordButtons"`
+		DiscordURL      *string   `json:"discordUrl"`
+		DiscordInvite   *string   `json:"discordInvite"`
+		DiscordInviteOn *bool     `json:"discordInviteOn"`
+		FTPPort         *int      `json:"ftpPort"`
+		FTPPassive      *string   `json:"ftpPassive"`
+		FTPPublicIP     *string   `json:"ftpPublicIp"`
+		FTPPlain        *bool     `json:"ftpPlain"`
 	}
 	if !decodeJSON(w, r, &b) {
 		return

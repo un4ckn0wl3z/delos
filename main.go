@@ -263,9 +263,10 @@ func main() {
 	s.roleRoutes(mux)
 	s.requestRoutes(mux)
 
+	s.flushOnExit()
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           logRequests(mux),
+		Handler:           logRequests(gzipJSON(mux)),
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 	log.Printf("Delos %s on %s (%d libraries, %d users)", version, cfg.Listen, len(libs.List()), users.Count())

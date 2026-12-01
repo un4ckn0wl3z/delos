@@ -563,6 +563,12 @@ The web app plays the **original file** itself, like mpv does in the app:
 - **Image subtitles** (PGS/VobSub): burned into the video, which forces transcode mode.
 - **The UI is served by the server itself** (same origin as the media), so there are no CORS, mixed-content or CSP problems.
 
+#### Data & speed
+
+- **Storage:** plain JSON files in the data dir, held in memory while the server runs and written atomically (temp file + rename). Most changes are written at once (users, libraries, settings, playlists, chat, requests). The busy ones are batched: watch progress every 2 s, the music "carry on" state every 10 s, watch parties every 20 s, ranking stats and client info every minute. Anything still waiting is written before a self-update restart and when the server is stopped (Ctrl+C, `kill`, `docker stop`).
+- **Compressed replies:** JSON API replies over 1 KB are gzipped for clients that accept it (browsers and the apps do). A big library list shrinks by ~90 %, e.g. 54 KB → 4 KB. Media, subtitles and live events are not touched.
+- **Library ETag:** `/api/lib/{id}` carries an ETag. When the library hasn't changed, the browser gets `304 Not Modified` and reuses what it has.
+
 </details>
 
 <details>

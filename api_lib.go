@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -102,7 +105,31 @@ func (s *Server) handleLib(w http.ResponseWriter, r *http.Request) {
 	if s.canEditLib(r, lib) {
 		resp["edits"] = snap.Edits // so editors can change one field without dropping others
 	}
-	writeJSON(w, 200, resp)
+	writeJSONTagged(w, r, resp)
+}
+
+// writeJSONTagged sends v with an ETag: a client that already has this exact reply
+// (If-None-Match) gets "304 Not Modified" and no body — the library list unchanged since
+// the last visit costs nothing.
+func writeJSONTagged(w http.ResponseWriter, r *http.Request, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		httpErr(w, 500, err.Error())
+		return
+	}
+	sum := sha256.Sum256(b)
+	etag := `W/"` + hex.EncodeToString(sum[:12]) + `"`
+	h := w.Header()
+	h.Set("ETag", etag)
+	h.Set("Cache-Control", "private, no-cache") // keep it, but ask every time
+	for _, t := range strings.Split(r.Header.Get("If-None-Match"), ",") {
+		if strings.TrimSpace(t) == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
+	h.Set("Content-Type", "application/json")
+	w.Write(append(b, '\n'))
 }
 
 // GET /api/audio?path=&fmt=mp3|aac&start= — transcoded audio for formats the client can't play

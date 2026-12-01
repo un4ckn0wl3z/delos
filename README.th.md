@@ -555,6 +555,12 @@ CI (`.github/workflows/app.yml`) sign APK ด้วย key จาก secret `AND
 - **ซับแบบภาพ** (PGS/VobSub): ฝังลงในภาพ ต้องใช้โหมด transcode
 - **หน้าเว็บมาจาก server เอง** (origin เดียวกับไฟล์) ไม่มีปัญหา CORS, mixed content หรือ CSP
 
+#### ข้อมูลและความเร็ว
+
+- **การเก็บข้อมูล:** เป็นไฟล์ JSON ธรรมดาใน data dir ระหว่างรันจะถือไว้ใน memory และเขียนลงไฟล์แบบ atomic (เขียนไฟล์ชั่วคราวแล้ว rename) ส่วนใหญ่เขียนทันทีที่มีการเปลี่ยน (users, libraries, settings, playlists, chat, requests) ส่วนที่เปลี่ยนบ่อยจะรวบเขียนเป็นรอบ: ตำแหน่งที่ดูค้าง 2 วิ, สถานะเพลงสำหรับฟังต่อข้ามเครื่อง 10 วิ, watch party 20 วิ, สถิติ ranking และข้อมูล client ทุก 1 นาที อะไรที่ยังค้างอยู่จะถูกเขียนก่อน restart ตอนอัปเดตตัวเอง และตอนหยุด server (Ctrl+C, `kill`, `docker stop`)
+- **บีบอัดข้อมูลที่ส่ง:** JSON จาก API ที่ใหญ่กว่า 1 KB ส่งแบบ gzip ให้ client ที่รองรับ (browser และแอปรองรับ) รายการ library ใหญ่ๆ เล็กลงราว 90 % เช่น 54 KB → 4 KB ไฟล์สื่อ ซับ และ live event ไม่ถูกแตะ
+- **ETag ของ library:** `/api/lib/{id}` มี ETag ถ้า library ไม่เปลี่ยน browser จะได้ `304 Not Modified` และใช้ของเดิมที่มีอยู่
+
 </details>
 
 <details>
