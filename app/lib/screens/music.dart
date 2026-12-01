@@ -241,11 +241,11 @@ class TrackList extends StatelessWidget {
                   tooltip: 'Play next · add to queue · playlist · save',
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.more_vert, size: 20, color: Color(0xFF8B95A5)),
-                  onPressed: () => songMenu(context, app, t),
+                  onPressed: () => songMenu(context, app, t, list: tracks, index: i),
                 ),
               ]),
               onTap: () => app.audio.playQueue(tracks, i),
-              onLongPress: () => songMenu(context, app, t),
+              onLongPress: () => songMenu(context, app, t, list: tracks, index: i),
             ));
           },
         ),

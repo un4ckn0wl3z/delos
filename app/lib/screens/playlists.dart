@@ -327,6 +327,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                           subtitle: Text([t.artist, t.album].where((e) => e.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis),
                           trailing: Text(t.duration > 0 ? fmtDur(t.duration) : '', style: const TextStyle(fontSize: 12, color: Color(0xFF7D8696))),
                           onTap: () => app.audio.playQueue(tracks, i),
+                          onLongPress: () => songMenu(context, app, t, list: tracks, index: i),
                         ),
                       );
                     },

@@ -42,8 +42,9 @@ Future<void> enqueue(BuildContext context, AppCtx app, List<Item> tracks, {bool 
   messenger.showSnackBar(SnackBar(content: Text(!playing ? 'Playing $what' : (next ? 'Playing next: $what' : 'Added to queue: $what'))));
 }
 
-/// Long-press menu of a song.
-Future<void> songMenu(BuildContext context, AppCtx app, Item t) async {
+/// Long-press menu of a song. [list] / [index]: the list it is in, for "Play and save"
+/// (that song is saved; the list plays on after it as usual).
+Future<void> songMenu(BuildContext context, AppCtx app, Item t, {List<Item>? list, int index = 0}) async {
   final store = OfflineStore.instance;
   final saved = store.byServer(app.api.settings.server, t.path);
   final a = await showModalBottomSheet<String>(
@@ -55,6 +56,13 @@ Future<void> songMenu(BuildContext context, AppCtx app, Item t) async {
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
           child: Text(t.title.isNotEmpty ? t.title : t.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(ctx).textTheme.titleMedium),
         ),
+        if (app.playSave && saved == null)
+          ListTile(
+            leading: const Icon(Icons.play_for_work),
+            title: const Text('Play and save offline'),
+            subtitle: const Text('Saves this song to this device while it plays'),
+            onTap: () => Navigator.pop(ctx, 'playsave'),
+          ),
         ListTile(leading: const Icon(Icons.queue_play_next), title: const Text('Play next'), onTap: () => Navigator.pop(ctx, 'next')),
         ListTile(leading: const Icon(Icons.queue_music), title: const Text('Add to queue'), onTap: () => Navigator.pop(ctx, 'queue')),
         ListTile(leading: const Icon(Icons.playlist_add), title: const Text('Add to playlist…'), onTap: () => Navigator.pop(ctx, 'playlist')),
@@ -74,6 +82,8 @@ Future<void> songMenu(BuildContext context, AppCtx app, Item t) async {
   );
   if (a == null || !context.mounted) return;
   switch (a) {
+    case 'playsave':
+      await app.audio.playQueue(list ?? [t], list == null ? 0 : index, saveFirst: true);
     case 'next':
       await enqueue(context, app, [t], next: true);
     case 'queue':
