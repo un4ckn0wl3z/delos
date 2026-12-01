@@ -295,13 +295,21 @@ $backup = Join-Path $env:TEMP 'delos-update-backup'
 try {
   Remove-Item $backup -Recurse -Force -ErrorAction SilentlyContinue
   if (-not (Test-Path (Join-Path $Src 'Delos.exe'))) { throw 'Delos.exe is not in the download' }
-  Copy-Item -Path $Dest -Destination $backup -Recurse -Force
-  $done = $false
+  # files can stay in use for a moment after Delos quits (antivirus, indexer): retry
+  $saved = $false; $done = $false
   for ($i = 0; $i -lt 30 -and -not $done; $i++) {
-    try { Copy-Item -Path (Join-Path $Src '*') -Destination $Dest -Recurse -Force; $done = $true }
+    try {
+      if (-not $saved) {
+        Remove-Item $backup -Recurse -Force -ErrorAction SilentlyContinue
+        Copy-Item -Path $Dest -Destination $backup -Recurse -Force
+        $saved = $true
+      }
+      Copy-Item -Path (Join-Path $Src '*') -Destination $Dest -Recurse -Force
+      $done = $true
+    }
     catch { Log "copy: $_ (trying again)"; Start-Sleep -Milliseconds 700 }
   }
-  if (-not $done) { throw 'the files stayed in use' }
+  if (-not $done) { if (-not $saved) { Remove-Item $backup -Recurse -Force -ErrorAction SilentlyContinue }; throw 'the files stayed in use' }
   Log 'updated'
   Start-Process -FilePath (Join-Path $Dest 'Delos.exe') -WorkingDirectory $Dest
 } catch {
