@@ -60,7 +60,9 @@ jobs:
         run: |
           flutter pub get
           case "${{ matrix.platform }}" in
-            windows|macos) dart run flutter_launcher_icons -f icons/${{ matrix.platform }}.yaml ;;
+            # Windows: our own .ico with every size (16–256), so the taskbar and title bar stay sharp
+            windows) cp icons/app_icon.ico windows/runner/resources/app_icon.ico ;;
+            macos) dart run flutter_launcher_icons -f icons/macos.yaml ;;
           esac
           flutter build ${{ matrix.platform }} --release \
             --build-name="${VERSION%%-*}" --build-number="$CODE" --dart-define=APP_VERSION="$VERSION"

@@ -36,3 +36,8 @@ png("full", 192, f"{R}/web/icon-192.png", False)
 png("full", 180, f"{R}/web/apple-touch-icon.png", False)
 png("mask", 512, f"{R}/web/icon-maskable-512.png", False)
 png("round", 48, f"{R}/web/favicon.png")
+# Windows: one .ico with every size Explorer, the taskbar and the title bar ask for
+sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+for n in sizes:
+    png("round", n, f"{OUT}/ico-{n}.png")  # Windows doesn't round icons itself
+subprocess.run(["convert", *[f"{OUT}/ico-{n}.png" for n in sizes], f"{R}/app/icons/app_icon.ico"], check=True)
