@@ -38,7 +38,7 @@
 | 🗂️ | **Movies, series, music & videos** with posters and info from TMDB / MusicBrainz, series grouping and *Next up*. |
 | 🎤 | **Synced lyrics** for music, **seek-bar previews** for videos, and **requests**: ask for what isn't here yet, vote, get told when it lands. |
 | ⬇️ | **Downloads** from http, torrents (rtorrent) and YouTube straight into a library, with duplicate checks. |
-| 📲 | **Apps for Android, iOS, Windows, macOS, Linux** (mpv inside), offline downloads and your own folders. |
+| 📲 | **Apps for Android, iOS, Windows, macOS, Linux** (mpv inside), offline downloads and your own folders. The Windows and Linux apps update themselves (*Update and restart*) and run as one instance. |
 | 🎉 | **Watch party, chat & ranking** — watch together in sync, see what friends play, badges. |
 | 👤 | **Profiles & watchlists** — anyone's page shows what they're watching, what they've watched and what they want to watch. |
 | 📱 | **Remote control** — your phone drives Delos on the PC / TV, over the internet — and any DLNA TV at home through the desktop app (**Play on… → TV**). |

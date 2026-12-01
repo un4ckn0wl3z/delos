@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,6 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'settings.dart';
+import 'single_instance.dart';
+import 'tray.dart';
 
 /// Set by CI: flutter build apk --dart-define=APP_VERSION=1.2.0
 const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: 'dev');
@@ -103,8 +106,8 @@ Future<void> checkForUpdate(BuildContext context, Settings settings, {bool manua
                   ? 'Update it in SideStore / AltStore (My Apps → refresh sources), or download the IPA and open it with SideStore.'
                   : Platform.isMacOS
                   ? 'Download the new build, quit Delos and replace Delos.app (or the old StreamMKV.app) in Applications.'
-                  : Platform.isWindows || Platform.isLinux
-                  ? 'Download the new build, close Delos and replace the old folder with the new one.'
+                  : selfUpdates
+                  ? 'Delos downloads it, closes, puts the new version in place of this one and opens again.'
                   : 'The APK downloads in your browser — open it to install. If Android says "App not installed", uninstall the old version first (your progress is kept on the server).',
               style: const TextStyle(fontSize: 12, color: Color(0xFF7D8696))),
         ]),
@@ -121,9 +124,13 @@ Future<void> checkForUpdate(BuildContext context, Settings settings, {bool manua
         FilledButton(
           onPressed: () {
             Navigator.pop(ctx);
-            launchUrl(Uri.parse(rel.apkUrl ?? rel.pageUrl), mode: LaunchMode.externalApplication);
+            if (selfUpdates && rel.apkUrl != null) {
+              installUpdate(context, rel);
+            } else {
+              launchUrl(Uri.parse(rel.apkUrl ?? rel.pageUrl), mode: LaunchMode.externalApplication);
+            }
           },
-          child: const Text('Download'),
+          child: Text(selfUpdates && rel.apkUrl != null ? 'Update and restart' : 'Download'),
         ),
       ],
     ),
@@ -132,3 +139,192 @@ Future<void> checkForUpdate(BuildContext context, Settings settings, {bool manua
 
 void _snack(BuildContext context, String msg) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+
+// ---------------------------------------------------------------- desktop self-update
+
+/// Windows and Linux update themselves: download, quit, swap the files, start again.
+bool get selfUpdates => Platform.isWindows || Platform.isLinux;
+
+/// Download [rel], then hand over to a small script that waits for Delos to quit, puts the
+/// new files over the folder Delos runs from (wherever that is; on Windows it asks for admin
+/// rights when the folder needs them), keeps a backup to go back to if anything fails, and
+/// starts Delos again. Log: delos-update.log in the temp folder.
+Future<void> installUpdate(BuildContext context, AppRelease rel) async {
+  final url = rel.apkUrl!;
+  final exe = Platform.resolvedExecutable;
+  final dest = File(exe).parent.path;
+  if (Platform.isLinux && !await _writable(dest)) {
+    if (context.mounted) _snack(context, "Delos can't write to $dest — download the new version and replace the folder yourself");
+    launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    return;
+  }
+  final progress = ValueNotifier<double?>(null);
+  final status = ValueNotifier<String>('Downloading Delos ${rel.version}…');
+  final client = http.Client();
+  var cancelled = false;
+  if (!context.mounted) return;
+  unawaited(showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => PopScope(
+      canPop: false,
+      child: AlertDialog(
+        title: const Text('Updating Delos'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ValueListenableBuilder(valueListenable: status, builder: (_, v, __) => Text(v)),
+          const SizedBox(height: 12),
+          ValueListenableBuilder(valueListenable: progress, builder: (_, v, __) => LinearProgressIndicator(value: v)),
+        ]),
+        actions: [
+          TextButton(
+            onPressed: () {
+              cancelled = true;
+              client.close();
+              Navigator.pop(ctx);
+            },
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    ),
+  ));
+  final work = Directory('${Directory.systemTemp.path}${Platform.pathSeparator}delos-update');
+  final file = File('${work.path}${Platform.pathSeparator}${Uri.parse(url).pathSegments.last}');
+  try {
+    await work.create(recursive: true);
+    final res = await client.send(http.Request('GET', Uri.parse(url)));
+    if (res.statusCode != 200) throw 'download failed (${res.statusCode})';
+    final total = res.contentLength ?? 0;
+    final sink = file.openWrite();
+    var got = 0;
+    await for (final chunk in res.stream) {
+      sink.add(chunk);
+      got += chunk.length;
+      if (total > 0) progress.value = got / total;
+      status.value = 'Downloading Delos ${rel.version}… ${(got / 1048576).toStringAsFixed(0)}${total > 0 ? ' / ${(total / 1048576).toStringAsFixed(0)}' : ''} MB';
+    }
+    await sink.close();
+    if (got < 1 << 20 || (total > 0 && got != total)) throw 'the download is incomplete';
+    if (cancelled) return;
+    // unpack while Delos still runs, so it is closed only for the copy
+    status.value = 'Unpacking…';
+    progress.value = null;
+    final files = Directory('${work.path}${Platform.pathSeparator}files');
+    if (await files.exists()) await files.delete(recursive: true);
+    await files.create();
+    final r = Platform.isWindows
+        ? await Process.run('powershell.exe', [
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+            "Expand-Archive -LiteralPath '${file.path.replaceAll("'", "''")}' -DestinationPath '${files.path.replaceAll("'", "''")}' -Force",
+          ])
+        : await Process.run('tar', ['xzf', file.path, '-C', files.path]);
+    final src = '${files.path}${Platform.pathSeparator}Delos';
+    final entry = File('$src${Platform.pathSeparator}${Platform.isWindows ? 'Delos.exe' : 'streammkv'}');
+    if (r.exitCode != 0 || !await entry.exists()) throw "couldn't unpack it ${'${r.stderr}'.trim()}";
+    await file.delete().catchError((Object _) => file);
+    if (cancelled) return;
+    status.value = 'Restarting…';
+    final script = await _writeScript(work.path);
+    if (Platform.isWindows) {
+      await Process.start('powershell.exe', [
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script,
+        '-ProcId', '$pid', '-Src', src, '-Dest', dest, '-Exe', exe,
+      ], mode: ProcessStartMode.detached);
+    } else {
+      await Process.start('/bin/sh', [script, '$pid', src, dest, exe], mode: ProcessStartMode.detached);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    await SingleInstance.release();
+    await AppTray.instance.quit(); // exits
+    exit(0);
+  } catch (e) {
+    client.close();
+    if (cancelled) return;
+    if (context.mounted) {
+      Navigator.of(context, rootNavigator: true).pop();
+      _snack(context, 'Update failed: $e');
+    }
+  }
+}
+
+Future<bool> _writable(String dir) async {
+  try {
+    final f = File('$dir${Platform.pathSeparator}.delos-write-test');
+    await f.writeAsString('x');
+    await f.delete();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<String> _writeScript(String dir) async {
+  if (Platform.isWindows) {
+    final f = File('$dir\\delos-update.ps1');
+    await f.writeAsString(_ps1);
+    return f.path;
+  }
+  final f = File('$dir/delos-update.sh');
+  await f.writeAsString(_sh);
+  return f.path;
+}
+
+const _ps1 = r"""
+param([int]$ProcId, [string]$Src, [string]$Dest, [string]$Exe)
+$ErrorActionPreference = 'Stop'
+$log = Join-Path $env:TEMP 'delos-update.log'
+function Log($m) { Add-Content -Path $log -Value ("{0} {1}" -f (Get-Date -Format s), $m) }
+# no write access there (e.g. Program Files): run this again with admin rights (one UAC prompt)
+$probe = Join-Path $Dest ('.delos-write-test-' + [guid]::NewGuid())
+try { [IO.File]::WriteAllText($probe, 'x'); Remove-Item $probe -Force }
+catch {
+  $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  if (-not $admin) {
+    Log "no write access to ${Dest}: asking for admin rights"
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$PSCommandPath`"",
+           '-ProcId', $ProcId, '-Src', "`"$Src`"", '-Dest', "`"$Dest`"", '-Exe', "`"$Exe`"")
+    try { Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList $a }
+    catch { Log "admin rights refused: $_"; Start-Process -FilePath $Exe }
+    exit
+  }
+}
+Log "updating $Dest from $Src (waiting for process $ProcId)"
+try { Wait-Process -Id $ProcId -Timeout 60 -ErrorAction SilentlyContinue } catch {}
+Start-Sleep -Milliseconds 500
+$backup = Join-Path $env:TEMP 'delos-update-backup'
+try {
+  Remove-Item $backup -Recurse -Force -ErrorAction SilentlyContinue
+  if (-not (Test-Path (Join-Path $Src 'Delos.exe'))) { throw 'Delos.exe is not in the download' }
+  Copy-Item -Path $Dest -Destination $backup -Recurse -Force
+  $done = $false
+  for ($i = 0; $i -lt 30 -and -not $done; $i++) {
+    try { Copy-Item -Path (Join-Path $Src '*') -Destination $Dest -Recurse -Force; $done = $true }
+    catch { Log "copy: $_ (trying again)"; Start-Sleep -Milliseconds 700 }
+  }
+  if (-not $done) { throw 'the files stayed in use' }
+  Log 'updated'
+  Start-Process -FilePath (Join-Path $Dest 'Delos.exe') -WorkingDirectory $Dest
+} catch {
+  Log "failed: $_ - putting the old version back"
+  if (Test-Path $backup) { Copy-Item -Path (Join-Path $backup '*') -Destination $Dest -Recurse -Force -ErrorAction SilentlyContinue }
+  Start-Process -FilePath $Exe -WorkingDirectory $Dest
+}
+Remove-Item $backup, (Split-Path $Src) -Recurse -Force -ErrorAction SilentlyContinue
+""";
+
+const _sh = r"""#!/bin/sh
+PID=$1; SRC=$2; DEST=$3; EXE=$4
+exec >>/tmp/delos-update.log 2>&1
+echo "$(date) updating $DEST from $SRC"
+i=0; while kill -0 "$PID" 2>/dev/null && [ $i -lt 120 ]; do sleep 0.5; i=$((i+1)); done
+NEW="$EXE"
+if [ -x "$SRC/streammkv" ]; then
+  BK=$(mktemp -d); cp -a "$DEST/." "$BK/"
+  if cp -a "$SRC/." "$DEST/"; then echo updated; NEW="$DEST/streammkv"; else echo "copy failed: back to the old version"; cp -a "$BK/." "$DEST/"; fi
+  rm -rf "$BK"
+else
+  echo "bad download"
+fi
+rm -rf "$(dirname "$SRC")"
+cd "$DEST" && nohup setsid "$NEW" >/dev/null 2>&1 &
+""";

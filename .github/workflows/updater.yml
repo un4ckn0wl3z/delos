@@ -1,0 +1,68 @@
+# Checks the Windows self-update script (app/lib/update.dart → _ps1) on a real Windows:
+# files swapped after the app quits, a file held open is retried, user files are kept,
+# and a broken download puts the old version back.
+name: updater
+on:
+  push:
+    branches: [main]
+    paths: ['app/lib/update.dart', '.github/workflows/updater.yml']
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swap files like an update
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $s = Get-Content app/lib/update.dart -Raw
+          $a = $s.IndexOf('const _ps1 = r"""') + 17
+          $script = $s.Substring($a, $s.IndexOf('""";', $a) - $a)
+          $t = Join-Path $env:RUNNER_TEMP 'upd'
+          New-Item -ItemType Directory -Force $t | Out-Null
+          Set-Content -Path "$t\delos-update.ps1" -Value $script
+          $exe = "$env:WINDIR\System32\whoami.exe"
+
+          # the installed version (a folder with a space, like a user's)
+          $dest = "$t\My Apps\Delos"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Copy-Item $exe "$dest\Delos.exe"
+          'old' | Set-Content "$dest\a.txt"
+          'mine' | Set-Content "$dest\user.txt"
+
+          # the download, unpacked the way the app does it
+          $pkg = "$t\pkg\Delos"
+          New-Item -ItemType Directory -Force $pkg | Out-Null
+          Copy-Item $exe "$pkg\Delos.exe"
+          'new' | Set-Content "$pkg\a.txt"
+          'added' | Set-Content "$pkg\extra.dat"
+          Compress-Archive -Path $pkg -DestinationPath "$t\streammkv-windows-x64.zip"
+          $files = "$t\work\files"
+          New-Item -ItemType Directory -Force $files | Out-Null
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -LiteralPath '$t\streammkv-windows-x64.zip' -DestinationPath '$files' -Force"
+          if (-not (Test-Path "$files\Delos\Delos.exe")) { throw 'unpack failed' }
+
+          # a.txt held open for 3 s (Delos still letting go of its files); the "app" quits after 2 s
+          $holder = Start-Process powershell -PassThru -ArgumentList '-NoProfile', '-Command', "`$f=[IO.File]::Open('$dest\a.txt','Open','ReadWrite','None'); Start-Sleep 4; `$f.Close()"
+          Start-Sleep 1
+          $app = Start-Process ping -PassThru -ArgumentList '-n', '3', '127.0.0.1' -WindowStyle Hidden
+          Remove-Item "$env:TEMP\delos-update.log" -ErrorAction SilentlyContinue
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$t\delos-update.ps1" -ProcId $app.Id -Src "$files\Delos" -Dest $dest -Exe "$dest\Delos.exe"
+          Get-Content "$env:TEMP\delos-update.log"
+          if ((Get-Content "$dest\a.txt") -ne 'new') { throw 'a.txt was not updated' }
+          if (-not (Test-Path "$dest\extra.dat")) { throw 'extra.dat missing' }
+          if ((Get-Content "$dest\user.txt") -ne 'mine') { throw 'user file lost' }
+          if (Test-Path $files) { throw 'unpacked files left behind' }
+          if (-not (Select-String -Path "$env:TEMP\delos-update.log" -Pattern 'updated' -Quiet)) { throw 'no "updated" in the log' }
+          "update OK"
+
+          # a download without Delos.exe: the old version stays and starts
+          'old2' | Set-Content "$dest\a.txt"
+          $bad = "$t\work2\files\Delos"
+          New-Item -ItemType Directory -Force $bad | Out-Null
+          'junk' | Set-Content "$bad\a.txt"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$t\delos-update.ps1" -ProcId 999999 -Src $bad -Dest $dest -Exe "$dest\Delos.exe"
+          Get-Content "$env:TEMP\delos-update.log" | Select-Object -Last 2
+          if ((Get-Content "$dest\a.txt") -ne 'old2') { throw 'bad download changed files' }
+          "bad download OK"

@@ -112,6 +112,7 @@ class AppTray with WindowListener {
 
   Future<void> show() async {
     try {
+      if (await windowManager.isMinimized()) await windowManager.restore();
       await windowManager.show();
       await windowManager.focus();
     } catch (e) {

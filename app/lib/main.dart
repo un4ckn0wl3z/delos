@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -12,11 +14,14 @@ import 'offline/store.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'settings.dart';
+import 'single_instance.dart';
 import 'tray.dart';
 import 'widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // desktop: one Delos at a time — a second start brings the running one forward and quits
+  if (!await SingleInstance.claim(onShow: () => AppTray.instance.show())) exit(0);
   MediaKit.ensureInitialized();
   final settings = await Settings.load();
   await RawNames.init();
