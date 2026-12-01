@@ -27,6 +27,10 @@ class Api {
   final Settings settings;
   final _client = http.Client();
 
+  /// Library lists by path: the server's ETag and the reply it belongs to. Asking again
+  /// with If-None-Match, an unchanged library comes back as "304 Not Modified", no body.
+  final _tagged = <String, (String, String)>{};
+
   Uri _u(String path, [Map<String, String>? q]) {
     final u = Uri.parse(settings.server).resolve('api/$path');
     return q == null ? u : u.replace(queryParameters: q);
@@ -40,6 +44,7 @@ class Api {
       'Content-Type': 'application/json',
       if (token != null) 'Authorization': 'Bearer $token',
       'X-Delos-Client': _clientHeader,
+      if (method == 'GET' && _tagged[uri.toString()] != null) 'If-None-Match': _tagged[uri.toString()]!.$1,
     };
     http.Response r;
     try {
@@ -61,7 +66,12 @@ class Api {
       await login();
       return _req(method, path, q: q, body: body, retried: true);
     }
+    if (r.statusCode == 304 && _tagged[uri.toString()] != null) {
+      return jsonDecode(_tagged[uri.toString()]!.$2);
+    }
     final text = utf8.decode(r.bodyBytes);
+    final etag = r.headers['etag'];
+    if (method == 'GET' && r.statusCode == 200 && etag != null) _tagged[uri.toString()] = (etag, text);
     if (r.statusCode >= 400) {
       String msg = 'HTTP ${r.statusCode}';
       try {

@@ -60,40 +60,75 @@ var yt ytTools
 
 func (d *Downloads) binDir() string { return filepath.Join(d.s.cfg.DataDir, "bin") }
 
+// ytEnv: yt-dlp's environment. The standalone Linux build unpacks itself into $TMPDIR each
+// time it starts; many seedboxes mount /tmp "noexec", and then it dies with exit status 127
+// ("error while loading shared libraries … failed to map segment"). It gets a temp folder
+// of its own in the data dir instead.
+func (d *Downloads) ytEnv() []string {
+	tmp := filepath.Join(d.s.cfg.DataDir, "tmp")
+	os.MkdirAll(tmp, 0o700)
+	return append(os.Environ(), "PYTHONUNBUFFERED=1", "TMPDIR="+tmp)
+}
+
+// ytVersion runs "yt-dlp --version"; if it fails the error carries yt-dlp's last words.
+func (d *Downloads) ytVersion(ctx context.Context, bin string) (string, error) {
+	vctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(vctx, bin, "--version")
+	cmd.Env = d.ytEnv()
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		if l := lastLine(string(out)); l != "" {
+			return "", fmt.Errorf("%v: %s", err, l)
+		}
+		return "", err
+	}
+	return lastLine(string(out)), nil
+}
+
 // ytdlp returns the yt-dlp binary and the JS runtime option, installing them if needed.
 func (d *Downloads) ytdlp(ctx context.Context) (string, string, error) {
 	yt.mu.Lock()
 	defer yt.mu.Unlock()
 	if yt.bin == "" {
-		switch p := os.Getenv("STREAMMKV_YTDLP"); {
-		case p != "":
-			yt.bin = p
-		default:
-			if p, err := exec.LookPath("yt-dlp"); err == nil {
-				yt.bin = p
+		// The one set with STREAMMKV_YTDLP, else one on PATH — but only if it actually runs
+		// (a broken system copy used to fail every download); otherwise our own copy.
+		cand := os.Getenv("STREAMMKV_YTDLP")
+		if cand == "" {
+			cand, _ = exec.LookPath("yt-dlp")
+		}
+		if cand != "" {
+			if v, err := d.ytVersion(ctx, cand); err == nil {
+				yt.bin, yt.version = cand, v
 			} else {
-				own := filepath.Join(d.binDir(), "yt-dlp"+exeSuffix())
-				if _, err := os.Stat(own); err != nil {
-					if err := d.installYtdlp(ctx, own); err != nil {
-						return "", "", fmt.Errorf("couldn't install yt-dlp: %w", err)
-					}
+				log.Printf("yt-dlp at %s doesn't run (%v) — using Delos's own copy", cand, err)
+			}
+		}
+		if yt.bin == "" {
+			own := filepath.Join(d.binDir(), "yt-dlp"+exeSuffix())
+			if _, err := os.Stat(own); err != nil {
+				if err := d.installYtdlp(ctx, own); err != nil {
+					return "", "", fmt.Errorf("couldn't install yt-dlp: %w", err)
 				}
-				yt.bin, yt.managed = own, true
-				if fi, err := os.Stat(own); err == nil {
-					yt.updated = fi.ModTime()
-				}
+			}
+			v, err := d.ytVersion(ctx, own)
+			if err != nil {
+				return "", "", fmt.Errorf("yt-dlp doesn't run on this server: %v", err)
+			}
+			yt.bin, yt.version, yt.managed = own, v, true
+			if fi, err := os.Stat(own); err == nil {
+				yt.updated = fi.ModTime()
 			}
 		}
 		yt.js = d.findJSRuntime(ctx)
-		if out, err := exec.CommandContext(ctx, yt.bin, "--version").Output(); err == nil {
-			yt.version = strings.TrimSpace(string(out))
-		}
 		log.Printf("yt-dlp %s at %s (JS runtime: %s)", yt.version, yt.bin, cmpOr(yt.js, "none"))
 	}
 	// YouTube changes often: keep our own copy fresh (at most once a day)
 	if yt.managed && time.Since(yt.updated) > 24*time.Hour {
 		uctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-		out, err := exec.CommandContext(uctx, yt.bin, "-U").CombinedOutput()
+		cmd := exec.CommandContext(uctx, yt.bin, "-U")
+		cmd.Env = d.ytEnv()
+		out, err := cmd.CombinedOutput()
 		cancel()
 		if err != nil {
 			log.Printf("yt-dlp update: %v: %s", err, lastLine(string(out)))
@@ -306,18 +341,25 @@ func (d *Downloads) youtube(ctx context.Context, j *DownloadJob) (int, error) {
 	args := ytArgs(j, dir, music, js, ver, d.s.cfg.FFmpeg)
 
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = append(os.Environ(), "PYTHONUNBUFFERED=1")
+	cmd.Env = d.ytEnv()
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()
 	if err := cmd.Start(); err != nil {
 		return 0, err
 	}
-	var lastErr string
+	var lastErr, lastOut string // lastOut: yt-dlp's last words when it dies without an ERROR line
 	var errMu sync.Mutex
+	errDone := make(chan struct{})
 	go func() {
+		defer close(errDone)
 		sc := bufio.NewScanner(stderr)
 		for sc.Scan() {
 			l := strings.TrimSpace(sc.Text())
+			if l != "" {
+				errMu.Lock()
+				lastOut = l
+				errMu.Unlock()
+			}
 			if strings.HasPrefix(l, "ERROR:") {
 				errMu.Lock()
 				lastErr = strings.TrimSpace(strings.TrimPrefix(l, "ERROR:"))
@@ -389,17 +431,21 @@ func (d *Downloads) youtube(ctx context.Context, j *DownloadJob) (int, error) {
 			}
 		}
 	}
+	<-errDone // all of stderr read before Wait closes the pipe
 	err = cmd.Wait()
 	os.RemoveAll(filepath.Join(dir, ".ytdl-tmp"))
 	if ctx.Err() != nil {
 		return saved, ctx.Err()
 	}
 	errMu.Lock()
-	le := lastErr
+	le, lo := lastErr, lastOut
 	errMu.Unlock()
 	if err != nil {
 		if le == "" {
 			le = err.Error()
+			if lo != "" {
+				le += ": " + lo
+			}
 		}
 		if x := d.get(j.ID); x != nil && x.Items > 0 {
 			failed = x.Items - x.ItemsDone
