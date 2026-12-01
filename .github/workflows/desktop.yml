@@ -56,6 +56,28 @@ jobs:
           flutter create --org dev.un4ckn0wl3z --project-name streammkv --platforms ${{ matrix.platform }} .
           python3 tool/patch_desktop.py || python tool/patch_desktop.py
           if [ "${{ matrix.platform }}" = macos ]; then python3 tool/patch_macos.py; fi
+      # media_kit's Windows build fetches this archive itself and stops on a bad copy
+      # ("Integrity check failed"), which GitHub's Windows runners sometimes get: fetch it
+      # first, with retries and the same checksum, where the build looks for it.
+      - name: mpv for Windows
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $name = 'mpv-dev-x86_64-20230924-git-652a1dd.7z'
+          $url = "https://github.com/media-kit/libmpv-win32-video-build/releases/download/2023-09-24/$name"
+          $f = "build/windows/x64/$name"
+          New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null
+          for ($i = 1; $i -le 6; $i++) {
+            try {
+              Invoke-WebRequest -Uri $url -OutFile $f -UseBasicParsing
+              $md5 = (Get-FileHash $f -Algorithm MD5).Hash
+              if ($md5 -eq 'A832EF24B3A6FF97CD2560B5B9D04CD8') { "mpv OK (try $i)"; break }
+              "bad copy (try $i): $md5, $((Get-Item $f).Length) bytes"
+            } catch { "download failed (try $i): $_" }
+            Remove-Item $f -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds (5 * $i)
+          }
+          if (-not (Test-Path $f)) { throw "couldn't get $name" }
       - name: Build
         run: |
           flutter pub get
