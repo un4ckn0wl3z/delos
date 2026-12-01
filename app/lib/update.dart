@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'apply_update.dart';
 import 'settings.dart';
 import 'single_instance.dart';
 import 'tray.dart';
@@ -230,9 +231,14 @@ Future<void> installUpdate(BuildContext context, AppRelease rel) async {
     // Delos closed and nothing coming back.
     final ready = File('${work.path}${Platform.pathSeparator}ready');
     if (await ready.exists()) await ready.delete();
-    _log('Delos $pid: starting the updater for ${rel.version} (into $dest)');
+    updateLog('Delos $pid: starting the updater for ${rel.version} (into $dest)');
     try {
-      if (Platform.isWindows) {
+      if (Platform.isWindows && await _writable(dest)) {
+        // the new Delos.exe installs itself (apply_update.dart)
+        await Process.start(entry.path, [applyUpdateFlag, '--pid', '$pid', '--dest', dest, '--ready', ready.path],
+            workingDirectory: src, mode: ProcessStartMode.detached);
+      } else if (Platform.isWindows) {
+        // the install needs admin rights (e.g. Program Files): the script asks for them
         await Process.start('powershell.exe', [
           '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script,
           '-ProcId', '$pid', '-Src', src, '-Dest', dest, '-Exe', exe, '-Ready', ready.path,
@@ -241,7 +247,7 @@ Future<void> installUpdate(BuildContext context, AppRelease rel) async {
         await Process.start('/bin/sh', [script, '$pid', src, dest, exe, ready.path], mode: ProcessStartMode.detached);
       }
     } catch (e) {
-      _log('could not start the updater: $e');
+      updateLog('could not start the updater: $e');
       throw "couldn't start the updater ($e)";
     }
     var started = false;
@@ -250,11 +256,11 @@ Future<void> installUpdate(BuildContext context, AppRelease rel) async {
       started = await ready.exists();
     }
     if (!started) {
-      _log('the updater did not start within 15 s — Delos keeps running');
+      updateLog('the updater did not start within 15 s — Delos keeps running');
       throw "the updater didn't start (an antivirus may have blocked it). The new version is unpacked in $src — "
-          'close Delos and copy its files over $dest. Log: ${_logPath()}';
+          'close Delos and copy its files over $dest. Log: $updateLogPath';
     }
-    _log('updater running: Delos $pid quits');
+    updateLog('updater running: Delos $pid quits');
     await SingleInstance.release();
     await AppTray.instance.quit(); // exits
     exit(0);
@@ -266,17 +272,6 @@ Future<void> installUpdate(BuildContext context, AppRelease rel) async {
       _snack(context, 'Update failed: $e');
     }
   }
-}
-
-String _logPath() => Platform.isWindows
-    ? '${Directory.systemTemp.path}\\delos-update.log'
-    : '/tmp/delos-update.log';
-
-/// Adds a line to the updater's log, so one file tells the whole story.
-void _log(String m) {
-  try {
-    File(_logPath()).writeAsStringSync('${DateTime.now().toIso8601String().substring(0, 19)} $m\n', mode: FileMode.append);
-  } catch (_) {}
 }
 
 Future<bool> _writable(String dir) async {

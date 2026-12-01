@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'api.dart';
+import 'apply_update.dart';
 import 'autotest.dart';
 import 'discord.dart';
 import 'dlna/dlna_host.dart';
@@ -18,7 +19,9 @@ import 'single_instance.dart';
 import 'tray.dart';
 import 'widgets.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
+  // Windows self-update: this is the new Delos copying itself over the install (no window)
+  if (args.contains(applyUpdateFlag)) await applyUpdate(args);
   WidgetsFlutterBinding.ensureInitialized();
   // desktop: one Delos at a time — a second start brings the running one forward and quits
   if (!await SingleInstance.claim(onShow: () => AppTray.instance.show())) exit(0);

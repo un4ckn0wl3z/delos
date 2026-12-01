@@ -123,6 +123,30 @@ jobs:
           Compress-Archive -Path ../dist/Delos -DestinationPath ../dist/streammkv-windows-x64.zip
           Remove-Item -Recurse ../dist/Delos
           Get-ChildItem ../dist
+      # the built Delos.exe installs itself over an older install, as a self-update does
+      - name: Self-update test (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        working-directory: app
+        run: |
+          $new = (Resolve-Path build/windows/x64/runner/Release).Path
+          $dest = "$env:RUNNER_TEMP\My Apps\Delos"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          'old' | Set-Content "$dest\Delos.exe"
+          'mine' | Set-Content "$dest\user.txt"
+          $app = Start-Process ping -PassThru -WindowStyle Hidden -ArgumentList '-n', '4', '127.0.0.1'
+          $ready = "$env:RUNNER_TEMP\ready"
+          Remove-Item "$env:TEMP\delos-update.log" -ErrorAction SilentlyContinue
+          $p = Start-Process "$new\Delos.exe" -PassThru -WorkingDirectory $new -ArgumentList '--delos-apply-update', '--pid', $app.Id, '--dest', "`"$dest`"", '--ready', "`"$ready`"", '--no-restart'
+          $null = $p.Handle
+          if (-not $p.WaitForExit(180000)) { Stop-Process $p -Force; throw 'the updater did not finish' }
+          Get-Content "$env:TEMP\delos-update.log"
+          if ($p.ExitCode -ne 0) { throw "the updater exited with $($p.ExitCode)" }
+          if ((Get-Content $ready) -ne 'ok') { throw 'no ready file' }
+          if ((Get-FileHash "$dest\Delos.exe").Hash -ne (Get-FileHash "$new\Delos.exe").Hash) { throw 'Delos.exe was not replaced' }
+          if (-not (Test-Path "$dest\data\flutter_assets")) { throw 'the data folder is missing' }
+          if ((Get-Content "$dest\user.txt") -ne 'mine') { throw 'a user file was lost' }
+          'self-update OK'
       - name: Package (Linux)
         if: matrix.platform == 'linux'
         run: |
