@@ -2673,7 +2673,7 @@
     function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
     function playQueue(list, i) {
-      A.queue = list.slice(); A.idx = i;
+      A.queue = list.slice(); A.idx = i; A.quiet = false;
       loadTrack(0);
     }
     // Queue songs: "next" plays them right after the current song, otherwise at the end of the queue.
@@ -2720,6 +2720,7 @@
       document.title = `♪ ${t.title || t.name} — Delos`;
       drawNow.scrolled = false;
       drawNow(); drawMini(); aSave();
+      aRemote(true);
     }
     // Remember the queue, the song and the spot in it, so a page refresh carries on where it was.
     function aSave() {
@@ -2727,13 +2728,49 @@
       const lo = Math.max(0, A.idx - 200);
       lsSet('aState', { u: BR.me?.user || '', q: A.queue.slice(lo, A.idx + 800), i: A.idx - lo, t: Math.floor(aTime()), p: !A.el.paused || A.want, at: Date.now() });
     }
-    function aRestore() {
-      const s = lsGet('aState', null);
+    // Carry on on another device: the server keeps the newest state of every player
+    // (web, apps); see musicstate.go. Sent when the song or play / pause changes, every
+    // 15 s while playing, and when the page goes away.
+    const devId = lsGet('deviceId', '') || (() => { const v = Math.random().toString(36).slice(2) + Date.now().toString(36); lsSet('deviceId', v); return v; })();
+    function aRemote(now) {
+      if (P.party || A.quiet) return; // a party drives the music then; just restored: nothing new
+      clearTimeout(A.rTimer);
+      const send = (leaving) => {
+        A.rAt = Date.now();
+        let body = { queue: [] };
+        if (A.cur) {
+          // the page going away: a small request (browsers cap those at 64 KB)
+          const lo = Math.max(0, A.idx - (leaving ? 10 : 100)), q = A.queue.slice(lo, A.idx + (leaving ? 40 : 400));
+          body = { queue: q, index: A.idx - lo, pos: Math.floor(aTime()), playing: !A.el.paused, device: 'Web', deviceId: devId };
+        }
+        fetch(new URL('api/music/state', BASE), { method: 'POST', credentials: 'same-origin', keepalive: !!leaving,
+          headers: Object.assign({ 'Content-Type': 'application/json' }, clientHdr()), body: JSON.stringify(body) }).catch(() => {});
+      };
+      if (now === 'leaving') return send(true);
+      if (now) A.rTimer = setTimeout(() => send(false), 800);
+      else if (!A.el.paused && Date.now() - (A.rAt || 0) > 15000) send(false);
+    }
+    window.addEventListener('pagehide', () => aRemote('leaving'));
+    document.addEventListener('visibilitychange', () => { if (document.hidden) aRemote('leaving'); });
+    async function aRestore() {
+      let s = lsGet('aState', null);
+      if (s && ((s.u && BR.me?.user && s.u !== BR.me.user) || Date.now() - (s.at || 0) > 14 * 864e5)) { lsSet('aState', null); s = null; }
+      // played somewhere else since: pick that up, paused where it was
+      let from = '';
+      try {
+        const r = (await api('music/state')).state;
+        if (r && Array.isArray(r.queue) && r.queue.length && r.deviceId !== devId && (!s || (r.at || 0) > (s.at || 0) + 3000)
+            && Date.now() - (r.at || 0) < 30 * 864e5) {
+          s = { q: r.queue, i: r.index, t: r.pos, p: false, at: r.at };
+          from = r.device || 'another device';
+        }
+      } catch { /* old server */ }
       if (!s || !Array.isArray(s.q) || !s.q.length || A.cur) return;
-      if ((s.u && BR.me?.user && s.u !== BR.me.user) || Date.now() - (s.at || 0) > 14 * 864e5) return lsSet('aState', null);
       A.queue = s.q; A.idx = Math.min(Math.max(0, s.i | 0), s.q.length - 1);
       A.restoring = !!s.p;
+      A.quiet = true; // until it plays
       loadTrack(Math.max(0, (s.t || 0) - 2), !!s.p);
+      if (from) toast(`Continue listening from ${from}: ${A.cur.title || A.cur.name} — press ▶`, 6000);
       renderNav();
       if (location.hash.startsWith('#/music/now') && !$('#smkv-np-cover')) route(); // it said "nothing is playing" before we restored
     }
@@ -2759,14 +2796,14 @@
     }
     function aToggle() { if (!A.cur || partyLocked('music')) return; A.el.paused ? A.el.play().catch(() => {}) : A.el.pause(); }
     A.el.addEventListener('ended', () => aNext(false));
-    A.el.addEventListener('play', () => { A.want = true; $('#smkv-app-pp').textContent = '❚❚'; drawMini(); drawNow(); aSave(); });
-    A.el.addEventListener('pause', () => { if (!A.el.ended) A.want = false; $('#smkv-app-pp').textContent = '▶'; drawMini(); drawNow(); aSave(); });
+    A.el.addEventListener('play', () => { A.want = true; A.quiet = false; $('#smkv-app-pp').textContent = '❚❚'; drawMini(); drawNow(); aSave(); aRemote(true); });
+    A.el.addEventListener('pause', () => { if (!A.el.ended) A.want = false; $('#smkv-app-pp').textContent = '▶'; drawMini(); drawNow(); aSave(); if (!A.el.ended) aRemote(true); });
     window.addEventListener('pagehide', aSave);
     document.addEventListener('visibilitychange', () => { if (document.hidden) aSave(); });
     A.el.addEventListener('timeupdate', () => lyrTick());
     A.el.addEventListener('timeupdate', () => {
       const t = aTime(), dd = aDur();
-      if (Date.now() - (A.savedAt || 0) > 5000) { A.savedAt = Date.now(); aSave(); }
+      if (Date.now() - (A.savedAt || 0) > 5000) { A.savedAt = Date.now(); aSave(); aRemote(false); }
       const s = $('#smkv-aseek');
       if (!A.dragging) { s.max = String(dd || 0); s.value = String(t); s.style.setProperty('--p', (dd ? t / dd * 100 : 0) + '%'); }
       $('#smkv-atime').textContent = `${fmtTime(t)} / ${fmtTime(dd)}`;
@@ -2792,7 +2829,7 @@
     function drawRepeat() { const b = $('#smkv-arep'); b.textContent = repeatIcon[A.repeat]; b.classList.toggle('on', A.repeat !== 'off'); b.title = 'Repeat: ' + A.repeat; }
     $('#smkv-arep').onclick = () => { A.repeat = { off: 'all', all: 'one', one: 'off' }[A.repeat]; lsSet('repeat', A.repeat); drawRepeat(); };
     drawRepeat();
-    $('#smkv-aclose').onclick = () => { A.el.pause(); A.el.removeAttribute('src'); A.cur = null; A.queue = []; lsSet('aState', null); $('#smkv-abar').classList.remove('show'); document.body.classList.remove('smkv-audio-on'); drawMini(); if (location.hash.startsWith('#/music/now')) route(); };
+    $('#smkv-aclose').onclick = () => { A.el.pause(); A.el.removeAttribute('src'); A.cur = null; A.queue = []; lsSet('aState', null); A.quiet = false; aRemote(true); $('#smkv-abar').classList.remove('show'); document.body.classList.remove('smkv-audio-on'); drawMini(); if (location.hash.startsWith('#/music/now')) route(); };
     // the bar opens the full player; the sidebar pill (videos side) jumps back to music
     $('#smkv-acover').onclick = () => (location.hash = '#/music/now');
     $('.smkv-ainfo').onclick = () => (location.hash = '#/music/now');

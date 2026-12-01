@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -113,6 +114,17 @@ class Settings {
   set discordGetUrl(String v) => _p.setString('discordGetUrl', v);
   String get discordInvite => _p.getString('discordInvite') ?? '';
   set discordInvite(String v) => _p.setString('discordInvite', v);
+
+  /// A random id for this install (which device played music last, see AudioController).
+  String get deviceId {
+    var v = _p.getString('deviceId') ?? '';
+    if (v.isEmpty) {
+      final r = Random.secure();
+      v = List.generate(12, (_) => r.nextInt(36).toRadixString(36)).join();
+      _p.setString('deviceId', v);
+    }
+    return v;
+  }
 
   /// Save what you play from the server to this device while it plays (off by default).
   bool get playSaveAll => _p.getBool('playSaveAll') ?? false;

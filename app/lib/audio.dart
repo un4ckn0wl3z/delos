@@ -19,8 +19,9 @@ enum RepeatMode { off, all, one }
 
 /// Music playback: a queue played by its own mpv instance (plays every format,
 /// including wma/ape/alac, straight from /api/raw).
-class AudioController extends ChangeNotifier {
+class AudioController extends ChangeNotifier with WidgetsBindingObserver {
   AudioController(this.api) {
+    WidgetsBinding.instance.addObserver(this);
     if (Platform.isAndroid) {
       final p = player.platform;
       if (p is NativePlayer) {
@@ -36,10 +37,14 @@ class AudioController extends ChangeNotifier {
       player.stream.completed.listen((done) {
         if (done) _onCompleted();
       }),
-      player.stream.playing.listen((_) => notifyListeners()),
+      player.stream.playing.listen((_) {
+        notifyListeners();
+        if (current != null) _report(now: true);
+      }),
       player.stream.position.listen((p) {
         position = p;
         _tick();
+        _report();
       }),
       player.stream.duration.listen((d) {
         duration = d;
@@ -67,6 +72,8 @@ class AudioController extends ChangeNotifier {
   bool Function()? guard;
   /// Watch party viewer: don't move on by yourself when a song ends (the host says what's next).
   bool Function()? hold;
+  /// A music party is on (it drives the player; nothing is reported for "carry on").
+  bool Function()? inParty;
   bool get _blocked => guard?.call() ?? false;
 
   /// The party plays [t] from [pos] (no guard: this is the party itself).
@@ -136,6 +143,7 @@ class AudioController extends ChangeNotifier {
   }
 
   Future<void> _load() async {
+    _quiet = false;
     final t = current;
     if (t == null) return;
     final local = localFile(t);
@@ -150,6 +158,90 @@ class AudioController extends ChangeNotifier {
       }
     }
     notifyListeners();
+    _report(now: true);
+  }
+
+  // ---------------------------------------------------------------- carry on elsewhere
+
+  static final String _device = switch (Platform.operatingSystem) {
+    'android' => 'Android app',
+    'ios' => 'iPhone app',
+    'windows' => 'Windows app',
+    'macos' => 'Mac app',
+    'linux' => 'Linux app',
+    _ => 'App',
+  };
+  Timer? _reportTimer;
+  bool _quiet = false; // just restored, not played yet: nothing new to tell
+  DateTime _reportedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Tell the server what is playing, so another device can carry on from here: soon after
+  /// the song or play / pause changes ([now]), every 15 s while playing.
+  void _report({bool now = false}) {
+    if (playing) _quiet = false;
+    if (_quiet || (inParty?.call() ?? false)) return;
+    final t = current;
+    if (t != null && t.path.startsWith('file:')) return; // a song of this device's own folders
+    if (!now) {
+      if (!playing || DateTime.now().difference(_reportedAt).inSeconds < 15) return;
+      _send();
+      return;
+    }
+    _reportTimer?.cancel();
+    _reportTimer = Timer(const Duration(milliseconds: 800), _send);
+  }
+
+  void _send() {
+    _reportedAt = DateTime.now();
+    final t = current;
+    Map<String, dynamic> st = {'queue': const []};
+    if (t != null) {
+      final lo = math.max(0, index - 100), hi = math.min(queue.length, index + 400);
+      final q = [for (final x in queue.sublist(lo, hi)) if (!x.path.startsWith('file:')) x];
+      final i = q.indexWhere((x) => identical(x, t));
+      if (i < 0) return;
+      st = {
+        'queue': [for (final x in q) x.j],
+        'index': i,
+        'pos': position.inMilliseconds / 1000,
+        'playing': playing,
+        'device': _device,
+        'deviceId': api.settings.deviceId,
+      };
+    }
+    api.saveMusicState(st).catchError((Object e) => debugPrint('music state: $e'));
+  }
+
+  // the app goes to the background / is closed: say where we are right away
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if ((state == AppLifecycleState.paused || state == AppLifecycleState.hidden) && current != null) {
+      _reportTimer?.cancel();
+      if (!_quiet && !(inParty?.call() ?? false)) _send();
+    }
+  }
+
+  /// On start: load what was playing last (here or on another device), paused where it was.
+  /// Returns the other device's name when it came from elsewhere ('' = this one), or null.
+  Future<String?> restore() async {
+    if (current != null) return null;
+    final s = await api.musicState().catchError((Object _) => null);
+    if (s == null || current != null) return null;
+    final at = DateTime.fromMillisecondsSinceEpoch((s['at'] as num? ?? 0).toInt());
+    final q = [for (final x in (s['queue'] as List? ?? const [])) if (x is Map) Item(Map<String, dynamic>.from(x))];
+    final i = (s['index'] as num? ?? 0).toInt();
+    if (q.isEmpty || i < 0 || i >= q.length || DateTime.now().difference(at).inDays > 30) return null;
+    queue = q;
+    index = i;
+    _quiet = true;
+    final t = q[i];
+    final pos = Duration(milliseconds: (((s['pos'] as num? ?? 0).toDouble() - 2).clamp(0, 1e9) * 1000).round());
+    final local = localFile(t);
+    if (local == null) await api.ensureSession();
+    await player.open(Media(local ?? api.rawUrl(t.path), start: pos), play: false);
+    position = pos;
+    notifyListeners();
+    return s['deviceId'] == api.settings.deviceId ? '' : '${s['device'] ?? 'another device'}';
   }
 
   void _onCompleted() {
@@ -211,10 +303,13 @@ class AudioController extends ChangeNotifier {
     queue = [];
     index = -1;
     notifyListeners();
+    _report(now: true); // closed: nothing to carry on
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _reportTimer?.cancel();
     for (final s in _subs) {
       s.cancel();
     }

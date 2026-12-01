@@ -86,6 +86,10 @@ class Api {
   /// {"user","admin","version"} — version is missing on servers older than 1.2.
   Future<Map<String, dynamic>> me() async => Map<String, dynamic>.from(await _req('GET', 'me') as Map);
 
+  /// The music player's last state on any device (see musicstate.go); null = none.
+  Future<Map?> musicState() async => (await _req('GET', 'music/state') as Map)['state'] as Map?;
+  Future<void> saveMusicState(Map<String, dynamic> st) async => _req('POST', 'music/state', body: st);
+
   Future<List<LibraryInfo>> libraries() async {
     final res = await _req('GET', 'libraries') as Map;
     return (res['libraries'] as List).map((e) => LibraryInfo.fromJson(e as Map)).toList();

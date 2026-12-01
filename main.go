@@ -49,30 +49,31 @@ type Config struct {
 }
 
 type Server struct {
-	cfg        Config
-	media      *Media
-	progress   *ProgressStore
-	users      *UserStore
-	conns      *ConnRegistry
-	limiter    *StreamLimiter
-	settings   *SettingsStore
-	updater    *Updater
-	libs       *LibraryStore
-	index      *Indexer
-	dl         *Downloads
-	chat       *Chat
-	avatars    *Avatars
-	tls        *TLSManager
-	ftp        *FTPServer
-	playlists  *Playlists
-	stats      *Stats
-	watchlists *Watchlists
-	parties    *Parties
-	clients    *Clients
-	remotes    *Remotes
-	ann        *Announcements
-	requests   *Requests
-	started    time.Time
+	cfg         Config
+	media       *Media
+	progress    *ProgressStore
+	users       *UserStore
+	conns       *ConnRegistry
+	limiter     *StreamLimiter
+	settings    *SettingsStore
+	updater     *Updater
+	libs        *LibraryStore
+	index       *Indexer
+	dl          *Downloads
+	chat        *Chat
+	avatars     *Avatars
+	tls         *TLSManager
+	ftp         *FTPServer
+	musicStates *MusicStates
+	playlists   *Playlists
+	stats       *Stats
+	watchlists  *Watchlists
+	parties     *Parties
+	clients     *Clients
+	remotes     *Remotes
+	ann         *Announcements
+	requests    *Requests
+	started     time.Time
 }
 
 func envOr(k, def string) string {
@@ -212,6 +213,7 @@ func main() {
 		log.Printf("tls: %v — HTTPS disabled", err)
 		s.tls = &TLSManager{mode: "off"}
 	}
+	s.musicStates = NewMusicStates(cfg.DataDir)
 	s.ftp = NewFTPServer(s)
 	s.ftp.Apply()
 	go s.index.Loop()
@@ -248,6 +250,7 @@ func main() {
 	s.personalRoutes(mux)
 	s.chatRoutes(mux)
 	s.offlineRoutes(mux)
+	s.musicStateRoutes(mux)
 	s.torrentRoutes(mux)
 	s.avatarRoutes(mux)
 	s.announcementRoutes(mux)

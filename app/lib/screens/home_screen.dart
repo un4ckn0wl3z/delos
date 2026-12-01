@@ -205,6 +205,18 @@ class _HomeScreenState extends State<HomeScreen> {
       app.audio.lyrics = app.features['lyrics'] != false;
       if (!app.downloader && section == 3) section = 0;
       if (mounted) setState(() {});
+      // carry on listening: what played last, here or on another device, paused where it was
+      if (AutoTest.config == null) {
+        app.audio.restore().then((from) {
+          if (from != null && from.isNotEmpty && mounted) {
+            final t = app.audio.current;
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+              content: Text('Continue listening from $from: ${t == null ? '' : (t.title.isNotEmpty ? t.title : t.name)}'),
+              action: SnackBarAction(label: 'Play', onPressed: app.audio.toggle),
+            ));
+          }
+        }).catchError((Object e) => debugPrint('music restore: $e'));
+      }
     }).catchError((_) {});
     OfflineStore.instance.api = widget.api;
     MusicSession.attach(app.audio);

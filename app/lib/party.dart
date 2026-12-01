@@ -44,6 +44,7 @@ class PartyController extends ChangeNotifier {
     _sub = social.partyEvents.stream.listen(_onEvent);
     audio.guard = () => locked('music', audio.current?.path);
     audio.hold = () => party != null && kind == 'music' && !isHost;
+    audio.inParty = () => party != null && kind == 'music';
     _audioSubs.add(audio.player.stream.playing.listen((_) {
       if (isHost && kind == 'music') hostChanged();
     }));
