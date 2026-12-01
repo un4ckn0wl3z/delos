@@ -225,15 +225,36 @@ Future<void> installUpdate(BuildContext context, AppRelease rel) async {
     if (cancelled) return;
     status.value = 'Restarting…';
     final script = await _writeScript(work.path);
-    if (Platform.isWindows) {
-      await Process.start('powershell.exe', [
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script,
-        '-ProcId', '$pid', '-Src', src, '-Dest', dest, '-Exe', exe,
-      ], mode: ProcessStartMode.detached);
-    } else {
-      await Process.start('/bin/sh', [script, '$pid', src, dest, exe], mode: ProcessStartMode.detached);
+    // The updater writes this file as its first act; Delos quits only once it's there, so
+    // an updater that never gets going (blocked by antivirus, say) can't leave you with
+    // Delos closed and nothing coming back.
+    final ready = File('${work.path}${Platform.pathSeparator}ready');
+    if (await ready.exists()) await ready.delete();
+    _log('Delos $pid: starting the updater for ${rel.version} (into $dest)');
+    try {
+      if (Platform.isWindows) {
+        await Process.start('powershell.exe', [
+          '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script,
+          '-ProcId', '$pid', '-Src', src, '-Dest', dest, '-Exe', exe, '-Ready', ready.path,
+        ], mode: ProcessStartMode.detached);
+      } else {
+        await Process.start('/bin/sh', [script, '$pid', src, dest, exe, ready.path], mode: ProcessStartMode.detached);
+      }
+    } catch (e) {
+      _log('could not start the updater: $e');
+      throw "couldn't start the updater ($e)";
     }
-    await Future<void>.delayed(const Duration(milliseconds: 400));
+    var started = false;
+    for (var i = 0; i < 60 && !started; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      started = await ready.exists();
+    }
+    if (!started) {
+      _log('the updater did not start within 15 s — Delos keeps running');
+      throw "the updater didn't start (an antivirus may have blocked it). The new version is unpacked in $src — "
+          'close Delos and copy its files over $dest. Log: ${_logPath()}';
+    }
+    _log('updater running: Delos $pid quits');
     await SingleInstance.release();
     await AppTray.instance.quit(); // exits
     exit(0);
@@ -245,6 +266,17 @@ Future<void> installUpdate(BuildContext context, AppRelease rel) async {
       _snack(context, 'Update failed: $e');
     }
   }
+}
+
+String _logPath() => Platform.isWindows
+    ? '${Directory.systemTemp.path}\\delos-update.log'
+    : '/tmp/delos-update.log';
+
+/// Adds a line to the updater's log, so one file tells the whole story.
+void _log(String m) {
+  try {
+    File(_logPath()).writeAsStringSync('${DateTime.now().toIso8601String().substring(0, 19)} $m\n', mode: FileMode.append);
+  } catch (_) {}
 }
 
 Future<bool> _writable(String dir) async {
@@ -270,10 +302,13 @@ Future<String> _writeScript(String dir) async {
 }
 
 const _ps1 = r"""
-param([int]$ProcId, [string]$Src, [string]$Dest, [string]$Exe)
+param([int]$ProcId, [string]$Src, [string]$Dest, [string]$Exe, [string]$Ready)
 $ErrorActionPreference = 'Stop'
 $log = Join-Path $env:TEMP 'delos-update.log'
-function Log($m) { Add-Content -Path $log -Value ("{0} {1}" -f (Get-Date -Format s), $m) }
+function Log($m) { try { Add-Content -Path $log -Value ("{0} {1}" -f (Get-Date -Format s), $m) } catch {} }
+Log "updater started (process $PID)"
+# tell Delos we're running: it waits for this before it quits
+if ($Ready) { try { [IO.File]::WriteAllText($Ready, 'ok') } catch { Log "can't write ${Ready}: $_" } }
 # no write access there (e.g. Program Files): run this again with admin rights (one UAC prompt)
 $probe = Join-Path $Dest ('.delos-write-test-' + [guid]::NewGuid())
 try { [IO.File]::WriteAllText($probe, 'x'); Remove-Item $probe -Force }
@@ -290,6 +325,10 @@ catch {
 }
 Log "updating $Dest from $Src (waiting for process $ProcId)"
 try { Wait-Process -Id $ProcId -Timeout 60 -ErrorAction SilentlyContinue } catch {}
+if (Get-Process -Id $ProcId -ErrorAction SilentlyContinue) {
+  Log "process $ProcId is still running after 60 s: stopping it"
+  try { Stop-Process -Id $ProcId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $ProcId -Timeout 10 -ErrorAction SilentlyContinue } catch {}
+}
 Start-Sleep -Milliseconds 500
 $backup = Join-Path $env:TEMP 'delos-update-backup'
 try {
@@ -321,10 +360,12 @@ Remove-Item $backup, (Split-Path $Src) -Recurse -Force -ErrorAction SilentlyCont
 """;
 
 const _sh = r"""#!/bin/sh
-PID=$1; SRC=$2; DEST=$3; EXE=$4
+PID=$1; SRC=$2; DEST=$3; EXE=$4; READY=$5
 exec >>/tmp/delos-update.log 2>&1
+[ -n "$READY" ] && echo ok > "$READY"
 echo "$(date) updating $DEST from $SRC"
 i=0; while kill -0 "$PID" 2>/dev/null && [ $i -lt 120 ]; do sleep 0.5; i=$((i+1)); done
+kill -0 "$PID" 2>/dev/null && { echo "process $PID still running: stopping it"; kill -9 "$PID"; sleep 1; }
 NEW="$EXE"
 if [ -x "$SRC/streammkv" ]; then
   BK=$(mktemp -d); cp -a "$DEST/." "$BK/"

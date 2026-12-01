@@ -47,8 +47,9 @@ jobs:
           Start-Sleep 1
           $app = Start-Process ping -PassThru -ArgumentList '-n', '3', '127.0.0.1' -WindowStyle Hidden
           Remove-Item "$env:TEMP\delos-update.log" -ErrorAction SilentlyContinue
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$t\delos-update.ps1" -ProcId $app.Id -Src "$files\Delos" -Dest $dest -Exe "$dest\Delos.exe"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$t\delos-update.ps1" -ProcId $app.Id -Src "$files\Delos" -Dest $dest -Exe "$dest\Delos.exe" -Ready "$t\work\ready"
           Get-Content "$env:TEMP\delos-update.log"
+          if ((Get-Content "$t\work\ready") -ne 'ok') { throw 'no ready file for the app' }
           if ((Get-Content "$dest\a.txt") -ne 'new') { throw 'a.txt was not updated' }
           if (-not (Test-Path "$dest\extra.dat")) { throw 'extra.dat missing' }
           if ((Get-Content "$dest\user.txt") -ne 'mine') { throw 'user file lost' }
