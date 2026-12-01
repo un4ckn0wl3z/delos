@@ -70,15 +70,22 @@ jobs:
           if (-not $pkg) { 'media_kit_libs_windows_video not used'; exit 0 }
           $root = ([Uri]$pkg.rootUri).LocalPath
           $cm = Get-Content (Join-Path $root 'windows/CMakeLists.txt') -Raw
-          $urls = @{}; $md5s = @{}; $srcs = @{}
-          foreach ($m in [regex]::Matches($cm, 'set\((\w+)_URL\s+"([^"]+)"')) { $urls[$m.Groups[1].Value] = $m.Groups[2].Value }
-          foreach ($m in [regex]::Matches($cm, 'set\((\w+)_MD5\s+"([0-9a-fA-F]{32})"')) { $md5s[$m.Groups[1].Value] = $m.Groups[2].Value.ToUpper() }
-          foreach ($m in [regex]::Matches($cm, 'set\((\w+)_SRC\s+"\$\{CMAKE_BINARY_DIR\}/([^"]+)"')) { $srcs[$m.Groups[1].Value] = $m.Groups[2].Value }
-          if ($urls.Count -eq 0) { 'No archive URLs found in:'; $cm; exit 0 }
+          'The plugin sets:'; [regex]::Matches($cm, '(?m)^\s*set\(.*$') | ForEach-Object { '  ' + $_.Value.Trim() }
+          # every set(NAME "value"), so ${NAME} inside a URL can be filled in
+          $vars = @{}
+          foreach ($m in [regex]::Matches($cm, 'set\((\w+)\s+"([^"]*)"')) { $vars[$m.Groups[1].Value] = $m.Groups[2].Value }
+          function Expand($v) { for ($n = 0; $n -lt 5 -and $v -match '\$\{(\w+)\}'; $n++) { $v = [regex]::Replace($v, '\$\{(\w+)\}', { param($x) $vars[$x.Groups[1].Value] }) }; $v }
+          $urls = @{}; $md5s = @{}
+          foreach ($k in $vars.Keys) {
+            if ($k -match '^(\w+)_URL$') { $urls[$Matches[1]] = Expand $vars[$k] }
+            if ($k -match '^(\w+)_MD5$') { $md5s[$Matches[1]] = (Expand $vars[$k]).ToUpper() }
+          }
+          if ($urls.Count -eq 0) { 'No archive URLs found'; exit 0 }
           New-Item -ItemType Directory -Force build/windows/x64 | Out-Null
           foreach ($k in $urls.Keys) {
             $url = $urls[$k]
-            $name = if ($srcs[$k]) { $srcs[$k] } else { Split-Path $url -Leaf }
+            $name = Split-Path $url -Leaf
+            "$k <- $url"
             $f = "build/windows/x64/$name"
             $want = $md5s[$k]
             $ok = $false
