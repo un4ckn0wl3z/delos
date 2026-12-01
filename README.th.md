@@ -555,6 +555,17 @@ CI (`.github/workflows/app.yml`) sign APK ด้วย key จาก secret `AND
 - **ซับแบบภาพ** (PGS/VobSub): ฝังลงในภาพ ต้องใช้โหมด transcode
 - **หน้าเว็บมาจาก server เอง** (origin เดียวกับไฟล์) ไม่มีปัญหา CORS, mixed content หรือ CSP
 
+#### เครื่องมือ (ffmpeg, yt-dlp, Deno, rtorrent)
+
+**/admin → Settings → Tools** แสดงเวอร์ชันของโปรแกรมที่ Delos ใช้ และบอกว่ามาจากไหน (ของระบบ, ตัวที่ Delos ลงเองใน `<data>/bin` หรือที่คุณตั้งเองด้วย `-ffmpeg` / `STREAMMKV_YTDLP` / `STREAMMKV_YTDLP_JS`) และทำได้ดังนี้:
+
+- **Check** หาเวอร์ชันล่าสุด: ffmpeg จาก [static build ของ BtbN](https://github.com/BtbN/FFmpeg-Builds) (release branch ล่าสุด รองรับ Linux x64/arm64 และ Windows) ส่วน yt-dlp และ Deno จาก GitHub release ของแต่ละตัว
+- **Update / Install** ลงใน `<data>/bin` ไฟล์ใหม่ต้องรันได้ก่อนถึงจะแทนของเดิม และ `<data>/bin` อยู่หน้าสุดของ PATH จึงถูกใช้ทันทีหลังจากนั้น ffmpeg กับ ffprobe อัปเดตพร้อมกัน ตัวที่คุณตั้งเองจะไม่ถูกแตะ
+- **Test** ลองใช้งานจริงแบบสั้นๆ: ffmpeg สร้างวิดีโอ H.264/AAC ยาว 2 วิ แล้วให้ ffprobe อ่านกลับ (บอกด้วยว่ามีตัวแปลง MP3 ไหม), yt-dlp อ่านชื่อวิดีโอจาก YouTube, Deno รัน JavaScript หนึ่งบรรทัด และถาม rtorrent ว่าเป็นเวอร์ชันอะไร
+- **Use system copy** ลบตัวที่ Delos ลงเองแล้วกลับไปใช้ของระบบ
+
+rtorrent เป็นโปรแกรมแยก จึงแสดงและทดสอบได้ที่นี่ แต่ต้องอัปเดตผ่านระบบหรือ seedbox เอง
+
 #### ข้อมูลและความเร็ว
 
 - **การเก็บข้อมูล:** เป็นไฟล์ JSON ธรรมดาใน data dir ระหว่างรันจะถือไว้ใน memory และเขียนลงไฟล์แบบ atomic (เขียนไฟล์ชั่วคราวแล้ว rename) ส่วนใหญ่เขียนทันทีที่มีการเปลี่ยน (users, libraries, settings, playlists, chat, requests) ส่วนที่เปลี่ยนบ่อยจะรวบเขียนเป็นรอบ: ตำแหน่งที่ดูค้าง 2 วิ, สถานะเพลงสำหรับฟังต่อข้ามเครื่อง 10 วิ, watch party 20 วิ, สถิติ ranking และข้อมูล client ทุก 1 นาที อะไรที่ยังค้างอยู่จะถูกเขียนก่อน restart ตอนอัปเดตตัวเอง และตอนหยุด server (Ctrl+C, `kill`, `docker stop`)

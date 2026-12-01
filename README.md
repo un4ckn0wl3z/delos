@@ -563,6 +563,17 @@ The web app plays the **original file** itself, like mpv does in the app:
 - **Image subtitles** (PGS/VobSub): burned into the video, which forces transcode mode.
 - **The UI is served by the server itself** (same origin as the media), so there are no CORS, mixed-content or CSP problems.
 
+#### Tools (ffmpeg, yt-dlp, Deno, rtorrent)
+
+**/admin → Settings → Tools** shows the version of each program Delos runs, where it comes from (the system's, Delos's own copy in `<data>/bin`, or one you set with `-ffmpeg` / `STREAMMKV_YTDLP` / `STREAMMKV_YTDLP_JS`), and lets you:
+
+- **Check** for the newest release: ffmpeg from [BtbN's static builds](https://github.com/BtbN/FFmpeg-Builds) (latest release branch; Linux x64/arm64 and Windows), yt-dlp and Deno from their GitHub releases.
+- **Update / Install** it into `<data>/bin`. The new files must run before they replace anything, and `<data>/bin` comes first on PATH, so they are used from then on. ffmpeg and ffprobe are updated together. A tool you set yourself is left alone.
+- **Test** it with a small real job: ffmpeg makes a 2 s H.264/AAC video and ffprobe reads it back (and it says whether there's an MP3 encoder), yt-dlp reads the title of a YouTube video, Deno runs a line of JavaScript, and rtorrent is asked for its version.
+- **Use system copy** removes Delos's copy again.
+
+rtorrent is a separate program, so it is shown and tested here but updated with your system or seedbox.
+
 #### Data & speed
 
 - **Storage:** plain JSON files in the data dir, held in memory while the server runs and written atomically (temp file + rename). Most changes are written at once (users, libraries, settings, playlists, chat, requests). The busy ones are batched: watch progress every 2 s, the music "carry on" state every 10 s, watch parties every 20 s, ranking stats and client info every minute. Anything still waiting is written before a self-update restart and when the server is stopped (Ctrl+C, `kill`, `docker stop`).

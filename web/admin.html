@@ -81,6 +81,14 @@
   .pager select{font-size:12px;padding:3px 6px}
   .chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 10px}.chips button{font-size:12px;padding:3px 10px;border-radius:12px}.chips button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
   .tstat{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;margin:2px 0 8px}
+  .tool{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;padding:12px 0;border-top:1px solid #222a35}
+  .tool:first-child{border-top:none}
+  .tool .tn{font-weight:600;font-size:14px}.tool .tv{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;margin-left:8px}
+  .tool .tp{font-size:12px;word-break:break-all}.tool .ta{display:flex;gap:6px;flex-wrap:wrap;align-items:start;justify-content:flex-end}
+  .tool .ta button{font-size:12px}.tool .tl{grid-column:1/-1;font-size:12.5px}
+  .tool .ok{color:#8fe0a0}.tool .bad{color:#ff9a9a}.tool .new{color:#ffcf7a}
+  .tool .tbar{height:4px;background:#222a35;border-radius:2px;margin-top:6px;overflow:hidden}.tool .tbar i{display:block;height:100%;background:#4c8dff}
+  .badge.src-system{background:#2c3440;color:#c9cfd8}.badge.src-delos{background:#1e3352;color:#9cc8ff}.badge.src-setting{background:#4a3a1c;color:#ffcf7a}.badge.src-missing{background:#4a1f22;color:#ff9a9a}.badge.src-external{background:#2c3440;color:#c9cfd8}
   .badge.t-music{background:#4a2a35;color:#ffb3c7}.badge.t-videos{background:#2c3440;color:#c9cfd8}
   .folders{max-height:46vh;overflow:auto;border:1px solid #232a34;border-radius:8px}
   .folders div{padding:7px 12px;cursor:pointer;border-bottom:1px solid #1d222b}
@@ -242,6 +250,11 @@
     </form>
     <div class="empty" id="meta-note" style="padding-top:0"></div>
     <div id="meta-test" style="padding:0 16px 12px;font-size:13px;line-height:1.7"></div>
+  </section>
+
+  <section data-tab="settings">
+    <h2>🧰 Tools<span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px">the programs Delos runs</span><span class="sp"></span><button id="tools-check" style="font-size:12px">Check for updates</button></h2>
+    <div id="tools"><div class="empty dim">Loading…</div></div>
   </section>
 
   <section data-tab="settings">
@@ -1609,6 +1622,62 @@
   }
   const loadUpdate = () => api('admin/update').then(renderUpdate).catch(() => {});
 
+  // ---------------------------------------------------------- tools (ffmpeg, yt-dlp, Deno, rtorrent)
+  const SRC = { system: 'system', delos: "Delos's copy", setting: 'set by you', missing: 'not installed', external: 'separate program' };
+  let toolsData = [], toolsTimer = 0, toolsBusy = {};
+  function renderTools(list) {
+    toolsData = list;
+    $('#tools').innerHTML = list.map((t) => {
+      const j = t.job, p = t.probe, l = t.latest, busy = toolsBusy[t.id];
+      const ver = t.version ? `<span class="tv">${esc(t.version)}</span>` : (t.error ? '' : '<span class="tv dim">—</span>');
+      const lines = [];
+      if (t.error) lines.push(`<span class="bad">⚠ ${esc(t.error)}</span>`);
+      for (const [k, v] of Object.entries(t.extra || {})) lines.push(`<span class="dim">${esc(k)}: ${esc(v)}</span>`);
+      if (l) lines.push(l.error ? `<span class="bad">Couldn't check: ${esc(l.error)}</span>`
+        : l.newer ? `<span class="new">⬆ ${esc(l.version)} is out</span> <span class="dim">· checked ${ago(l.at)}</span>`
+        : `<span class="ok">✓ up to date</span> <span class="dim">· newest is ${esc(l.version)} · checked ${ago(l.at)}</span>`);
+      if (j) lines.push(j.running
+        ? `<span>${esc(j.step)}</span><div class="tbar"><i style="width:${j.progress >= 0 ? (j.progress * 100).toFixed(0) : 100}%;${j.progress < 0 ? 'opacity:.4' : ''}"></i></div>`
+        : j.error ? `<span class="bad">✕ ${esc(j.error)}</span>` : `<span class="ok">✓ Updated ${ago(j.at)}</span> <span class="dim">— press Test to try it</span>`);
+      if (p) lines.push(`<span class="${p.ok ? 'ok' : 'bad'}">${p.ok ? '✓' : '✕'} Test: ${esc(p.detail)}</span> <span class="dim">· ${(p.ms / 1000).toFixed(1)} s · ${ago(p.at)}</span>`);
+      if (t.note) lines.push(`<span class="dim">${esc(t.note)}</span>`);
+      const btn = [];
+      if (t.updatable) btn.push(`<button data-a="check" ${busy || j?.running ? 'disabled' : ''}>Check</button>`,
+        `<button data-a="update" class="${l?.newer || t.source === 'missing' ? 'primary' : ''}" ${busy || j?.running ? 'disabled' : ''}>${t.source === 'missing' ? 'Install' : l?.newer ? 'Update to ' + esc(l.version) : 'Update'}</button>`);
+      btn.push(`<button data-a="probe" ${busy || j?.running ? 'disabled' : ''}>${busy === 'probe' ? 'Testing…' : 'Test'}</button>`);
+      if (t.source === 'delos' && t.id !== 'rtorrent') btn.push(`<button data-a="system" title="Remove Delos's copy and use the one installed on the server" ${busy || j?.running ? 'disabled' : ''}>Use system copy</button>`);
+      return `<div class="tool" data-id="${t.id}"><div><span class="tn">${esc(t.name)}</span>${ver}<span class="badge src-${t.source}">${SRC[t.source] || esc(t.source)}</span>
+        ${t.path ? `<div class="tp dim">${esc(t.path)}</div>` : ''}</div><div class="ta">${btn.join('')}</div>
+        <div class="tl">${lines.join('<br>')}</div></div>`;
+    }).join('');
+    $('#tools').querySelectorAll('button[data-a]').forEach((b) => b.onclick = () => toolAct(b.closest('.tool').dataset.id, b.dataset.a));
+    clearTimeout(toolsTimer);
+    if (list.some((t) => t.job?.running)) toolsTimer = setTimeout(loadTools, 1200);
+  }
+  const loadTools = () => api('admin/tools').then((r) => renderTools(r.tools)).catch((e) => { $('#tools').innerHTML = `<div class="empty bad">${esc(e.message)}</div>`; });
+  function toolAct(id, a) {
+    const t = toolsData.find((x) => x.id === id);
+    if (a === 'system') return confirmBox(`Remove Delos's copy of ${t.name} and use the one installed on the server?`, 'Use system copy', () => toolRun(t, a), false);
+    toolRun(t, a);
+  }
+  async function toolRun(t, a) {
+    const id = t.id;
+    toolsBusy[id] = a; renderTools(toolsData);
+    try {
+      const v = await api(`admin/tools/${id}/${a}`, { method: 'POST' });
+      if (a === 'probe') toast(v.probe?.ok ? `✓ ${t.name} works` : `✕ ${t.name}: ${v.probe?.detail || 'failed'}`);
+      if (a === 'system') toast(`Using the system's ${t.name}`);
+    } catch (e) { toast(e.message); }
+    delete toolsBusy[id];
+    loadTools();
+  }
+  $('#tools-check').onclick = async () => {
+    const b = $('#tools-check'); b.disabled = true; b.textContent = 'Checking…';
+    await Promise.all(toolsData.filter((t) => t.updatable).map((t) => api(`admin/tools/${t.id}/check`, { method: 'POST' }).catch(() => {})));
+    b.disabled = false; b.textContent = 'Check for updates';
+    loadTools();
+  };
+
   // ---------------------------------------------------------- tabs
   const TABS = ['overview', 'libraries', 'requests', 'downloads', 'users', 'settings'];
   function showTab(t) {
@@ -1618,6 +1687,7 @@
     if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t);
     try { localStorage.setItem('admTab', t); } catch {}
     if (t === 'requests') loadRequests();
+    if (t === 'settings') loadTools();
   }
   document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => showTab(b.dataset.t));
   window.addEventListener('hashchange', () => showTab(location.hash.slice(1)));

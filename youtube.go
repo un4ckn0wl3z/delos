@@ -100,6 +100,10 @@ func (d *Downloads) ytdlp(ctx context.Context) (string, string, error) {
 		if cand != "" {
 			if v, err := d.ytVersion(ctx, cand); err == nil {
 				yt.bin, yt.version = cand, v
+				yt.managed = filepath.Dir(cand) == d.binDir() // <data>/bin is first on PATH
+				if fi, err := os.Stat(cand); err == nil && yt.managed {
+					yt.updated = fi.ModTime()
+				}
 			} else {
 				log.Printf("yt-dlp at %s doesn't run (%v) — using Delos's own copy", cand, err)
 			}

@@ -56,28 +56,43 @@ jobs:
           flutter create --org dev.un4ckn0wl3z --project-name streammkv --platforms ${{ matrix.platform }} .
           python3 tool/patch_desktop.py || python tool/patch_desktop.py
           if [ "${{ matrix.platform }}" = macos ]; then python3 tool/patch_macos.py; fi
-      # media_kit's Windows build fetches this archive itself and stops on a bad copy
-      # ("Integrity check failed"), which GitHub's Windows runners sometimes get: fetch it
-      # first, with retries and the same checksum, where the build looks for it.
-      - name: mpv for Windows
+      # media_kit's Windows plugin downloads its archives (mpv, ANGLE) during the CMake step
+      # and stops on a bad copy ("Integrity check failed"), which GitHub's Windows runners now
+      # keep getting. Fetch every archive its CMakeLists names first, with retries and the
+      # same MD5, where the build looks for them; the plugin then uses them as they are.
+      - name: media_kit archives for Windows
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          $name = 'mpv-dev-x86_64-20230924-git-652a1dd.7z'
-          $url = "https://github.com/media-kit/libmpv-win32-video-build/releases/download/2023-09-24/$name"
-          $f = "build/windows/x64/$name"
-          New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null
-          for ($i = 1; $i -le 6; $i++) {
-            try {
-              Invoke-WebRequest -Uri $url -OutFile $f -UseBasicParsing
-              $md5 = (Get-FileHash $f -Algorithm MD5).Hash
-              if ($md5 -eq 'A832EF24B3A6FF97CD2560B5B9D04CD8') { "mpv OK (try $i)"; break }
-              "bad copy (try $i): $md5, $((Get-Item $f).Length) bytes"
-            } catch { "download failed (try $i): $_" }
-            Remove-Item $f -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds (5 * $i)
+          flutter pub get
+          $cfg = Get-Content .dart_tool/package_config.json -Raw | ConvertFrom-Json
+          $pkg = $cfg.packages | Where-Object { $_.name -eq 'media_kit_libs_windows_video' }
+          if (-not $pkg) { 'media_kit_libs_windows_video not used'; exit 0 }
+          $root = ([Uri]$pkg.rootUri).LocalPath
+          $cm = Get-Content (Join-Path $root 'windows/CMakeLists.txt') -Raw
+          $urls = @{}; $md5s = @{}; $srcs = @{}
+          foreach ($m in [regex]::Matches($cm, 'set\((\w+)_URL\s+"([^"]+)"')) { $urls[$m.Groups[1].Value] = $m.Groups[2].Value }
+          foreach ($m in [regex]::Matches($cm, 'set\((\w+)_MD5\s+"([0-9a-fA-F]{32})"')) { $md5s[$m.Groups[1].Value] = $m.Groups[2].Value.ToUpper() }
+          foreach ($m in [regex]::Matches($cm, 'set\((\w+)_SRC\s+"\$\{CMAKE_BINARY_DIR\}/([^"]+)"')) { $srcs[$m.Groups[1].Value] = $m.Groups[2].Value }
+          if ($urls.Count -eq 0) { 'No archive URLs found in:'; $cm; exit 0 }
+          New-Item -ItemType Directory -Force build/windows/x64 | Out-Null
+          foreach ($k in $urls.Keys) {
+            $url = $urls[$k]
+            $name = if ($srcs[$k]) { $srcs[$k] } else { Split-Path $url -Leaf }
+            $f = "build/windows/x64/$name"
+            $want = $md5s[$k]
+            $ok = $false
+            for ($i = 1; $i -le 6 -and -not $ok; $i++) {
+              try {
+                Invoke-WebRequest -Uri $url -OutFile $f -UseBasicParsing
+                $md5 = (Get-FileHash $f -Algorithm MD5).Hash
+                if (-not $want -or $md5 -eq $want) { "$k OK: $name (try $i)"; $ok = $true }
+                else { "$k bad copy (try $i): $md5, want $want, $((Get-Item $f).Length) bytes" }
+              } catch { "$k download failed (try $i): $_" }
+              if (-not $ok) { Remove-Item $f -ErrorAction SilentlyContinue; Start-Sleep -Seconds (5 * $i) }
+            }
+            if (-not $ok) { throw "couldn't get $name" }
           }
-          if (-not (Test-Path $f)) { throw "couldn't get $name" }
       - name: Build
         run: |
           flutter pub get

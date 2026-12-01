@@ -65,6 +65,7 @@ type Server struct {
 	tls         *TLSManager
 	ftp         *FTPServer
 	musicStates *MusicStates
+	tools       *Tools
 	playlists   *Playlists
 	stats       *Stats
 	watchlists  *Watchlists
@@ -194,6 +195,7 @@ func main() {
 	}
 	s := &Server{cfg: cfg, media: NewMedia(&cfg), progress: NewProgressStore(cfg.DataDir, legacy),
 		users: users, conns: NewConnRegistry(), limiter: NewStreamLimiter(), started: time.Now(), settings: NewSettingsStore(cfg.DataDir), libs: libs}
+	s.tools = NewTools(s) // first: puts <data>/bin on PATH before anything runs ffmpeg or yt-dlp
 	if migrated {
 		s.progress.PrefixKeys("main/") // paths are now "<library>/<relative path>"
 		log.Printf("created library \"main\" for %s; add more in /admin", cfg.Root)
@@ -262,6 +264,7 @@ func main() {
 	s.remoteRoutes(mux)
 	s.roleRoutes(mux)
 	s.requestRoutes(mux)
+	s.toolRoutes(mux)
 
 	s.flushOnExit()
 	srv := &http.Server{

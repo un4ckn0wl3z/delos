@@ -195,10 +195,10 @@ type libStats struct {
 }
 
 var (
-	libMu     sync.Mutex
-	libCache  libStats
-	ffVerOnce sync.Once
-	ffVer     string
+	libMu    sync.Mutex
+	libCache libStats
+	ffVerMu  sync.Mutex
+	ffVer    string
 )
 
 func dirSize(root string, match func(string) bool) (n int, total int64) {
@@ -243,19 +243,29 @@ func (s *Server) library() libStats {
 }
 
 func (s *Server) ffmpegVersion() string {
-	ffVerOnce.Do(func() {
-		out, err := exec.Command(s.cfg.FFmpeg, "-hide_banner", "-version").Output()
-		if err != nil {
-			ffVer = "not found: " + err.Error()
-			return
-		}
-		ffVer, _, _ = strings.Cut(string(out), "\n")
-		ffVer = strings.TrimPrefix(ffVer, "ffmpeg version ")
-		if i := strings.Index(ffVer, " Copyright"); i > 0 {
-			ffVer = ffVer[:i]
-		}
-	})
+	ffVerMu.Lock()
+	defer ffVerMu.Unlock()
+	if ffVer != "" {
+		return ffVer
+	}
+	out, err := exec.Command(s.cfg.FFmpeg, "-hide_banner", "-version").Output()
+	if err != nil {
+		ffVer = "not found: " + err.Error()
+		return ffVer
+	}
+	ffVer, _, _ = strings.Cut(string(out), "\n")
+	ffVer = strings.TrimPrefix(ffVer, "ffmpeg version ")
+	if i := strings.Index(ffVer, " Copyright"); i > 0 {
+		ffVer = ffVer[:i]
+	}
 	return ffVer
+}
+
+// resetFFmpegVersion: ffmpeg was replaced, look again.
+func resetFFmpegVersion() {
+	ffVerMu.Lock()
+	ffVer = ""
+	ffVerMu.Unlock()
 }
 
 func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
