@@ -4,7 +4,6 @@
 name: updater
 on:
   push:
-    branches: [main]
     paths: ['app/lib/update.dart', '.github/workflows/updater.yml']
   workflow_dispatch:
 jobs:
