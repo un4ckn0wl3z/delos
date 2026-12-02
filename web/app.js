@@ -5156,6 +5156,8 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 @media (max-width:600px){#smkv-detail{padding:8px}.smkv-dbox{padding:0 14px 16px;max-height:96vh}}
 .smkv-dbox h2{color:#fff;margin:0;font-size:24px}
 .smkv-x{position:absolute;top:10px;right:10px;z-index:2;border-radius:50%!important;width:34px;height:34px;padding:0!important;background:rgba(0,0,0,.6)!important}
+/* a dialog that opens with its heading (no backdrop picture above it): room at the top, and clear of the ✕ */
+.smkv-dbox>.smkv-x+h2{margin-top:20px;padding-right:40px}
 .smkv-hero{height:260px;margin:0 -24px;background-size:cover;background-position:center;mask-image:linear-gradient(#000 55%,transparent)}
 .smkv-dhead{display:flex;gap:20px;align-items:flex-end;margin-top:28px;position:relative;padding-right:40px}
 .smkv-hero+.smkv-dhead{margin-top:-90px}
@@ -5356,6 +5358,10 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
   #smkv-watch{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);box-sizing:border-box}
   #smkv-chat{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);box-sizing:border-box}
   #smkv-toast{bottom:calc(var(--mtabs) + 12px)}
+  /* dialogs open over the bars, inside the notch and the system bars, and their ✕ stays in reach when scrolled */
+  #smkv-detail{z-index:35;padding:calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left))}
+  .smkv-dbox{max-height:100%!important;overscroll-behavior:contain}
+  .smkv-dbox>.smkv-x{position:sticky;top:10px;float:right;margin:10px -4px -44px 0}
   body.smkv-audio-on #smkv-toast{bottom:calc(var(--mtabs) + 88px)}
 }
 /* touch screens: no keyboard help; a phone turned sideways plays full screen, like a video app */
