@@ -3109,6 +3109,7 @@
           const m = await import(new URL('player-wasm.mjs?v=' + (window.SMKV_VERSION || ''), BASE).href);
           wp = new m.WasmPlayer(canvas, BASE);
           bindMedia(wp);
+          enhEngine();
           wp.volume = video.volume; wp.muted = video.muted;
         }
         stopServerStream();
@@ -3638,6 +3639,90 @@
       T.at = (ms) => { const k = first(ms + 1) - 1; if (k < 0) return null; const e = T.ev[k]; return ms < (e.end ?? e.start + 10000) ? e : null; };
       return T;
     }
+    // ---- Enhance: Anime4K on WebGPU (web/enhance.mjs), drawn on #smkv-enhcv over the picture and
+    // under the subtitles. Frames come from the <video> (requestVideoFrameCallback) or from the
+    // in-browser engine as it draws them. Kept per browser; off when there's no WebGPU.
+    const enhCv = $('#smkv-enhcv'), enhSel = $('#smkv-enhsel');
+    let enh = null, enhOn = false, enhVfc = 0, enhN = 0, enhSlow = 0, enhWarned = false, enhLast = [0, 0];
+    if (window.isSecureContext && navigator.gpu) $('#smkv-enhl').hidden = false;
+    enhSel.value = (navigator.gpu && lsGet('enhance', 'off')) || 'off';
+    if (!enhSel.value) enhSel.value = 'off';
+    function enhDraw(src, w, h) {
+      if (!enhOn || !enh) return;
+      if (!enh.device) { // the GPU went away (driver reset, tab in the background too long…)
+        enhOn = false; player.classList.remove('enh');
+        toast('Enhance stopped: ' + (enh.lost || 'the GPU is gone') + '. Pick it again to restart.', 5000);
+        enh = null; enhSel.value = 'off';
+        return;
+      }
+      let ok = false;
+      try { ok = enh.frame(src, w, h); } catch (e) { console.warn('enhance:', e); }
+      if (!ok || ok === 'busy') return; // busy: the GPU is still on the last one; onIdle draws the newest
+      if (src) enhLast = [w, h];
+      player.classList.add('enh');
+      if (src && ++enhN % 48 === 0 && !enhWarned) {
+        // about 2 s at 24 fps, three times running: this GPU can't keep up at this level
+        enhSlow = enh.ms > 45 ? enhSlow + 1 : 0;
+        if (enhSlow >= 3) {
+          enhWarned = true;
+          toast(`Enhance is too heavy for this GPU (${Math.round(enh.ms)} ms a frame)${enhSel.value !== 'light' ? ': try a lighter level' : ''}.`, 6000);
+        }
+      }
+    }
+    function enhFromVideo() {
+      cancelVfc();
+      if (!enhOn || !video.requestVideoFrameCallback) return;
+      const cb = (_now, meta) => {
+        if (media === video) enhDraw(video, meta.width || video.videoWidth, meta.height || video.videoHeight);
+        enhVfc = video.requestVideoFrameCallback(cb);
+      };
+      enhVfc = video.requestVideoFrameCallback(cb);
+    }
+    function cancelVfc() { if (enhVfc && video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(enhVfc); enhVfc = 0; }
+    function enhEngine() { // the engine hands over each frame it draws
+      if (!wp) return;
+      wp.onFrame = enhOn ? (s) => {
+        if (media !== wp) return;
+        const vf = s.toVideoFrame();
+        try { enhDraw(vf, vf.displayWidth, vf.displayHeight); } finally { vf.close(); }
+      } : null;
+    }
+    /** The frame on screen right now, into the enhancer (on turning it on, or a new mode). */
+    function enhNow() {
+      if (media === video && video.readyState >= 2 && video.videoWidth) enhDraw(video, video.videoWidth, video.videoHeight);
+      else if (wp && media === wp && wp.lastSample) {
+        const vf = wp.lastSample.toVideoFrame();
+        try { enhDraw(vf, vf.displayWidth, vf.displayHeight); } finally { vf.close(); }
+      }
+    }
+    async function enhApply() {
+      const mode = enhSel.value;
+      lsSet('enhance', mode);
+      if (mode === 'off') {
+        enhOn = false; cancelVfc(); enhEngine();
+        player.classList.remove('enh');
+        if (enh) enh.destroy();
+        return;
+      }
+      try {
+        if (!enh) {
+          const m = await import(new URL('enhance.mjs?v=' + (window.SMKV_VERSION || ''), BASE).href);
+          enh = new m.Enhancer(enhCv, BASE);
+          enh.onIdle = () => { if (enhOn) enhNow(); }; // frames were skipped: show the newest
+        }
+        await enh.init();
+        enh.setMode(mode);
+        enhOn = true; enhN = 0; enhSlow = 0; enhWarned = false;
+        enhFromVideo(); enhEngine(); enhNow();
+      } catch (e) {
+        enhOn = false; player.classList.remove('enh'); enhSel.value = 'off'; lsSet('enhance', 'off');
+        toast('Enhance: ' + ((e && e.message) || e), 5000);
+      }
+    }
+    enhSel.onchange = () => enhApply();
+    // kept on from last time: start the GPU side once the page has settled
+    if (enhSel.value !== 'off') (window.requestIdleCallback || setTimeout)(() => enhApply());
+    new ResizeObserver(() => { if (enhOn) enhDraw(null, enhLast[0], enhLast[1]); }).observe(enhCv);
     const pgsCv = $('#smkv-pgs'), pgsCtx = pgsCv.getContext('2d');
     let pgsKey = '';
     function syncPgs() {
@@ -4611,6 +4696,7 @@
   <div id="smkv-player">
     <video id="smkv-video" playsinline preload="auto"></video>
     <canvas id="smkv-canvas"></canvas>
+    <canvas id="smkv-enhcv"></canvas>
     <canvas id="smkv-pgs"></canvas>
     <div id="smkv-subs"></div>
     <div id="smkv-spinner"></div>
@@ -4644,6 +4730,9 @@
       <label>Max height <select id="smkv-maxh">
         <option value="2160">2160p</option><option value="1440">1440p</option><option value="1080">1080p</option>
         <option value="720">720p</option><option value="480">480p</option>
+      </select></label>
+      <label id="smkv-enhl" hidden title="Anime4K on your GPU (WebGPU): cleans up and sharpens drawn animation, in this browser">Enhance <select id="smkv-enhsel">
+        <option value="off">Off</option><option value="light">Anime · light</option><option value="balanced">Anime · balanced</option><option value="quality">Anime · quality</option>
       </select></label>
     </div>
     <div class="smkv-keys">Keys: space play · ←/→ ±10s · j/l ±30s · a audio · c subs · z/x sub delay · [/] sub size · {/} sub position · f fullscreen · m mute · Esc back</div>
@@ -5208,6 +5297,8 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 .smkv-new{font-style:normal;font-size:10px;background:#e5484d;color:#fff;border-radius:8px;padding:0 6px;vertical-align:2px}
 @media (max-width:820px){#smkv-annbar,#smkv-secbar{margin:10px 12px 0}#smkv-secbar{flex-wrap:wrap}}
 #smkv-player.engine #smkv-canvas{display:block}
+#smkv-enhcv{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;background:#000}
+#smkv-player.enh #smkv-enhcv{display:block}
 #smkv-player.engine #smkv-video{visibility:hidden}
 #smkv-player:not(.ctl) #smkv-canvas{cursor:none}
 #smkv-player:not(.ctl) #smkv-video{cursor:none}

@@ -158,6 +158,15 @@ class Settings {
   String get bufferMode => _p.getString('bufferMode') ?? 'auto';
   set bufferMode(String v) => _p.setString('bufferMode', v);
 
+  // ---------------------------------------------------------------- picture
+  /// Picture enhancement while playing (every server): off · light · balanced · quality
+  /// (Anime4K shaders) · vsr (NVIDIA RTX Video Super Resolution, Windows). See enhance.dart.
+  String get enhance => _p.getString('enhance') ?? 'off';
+  set enhance(String v) => _p.setString('enhance', v);
+  /// Blend frames to the screen's refresh rate (mpv interpolation) — smoother pans, no new frames.
+  bool get smoothMotion => _p.getBool('smoothMotion') ?? false;
+  set smoothMotion(bool v) => _p.setBool('smoothMotion', v);
+
   // ---------------------------------------------------------------- offline
   /// Use the app without a server (offline library only).
   bool get offlineMode => _p.getBool('offlineMode') ?? false;

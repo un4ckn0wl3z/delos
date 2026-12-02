@@ -26,7 +26,7 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/admin.html web/app.js web/player-wasm.mjs web/streammkv.user.js web/manifest.webmanifest web/tls.html web/emoji.json web/*.png web/vendor/*.mjs
+//go:embed web/index.html web/admin.html web/app.js web/player-wasm.mjs web/enhance.mjs web/streammkv.user.js web/manifest.webmanifest web/tls.html web/emoji.json web/*.png web/vendor/*.mjs
 var webFS embed.FS
 
 var tlsMode string

@@ -1,0 +1,10 @@
+[file] Cannot open file 'shot.lua': No such file or directory
+Failed to open shot.lua.
+[shot] 
+[shot] stack traceback:
+[shot] 	[C]: in ?
+[shot] 	[C]: in ?
+[shot] Lua error: Could not read file.
+[shot] 
+[file] Cannot open file 'clip.mp4': No such file or directory
+Failed to open clip.mp4.

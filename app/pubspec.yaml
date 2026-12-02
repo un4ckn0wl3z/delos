@@ -1,7 +1,7 @@
 name: streammkv
 description: Delos — films and music from your seedbox.
 publish_to: 'none'
-version: 2.8.45
+version: 2.8.46
 
 environment:
   sdk: ^3.5.0
@@ -33,8 +33,13 @@ flutter:
   uses-material-design: true
   assets:
     - assets/tray.png
+    # Anime4K v4.0.1 (MIT, github.com/bloc97/Anime4K): the "Enhance" picture modes
+    - assets/shaders/anime4k/
 
 dependency_overrides:
+  # newer libmpv on Windows (2024): its d3d11vpp filter can do RTX Video Super Resolution — see its pubspec
+  media_kit_libs_windows_video:
+    path: third_party/media_kit_libs_windows_video
   # 2.3.x (JNI) can't find android.content.Context in release builds →
   # getApplicationSupportDirectory throws and the app hangs on the splash.
   path_provider_android: 2.2.23

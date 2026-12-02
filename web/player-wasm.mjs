@@ -256,9 +256,12 @@ export class WasmPlayer extends EventTarget {
     c.fillRect(0, 0, this.canvas.width, this.canvas.height);
     sample.drawWithFit(c, { fit: 'contain' });
     this._lastDrawn = sample.timestamp;
+    if (this.onFrame) { try { this.onFrame(sample); } catch { /* the listener's problem */ } }
     // keep a copy for redraws on resize (cheap: a VideoFrame reference)
     try { if (this._lastSample) this._lastSample.close(); this._lastSample = sample.clone(); } catch { this._lastSample = null; }
   }
+  /** The frame on screen (a Mediabunny VideoSample; don't close it), or null. */
+  get lastSample() { return this._lastSample; }
   _redraw() {
     const c = this.ctx2d;
     c.fillStyle = '#000';

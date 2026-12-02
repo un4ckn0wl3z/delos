@@ -5,6 +5,7 @@ import '../api.dart';
 import '../discord.dart';
 import '../dlna/dlna_host.dart';
 import '../dlna/dlna_screen.dart';
+import '../enhance.dart';
 import '../servers.dart';
 import '../settings.dart';
 import '../social.dart';
@@ -190,6 +191,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: const Text('Fixes stuttering surround tracks on many phones and tablets. Turn off for an AV receiver.'),
             value: s.stereoDownmix,
             onChanged: (v) => setState(() => s.stereoDownmix = v),
+          ),
+          ListTile(
+            title: const Text('Enhance picture (experimental)'),
+            subtitle: Text(enhanceHint(enhanceModes().contains(s.enhance) ? s.enhance : 'off')),
+            trailing: DropdownButton<String>(
+              value: enhanceModes().contains(s.enhance) ? s.enhance : 'off',
+              underline: const SizedBox.shrink(),
+              items: [for (final m in enhanceModes()) DropdownMenuItem(value: m, child: Text(enhanceLabel(m)))],
+              onChanged: (v) => setState(() => s.enhance = v ?? 'off'),
+            ),
+          ),
+          SwitchListTile(
+            title: const Text('Smooth motion (experimental)'),
+            subtitle: const Text("Blends frames to the screen's refresh rate: smoother pans, no judder. Not frame generation."),
+            value: s.smoothMotion,
+            onChanged: (v) => setState(() => s.smoothMotion = v),
           ),
           ListTile(
             title: const Text('Streaming buffer'),

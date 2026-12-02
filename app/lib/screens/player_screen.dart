@@ -9,6 +9,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../api.dart';
 import '../ass_view.dart';
+import '../enhance.dart';
 import '../fullscreen.dart';
 import '../social.dart';
 import '../models.dart';
@@ -144,6 +145,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
     configuration: PlayerConfiguration(title: widget.file.name, bufferSize: 64 * 1024 * 1024),
   );
   late final VideoController _video = VideoController(_player);
+  late final Enhancer _enhance = Enhancer(_player, widget.api.settings);
   final _subs = <StreamSubscription>[];
 
   Api get api => widget.api;
@@ -319,6 +321,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
     _lockTimer?.cancel();
     _seekTimer?.cancel();
     _flashTimer?.cancel();
+    _enhance.dispose();
     _player.dispose();
     _focus.dispose();
     if (_desktop) {
@@ -457,6 +460,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
       if (!mounted) return;
       setState(() {});
       await _tuneAudio();
+      await _enhance.attach();
       await _open(start, play: !widget.startPaused);
       if (widget.party?.isHost ?? false) widget.party!.hostChanged();
       final f = widget.file;
@@ -981,6 +985,8 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
               setSheet(() {});
             },
           ),
+          const _SheetTitle('Enhance (experimental)'),
+          ...enhanceTiles(context, _enhance, setSheet),
         ]));
   }
 

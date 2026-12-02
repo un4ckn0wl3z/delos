@@ -8,6 +8,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../api.dart';
 import '../ass_view.dart';
+import '../enhance.dart';
 import '../fullscreen.dart';
 import '../mkv.dart';
 import '../pgs_view.dart';
@@ -40,6 +41,7 @@ class LocalPlayerScreen extends StatefulWidget {
 class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
   late final Player _player = Player(configuration: PlayerConfiguration(title: widget.item.label));
   late final VideoController _video = VideoController(_player);
+  late final Enhancer _enhance = Enhancer(_player, widget.settings);
   final _subs = <StreamSubscription>[];
   OfflineItem get it => widget.item;
 
@@ -192,6 +194,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
       await _mpv('audio-buffer', '0.5');
     }
     if (widget.settings?.stereoDownmix ?? true) await _mpv('audio-channels', 'stereo');
+    await _enhance.attach();
     final start = widget.startOver ? 0.0 : it.pos;
     await _player.open(Media(it.file, start: start > 5 ? Duration(milliseconds: (start * 1000).round()) : null));
     if (start > 5 && mounted) {
@@ -244,6 +247,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
       s.cancel();
     }
     if (NowWatching.activity?['title'] != null) NowWatching.set(null);
+    _enhance.dispose();
     _player.dispose();
     _focus.dispose();
     if (_fullscreen && !_wasFullscreen) AppFullscreen.instance.set(false);
@@ -525,6 +529,10 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
               setSheet(() {});
             },
           ),
+          if (widget.settings != null) ...[
+            const _SheetTitle('Enhance (experimental)'),
+            ...enhanceTiles(context, _enhance, setSheet),
+          ],
         ]));
   }
 

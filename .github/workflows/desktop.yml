@@ -68,7 +68,9 @@ jobs:
           $cfg = Get-Content .dart_tool/package_config.json -Raw | ConvertFrom-Json
           $pkg = $cfg.packages | Where-Object { $_.name -eq 'media_kit_libs_windows_video' }
           if (-not $pkg) { 'media_kit_libs_windows_video not used'; exit 0 }
-          $root = ([Uri]$pkg.rootUri).LocalPath
+          # rootUri is relative to .dart_tool/ for a path package (ours: third_party/…)
+          $base = [Uri]::new((Resolve-Path .dart_tool).Path.TrimEnd('\') + '\')
+          $root = [Uri]::new($base, $pkg.rootUri).LocalPath
           $cm = Get-Content (Join-Path $root 'windows/CMakeLists.txt') -Raw
           'The plugin sets:'; [regex]::Matches($cm, '(?m)^\s*set\(.*$') | ForEach-Object { '  ' + $_.Value.Trim() }
           # every set(NAME "value"), so ${NAME} inside a URL can be filled in
@@ -104,7 +106,7 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           flutter pub get
-          flutter test test/pgs_test.dart test/vobsub_test.dart test/ass_test.dart test/mkv_test.dart test/settings_test.dart
+          flutter test test/pgs_test.dart test/vobsub_test.dart test/ass_test.dart test/mkv_test.dart test/settings_test.dart test/enhance_test.dart
       - name: Build
         run: |
           flutter pub get

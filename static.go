@@ -16,6 +16,7 @@ import (
 var staticFiles = map[string]string{ // URL path → embedded file
 	"/app.js":                "web/app.js",
 	"/player-wasm.mjs":       "web/player-wasm.mjs",
+	"/enhance.mjs":           "web/enhance.mjs",
 	"/manifest.webmanifest":  "web/manifest.webmanifest",
 	"/icon-192.png":          "web/icon-192.png",
 	"/icon-512.png":          "web/icon-512.png",
