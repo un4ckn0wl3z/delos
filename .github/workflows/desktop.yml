@@ -104,7 +104,7 @@ jobs:
         if: matrix.platform == 'linux'
         run: |
           flutter pub get
-          flutter test test/pgs_test.dart
+          flutter test test/pgs_test.dart test/vobsub_test.dart
       - name: Build
         run: |
           flutter pub get

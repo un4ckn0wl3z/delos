@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"os"
 	"os/exec"
@@ -92,5 +94,41 @@ func TestPGSWindow(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("got %v, want %v", got, want)
 		}
+	}
+}
+
+// VobSub: the packets of a stretch come back with their times, plus the palette and size.
+func TestVobsubWindow(t *testing.T) {
+	ff, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("no ffmpeg")
+	}
+	fp, err := exec.LookPath("ffprobe")
+	if err != nil {
+		t.Skip("no ffprobe")
+	}
+	dir := t.TempDir()
+	sup, mkv := filepath.Join(dir, "t.sup"), filepath.Join(dir, "t.mkv")
+	writeSup(t, sup, 600)
+	if out, err := exec.Command(ff, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=600",
+		"-i", sup, "-map", "0:v", "-map", "1:s", "-c:v", "mpeg4", "-g", "20", "-c:s", "dvdsub", mkv).CombinedOutput(); err != nil {
+		t.Fatalf("making the test file: %v %s", err, out)
+	}
+	rep, err := vobsubWindow(context.Background(), fp, mkv, 0, 285, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Width != 1920 || rep.Height != 1080 || len(rep.Palette) != 16 || rep.Palette[7] != 0xffffff {
+		t.Fatalf("header: %dx%d palette %x", rep.Width, rep.Height, rep.Palette)
+	}
+	var times []float64
+	for _, p := range rep.Packets {
+		times = append(times, p[0].(float64))
+		if b, _ := base64.StdEncoding.DecodeString(p[1].(string)); len(b) < 20 || int(b[0])<<8|int(b[1]) != len(b) {
+			t.Fatalf("packet at %v: %d bytes, SPU says %d", p[0], len(b), int(b[0])<<8|int(b[1]))
+		}
+	}
+	if len(times) < 6 || times[0] > 290 || times[len(times)-1] < 340 {
+		t.Fatalf("packet times %v", times)
 	}
 }

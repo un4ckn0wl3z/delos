@@ -113,7 +113,7 @@ flowchart TD
   C -->|"yes"| B["Plays in the browser<br/>Mediabunny + WebCodecs<br/>DTS/TrueHD/AC-3 → WASM"]
   C -->|"no"| R{"Video codec OK<br/>for the browser?"}
   R -->|"yes"| X["Server remux<br/>video copy · audio → AAC"]
-  R -->|"no / VobSub subs"| T["Server transcode<br/>H.264 · burn-in VobSub"]
+  R -->|"no / DVB subs"| T["Server transcode<br/>H.264 · burn-in DVB subs"]
   M --> PR[("💾 Progress & tracks<br/>saved per user")]
   B --> PR
   X --> PR
@@ -283,7 +283,7 @@ Set these under **/admin → Connections → Limits**. Changes apply straight aw
 
 | limit | what counts | default |
 |---|---|---|
-| **Transcodes** | re-encoding video: Transcode mode and VobSub/DVB burn-in. Heavy on the CPU; a typical seedbox manages 1–2 at 1080p | `-max-streams` (3) |
+| **Transcodes** | re-encoding video: Transcode mode and DVB-subtitle burn-in. Heavy on the CPU; a typical seedbox manages 1–2 at 1080p | `-max-streams` (3) |
 | **Light streams** | ffmpeg work that doesn't re-encode video: browser playback that only changes the container, and music converted on the fly (wma/ape → mp3) | 10 |
 | **Per user** | different videos one person can watch at once, in any mode including the app's Direct play. Music doesn't count, and admins are never limited | 0 = unlimited |
 
@@ -552,7 +552,7 @@ The web app plays the **original file** itself, like mpv does in the app:
 - **AC-3, E-AC-3 (DD+), DTS and TrueHD** audio — which browsers can't play — are decoded by FFmpeg compiled to **WebAssembly** (downloaded only when a file needs them; ~0.2–0.4 MB each, gzipped), so you get **any audio track** and the original channels.
 - Video is drawn on a canvas and kept in sync with the audio clock; text subtitles use the same overlay as before.
 - Browsers only offer WebCodecs on a **secure page** (https or localhost) — see [HTTPS](#https-built-in); on plain http the web app offers a one-click switch.
-- It falls back to the server **automatically** when the browser can't do it — e.g. a video codec the device can't decode (old DivX, HEVC 10-bit without hardware support), VobSub/DVB picture subtitles (burned in by the server), or a browser without WebCodecs. The player's badge says which is used: **direct · in browser**, **remux · server** or **transcode**. *Video* lets you pick, and ⚙ Settings → *Playback* can make the server the default.
+- It falls back to the server **automatically** when the browser can't do it — e.g. a video codec the device can't decode (old DivX, HEVC 10-bit without hardware support), DVB picture subtitles (burned in by the server), or a browser without WebCodecs. The player's badge says which is used: **direct · in browser**, **remux · server** or **transcode**. *Video* lets you pick, and ⚙ Settings → *Playback* can make the server the default.
 
 #### Playing through the server
 
@@ -560,8 +560,8 @@ The web app plays the **original file** itself, like mpv does in the app:
 - **Audio**: only the selected track is sent (`-map 0:a:N`). It is always converted to stereo AAC, because browsers cannot play AC3/DTS/TrueHD.
 - **Seeking**: the client sends a new request with `?start=`. In copy mode it first asks for the nearest keyframe (`/api/keyframe`) so the seek bar and subtitles stay in sync.
 - **Text subtitles** (SRT/ASS/VTT): extracted to WebVTT and cached on the server, then drawn by the web app in an overlay. You can adjust the subtitle delay and change subtitles without restarting the video.
-- **PGS picture subtitles** (Blu-ray): drawn by the player itself — web, app and desktop — in every mode. The server cuts the track out of the file a few minutes at a time (`/api/pgs`, stream copy, no decoding), so the video plays direct and nothing is re-encoded.
-- **Other picture subtitles** (VobSub/DVB): burned into the video, which forces transcode mode.
+- **Picture subtitles — PGS (Blu-ray) and VobSub (DVD)**: drawn by the player itself — web, app and desktop — in every mode. The server hands over the track a few minutes at a time, read straight out of the file with nothing decoded (`/api/pgs`, `/api/vobsub`), so the video plays direct and nothing is re-encoded.
+- **DVB subtitles** (from TV recordings): burned into the video, which forces transcode mode.
 - **The UI is served by the server itself** (same origin as the media), so there are no CORS, mixed-content or CSP problems.
 
 #### Tools (ffmpeg, yt-dlp, Deno, rtorrent)
@@ -781,6 +781,7 @@ GET  /api/list         → {"files":[…]}   (legacy flat list of all video libr
 GET  /api/probe        ?path=            → {duration,start,video,audio[],subs[]}
 GET  /api/keyframe     ?path=&t=         → {"t": keyframe time ≤ t}
 GET  /api/pgs          ?path=&sub=N&from=S&dur=D                → PGS track from S for D seconds (.sup, file timestamps)
+GET  /api/vobsub       ?path=&sub=N&from=S&dur=D                → {width, height, palette[16], packets[[seconds, base64 SPU]]}
 GET  /api/stream       ?path=&audio=N&start=S&v=copy|transcode&burn=N&maxh=1080&crf=22  → video/mp4 (fragmented)
 GET  /api/subtitle     ?path=&sub=N      → text/vtt
 GET  /api/raw          ?path=            → original file (HTTP Range)

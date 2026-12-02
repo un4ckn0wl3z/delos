@@ -2,6 +2,7 @@
 // from the server a few minutes at a time around the playing position — cut out of the file
 // with no re-encoding — so it works the same in Direct and Transcode modes on every platform.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -10,15 +11,20 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'models.dart';
 import 'pgs.dart';
+import 'vobsub.dart';
 
 bool isPgs(SubInfo s) => !s.text && s.codec.toLowerCase().contains('pgs');
 
+/// Picture subtitles the app draws itself: 'pgs', 'vobsub', or null.
+String? picKind(SubInfo s) => isPgs(s) ? 'pgs' : (s.codec == 'dvd_subtitle' ? 'vobsub' : null);
+
 /// One PGS track of one file, loaded in stretches as playback moves.
 class PgsTrack {
-  PgsTrack(this.api, this.path, this.sub);
+  PgsTrack(this.api, this.path, this.sub, [this.kind = 'pgs']);
   final Api api;
   final String path;
   final int sub;
+  final String kind; // 'pgs' or 'vobsub'
   static const _win = 300; // seconds per request
   static const _back = 20; // each request starts this much earlier, for captions spanning the edge
   final _events = <PgsEvent>[];
@@ -38,9 +44,26 @@ class PgsTrack {
     if (_disposed || !_loaded.add(i)) return;
     try {
       final from = math.max(0, i * _win - _back).toDouble();
-      final bytes = await api.pgs(path, sub, from, (i * _win + _win - from).toDouble());
+      final dur = (i * _win + _win - from).toDouble();
+      final List<PgsEvent> evs;
+      if (kind == 'vobsub') {
+        final j = await api.vobsub(path, sub, from, dur);
+        final pal = [for (final c in (j['palette'] as List? ?? const [])) (c as num).toInt()];
+        final w = (j['width'] as num?)?.toInt() ?? 0, h = (j['height'] as num?)?.toInt() ?? 0;
+        evs = [];
+        for (final p in (j['packets'] as List? ?? const [])) {
+          final at = ((p as List)[0] as num) * 1000;
+          final s = decodeSpu(base64Decode(p[1] as String), pal);
+          if (s == null) continue;
+          evs.add(PgsEvent(at.round() + s.start, w > 0 ? w : s.w, h > 0 ? h : s.h, [PgsPiece.decoded(s.x, s.y, s.w, s.h, s.rgba)])
+            ..end = s.stop == null ? null : at.round() + s.stop!);
+        }
+        evs.sort((a, b) => a.start.compareTo(b.start));
+      } else {
+        evs = parsePgs(await api.pgs(path, sub, from, dur));
+      }
       if (_disposed) return;
-      _merge(parsePgs(bytes));
+      _merge(evs);
     } catch (e) {
       debugPrint('pgs $path #$sub @${i * _win}s: $e');
       Timer(const Duration(seconds: 15), () => _loaded.remove(i)); // try again later

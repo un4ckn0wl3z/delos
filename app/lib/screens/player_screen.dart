@@ -191,19 +191,20 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
 
   double get _position => _pendingSeek ?? (_offset + _player.state.position.inMilliseconds / 1000);
 
-  /// PGS picture subtitles are drawn by the app (pgs_view.dart), in Direct and Transcode alike.
+  /// PGS and VobSub picture subtitles are drawn by the app (pgs_view.dart), in Direct and Transcode alike.
   PgsTrack? _pgs;
 
-  bool _isPgs(int? i) => i != null && _info != null && isPgs(_info!.subs[i]);
+  String? _picKind(int? i) => i != null && _info != null ? picKind(_info!.subs[i]) : null;
 
-  /// Other picture subtitles (VobSub, DVB…): drawn by mpv in Direct, burned in when transcoding.
-  bool _otherImage(int? i) => i != null && _info != null && !_info!.subs[i].text && !_isPgs(i);
+  /// Other picture subtitles (DVB…): drawn by mpv in Direct, burned in when transcoding.
+  bool _otherImage(int? i) => i != null && _info != null && !_info!.subs[i].text && _picKind(i) == null;
 
   void _syncPgs() {
-    final want = _isPgs(_sub) ? _sub : null;
+    final kind = _picKind(_sub);
+    final want = kind == null ? null : _sub;
     if (_pgs?.sub == want) return;
     _pgs?.dispose();
-    _pgs = want == null ? null : PgsTrack(api, path, want);
+    _pgs = want == null ? null : PgsTrack(api, path, want, kind!);
   }
 
   // ------------------------------------------------------------------ lifecycle
@@ -549,13 +550,13 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
 
   Future<void> _applyDirectSub() async {
     _syncPgs();
-    if (_sub == null || _isPgs(_sub)) {
+    if (_sub == null || _picKind(_sub) != null) {
       await _player.setSubtitleTrack(SubtitleTrack.no());
     } else {
       final s = _player.state.tracks.subtitle.where((x) => x.id == '${_sub! + 1}');
       if (s.isNotEmpty) await _player.setSubtitleTrack(s.first);
     }
-    // Text subs are drawn by Flutter (any font incl. Thai), PGS by PgsOverlay, other picture subs by mpv.
+    // Text subs are drawn by Flutter (any font incl. Thai), PGS/VobSub by PgsOverlay, other picture subs by mpv.
     final image = _otherImage(_sub);
     if (image && _sub != null) await _mpv('sid', '${_sub! + 1}'); // make sure mpv has it selected
     await _mpv('sub-visibility', image ? 'yes' : 'no');
@@ -698,7 +699,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
     } else {
       await _applyDirectSub();
       if (_otherImage(i) && mounted) {
-        // VobSub/DVB are left to mpv, which doesn't always draw them: offer the server-side burn-in
+        // DVB subtitles are left to mpv, which doesn't always draw them: offer the server-side burn-in
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           duration: const Duration(seconds: 8),
           content: const Text("Picture subtitles. Not showing? Burn them in on the server."),

@@ -10,6 +10,15 @@ import 'dart:typed_data';
 /// One picture of a caption, placed on the PGS canvas.
 class PgsPiece {
   PgsPiece(this.x, this.y, this.w, this.h, this._rle, this._srcW, this._cropX, this._cropY, this._palette);
+
+  /// A picture that is already decoded (VobSub).
+  PgsPiece.decoded(this.x, this.y, this.w, this.h, Uint8List rgba)
+      : _rle = Uint8List(0),
+        _srcW = w,
+        _cropX = 0,
+        _cropY = 0,
+        _palette = Uint32List(0),
+        _rgba = rgba;
   final int x, y, w, h; // where on the canvas, and its size (after cropping)
   final Uint8List _rle;
   final int _srcW, _cropX, _cropY;

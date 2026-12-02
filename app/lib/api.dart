@@ -420,6 +420,11 @@ class Api {
     return r.bodyBytes;
   }
 
+  /// VobSub packets of track [sub] from [from] s for [dur] s, with the track's palette and size.
+  Future<Map<String, dynamic>> vobsub(String path, int sub, double from, double dur) async =>
+      (await _req('GET', 'vobsub', q: {'path': path, 'sub': '$sub', 'from': from.toStringAsFixed(1), 'dur': dur.toStringAsFixed(1)}) as Map)
+          .cast<String, dynamic>();
+
   String rawUrl(String path) => _u('raw', {'path': path, 'token': settings.token ?? ''}).toString();
 
   /// For TVs (DLNA via this PC): video as it is, audio → AC3, Matroska with the subtitles, from [start].

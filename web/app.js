@@ -2884,7 +2884,7 @@
     }
     // in-browser engine: needs WebCodecs + WebAssembly (Chrome/Edge/Firefox/Safari recent)
     const engineOK = typeof VideoDecoder !== 'undefined' && typeof AudioDecoder !== 'undefined' && typeof WebAssembly !== 'undefined' && typeof AudioContext !== 'undefined';
-    const burnSub = () => !!(S.sub && !S.sub.text && !S.sub.pgs);
+    const burnSub = () => !!(S.sub && !S.sub.text && !S.sub.pic);
     function effectiveMode() {
       if (burnSub()) return 'transcode'; // picture subs other than PGS (VobSub, DVB…) are burned in by the server
       if (S.vmode === 'browser') return engineOK && !S.browserFail ? 'browser' : (canCopy(S.info && S.info.video) ? 'copy' : 'transcode');
@@ -2898,7 +2898,7 @@
       const parts = [`${i + 1}.`, (t.language || 'und').toUpperCase()];
       if (t.title) parts.push(t.title);
       if (kind === 'a') parts.push(`· ${t.codec} ${t.layout || (t.channels ? t.channels + 'ch' : '')}`.trim());
-      else parts.push(`· ${t.codec}${t.text || isPgs(t) ? '' : ' (burn-in)'}`);
+      else parts.push(`· ${t.codec}${t.text || picKind(t) ? '' : ' (burn-in)'}`);
       if (t.forced) parts.push('[forced]');
       if (t.default) parts.push('★');
       return parts.join(' ');
@@ -2966,7 +2966,7 @@
       const v = info.video;
       const pick = pickTracks(info, f.path, server);
       S.audio = pick.audio;
-      S.sub = pick.sub != null ? { idx: pick.sub, text: info.subs[pick.sub].text, pgs: isPgs(info.subs[pick.sub]) } : null;
+      S.sub = pick.sub != null ? { idx: pick.sub, text: info.subs[pick.sub].text, pic: picKind(info.subs[pick.sub]) } : null;
       syncPgs();
 
       selAudio.innerHTML = info.audio.length
@@ -3331,7 +3331,7 @@
       if (!S.info) return;
       const wasBurn = burnSub();
       S.cues = []; renderSubs(true);
-      S.sub = value === '' ? null : { idx: +value, text: S.info.subs[+value].text, pgs: isPgs(S.info.subs[+value]) };
+      S.sub = value === '' ? null : { idx: +value, text: S.info.subs[+value].text, pic: picKind(S.info.subs[+value]) };
       saveTracks();
       syncPgs();
       const isBurn = burnSub();
@@ -3385,6 +3385,8 @@
     // The track comes from api/pgs a few minutes at a time (cut out of the file, no re-encode)
     // and is drawn on #smkv-pgs over the picture — no server burn-in, any playback mode.
     const isPgs = (t) => !!t && !t.text && /pgs/i.test(t.codec || '');
+    const isVob = (t) => !!t && t.codec === 'dvd_subtitle';
+    const picKind = (t) => (isPgs(t) ? 'pgs' : isVob(t) ? 'vobsub' : null); // picture subs drawn here
     function ycc(y, cb, cr, a, bt709) {
       const yy = 1.164 * (y - 16), u = cb - 128, v = cr - 128;
       const r = bt709 ? yy + 1.793 * v : yy + 1.596 * v;
@@ -3481,19 +3483,78 @@
       pc.rle = null; // the canvas is all that's needed now
       return (pc.cv = cv);
     }
-    function pgsTrack(path, idx) {
-      const WIN = 300, BACK = 20, T = { path, idx, ev: [], loaded: new Set(), dead: false };
+    // VobSub (DVD): one SPU per packet — 2-bit run-length picture, 4 colours from the track's
+    // 16-colour palette, start/stop delays in its control sequence
+    function decodeSpu(b, pal16) {
+      const u16 = (o) => (b[o] << 8) | b[o + 1];
+      if (b.length < 4) return null;
+      let ctrl = u16(2), start = null, stop = null, cols = [0, 1, 2, 3], alph = [0, 15, 15, 15], x1 = 0, x2 = -1, y1 = 0, y2 = -1, off = [4, 4];
+      for (let n = 0; ctrl + 4 <= b.length && n < 32; n++) {
+        const delay = u16(ctrl), next = u16(ctrl + 2);
+        let p = ctrl + 4;
+        while (p < b.length) {
+          const c = b[p++];
+          if (c === 0x00 || c === 0x01) { if (start == null) start = delay; }
+          else if (c === 0x02) stop = delay;
+          else if (c === 0x03) { cols = [b[p + 1] & 15, b[p + 1] >> 4, b[p] & 15, b[p] >> 4]; p += 2; }
+          else if (c === 0x04) { alph = [b[p + 1] & 15, b[p + 1] >> 4, b[p] & 15, b[p] >> 4]; p += 2; }
+          else if (c === 0x05) { x1 = (b[p] << 4) | (b[p + 1] >> 4); x2 = ((b[p + 1] & 15) << 8) | b[p + 2]; y1 = (b[p + 3] << 4) | (b[p + 4] >> 4); y2 = ((b[p + 4] & 15) << 8) | b[p + 5]; p += 6; }
+          else if (c === 0x06) { off = [u16(p), u16(p + 2)]; p += 4; }
+          else break; // 0xff: end of this sequence
+        }
+        if (next <= ctrl) break;
+        ctrl = next;
+      }
+      const w = x2 - x1 + 1, h = y2 - y1 + 1;
+      if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return null;
+      const img = new ImageData(w, h), px = img.data;
+      const rgba = [0, 1, 2, 3].map((i) => { const c = pal16[cols[i]] || 0; return [(c >> 16) & 255, (c >> 8) & 255, c & 255, alph[i] * 17]; });
+      for (let field = 0; field < 2; field++) { // interlaced: even lines, then odd
+        let pos = off[field] * 2; // in nibbles
+        const nib = () => { const v = pos & 1 ? b[pos >> 1] & 15 : b[pos >> 1] >> 4; pos++; return v; };
+        for (let y = field; y < h && (pos >> 1) < b.length; y += 2) {
+          for (let x = 0; x < w && (pos >> 1) < b.length;) {
+            let v = nib();
+            if (v < 0x4) { v = (v << 4) | nib(); if (v < 0x10) { v = (v << 4) | nib(); if (v < 0x40) { v = (v << 4) | nib(); if (v < 4) v |= (w - x) << 2; } } }
+            const len = Math.min(v >> 2, w - x), c = rgba[v & 3];
+            if (c[3]) for (let k = 0; k < len; k++) { const o = (y * w + x + k) * 4; px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = c[3]; }
+            if (!len) break;
+            x += len;
+          }
+          if (pos & 1) pos++; // each line starts on a byte
+        }
+      }
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      cv.getContext('2d').putImageData(img, 0, 0);
+      const ms = (d) => Math.round((d * 1024) / 90); // delays count 1024/90000 s
+      return { start: ms(start || 0), stop: stop == null ? null : ms(stop), x: x1, y: y1, w, h, cv };
+    }
+    function picTrack(path, idx, kind) {
+      const WIN = 300, BACK = 20, T = { path, idx, kind, ev: [], loaded: new Set(), dead: false };
       const first = (ms) => { let lo = 0, hi = T.ev.length; while (lo < hi) { const m = (lo + hi) >> 1; if (T.ev[m].start < ms) lo = m + 1; else hi = m; } return lo; };
       async function load(i) {
         if (T.dead || T.loaded.has(i)) return;
         T.loaded.add(i);
         try {
           const from = Math.max(0, i * WIN - BACK);
-          const u = new URL('api/pgs', BASE);
+          const u = new URL('api/' + kind, BASE);
           for (const [k, v] of Object.entries({ path, sub: idx, from, dur: i * WIN + WIN - from })) u.searchParams.set(k, v);
           const r = await fetch(u, { credentials: 'same-origin', headers: clientHdr() });
           if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-          const evs = parsePgs(new Uint8Array(await r.arrayBuffer()));
+          let evs;
+          if (kind === 'pgs') evs = parsePgs(new Uint8Array(await r.arrayBuffer()));
+          else {
+            const j = await r.json();
+            evs = [];
+            for (const [t, d] of j.packets) {
+              const s = decodeSpu(Uint8Array.from(atob(d), (c) => c.charCodeAt(0)), j.palette);
+              if (!s) continue;
+              const at = Math.round(t * 1000);
+              evs.push({ start: at + s.start, end: s.stop == null ? null : at + s.stop, w: j.width || s.w, h: j.height || s.h, pieces: [{ x: s.x, y: s.y, w: s.w, h: s.h, cv: s.cv }] });
+            }
+            evs.sort((a, b) => a.start - b.start);
+          }
           if (T.dead) return;
           for (const e of evs) {
             const k = first(e.start), o = T.ev[k];
@@ -3515,16 +3576,16 @@
     const pgsCv = $('#smkv-pgs'), pgsCtx = pgsCv.getContext('2d');
     let pgsKey = '';
     function syncPgs() {
-      const want = S.file && S.sub && S.sub.pgs ? S.sub.idx : null;
+      const want = S.file && S.sub && S.sub.pic ? S.sub.idx : null;
       if (S.pgs && S.pgs.idx === want && S.pgs.path === (S.file && S.file.path)) return;
       if (S.pgs) S.pgs.dead = true;
-      S.pgs = want == null ? null : pgsTrack(S.file.path, want);
+      S.pgs = want == null ? null : picTrack(S.file.path, want, S.sub.pic);
       pgsKey = '';
     }
     function renderPgs() {
       const T = S.pgs;
       let e = null;
-      if (T && S.file && S.sub && S.sub.pgs) {
+      if (T && S.file && S.sub && S.sub.pic) {
         const t = cur() - S.subDelay;
         T.need(t);
         e = T.at(Math.round(t * 1000));
