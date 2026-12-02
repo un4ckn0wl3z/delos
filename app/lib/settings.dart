@@ -99,6 +99,10 @@ class Settings {
   double get subScale => _p.getDouble('subScale') ?? 1.0;
   set subScale(double v) => _p.setDouble('subScale', v);
 
+  /// Subtitles raised by this % of the picture height (negative: lower).
+  double get subRaise => _p.getDouble('subRaise') ?? 0;
+  set subRaise(double v) => _p.setDouble('subRaise', v);
+
   /// Show what's playing on the Discord profile (desktop, Discord running on this computer).
   bool get discord => _p.getBool('discord') ?? false;
   set discord(bool v) => _p.setBool('discord', v);

@@ -13,6 +13,7 @@ import '../social.dart';
 import '../models.dart';
 import '../offline/save_button.dart';
 import '../party.dart';
+import '../pgs_view.dart';
 import '../offline/store.dart';
 import '../tray.dart';
 import '../util.dart';
@@ -190,6 +191,21 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
 
   double get _position => _pendingSeek ?? (_offset + _player.state.position.inMilliseconds / 1000);
 
+  /// PGS picture subtitles are drawn by the app (pgs_view.dart), in Direct and Transcode alike.
+  PgsTrack? _pgs;
+
+  bool _isPgs(int? i) => i != null && _info != null && isPgs(_info!.subs[i]);
+
+  /// Other picture subtitles (VobSub, DVB…): drawn by mpv in Direct, burned in when transcoding.
+  bool _otherImage(int? i) => i != null && _info != null && !_info!.subs[i].text && !_isPgs(i);
+
+  void _syncPgs() {
+    final want = _isPgs(_sub) ? _sub : null;
+    if (_pgs?.sub == want) return;
+    _pgs?.dispose();
+    _pgs = want == null ? null : PgsTrack(api, path, want);
+  }
+
   // ------------------------------------------------------------------ lifecycle
 
   @override
@@ -252,8 +268,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
         // a stream limit (busy server / too many videos at once)? show the server's reason
         var msg = 'Playback error: $e';
         try {
-          final burn = _sub != null && _info != null && !_info!.subs[_sub!].text;
-          await api.streamCheck(path, _transcode || burn ? 'transcode' : 'direct');
+          await api.streamCheck(path, _transcode ? 'transcode' : 'direct');
         } on ApiException catch (x) {
           if (x.status == 429 || x.status == 503) msg = x.message;
         } catch (_) {}
@@ -272,6 +287,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
 
   @override
   void dispose() {
+    _pgs?.dispose();
     AppTray.instance.hidden.removeListener(_trayHidden);
     AppFullscreen.instance.removeListener(_fsChanged);
     if (widget.party?.video == this) widget.party!.video = null;
@@ -505,7 +521,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
         play: autoplay,
       );
     } else {
-      final burn = _sub != null && !info.subs[_sub!].text ? _sub : null;
+      final burn = _otherImage(_sub) ? _sub : null;
       _offset = start;
       _pendingSeek = null;
       await _player.open(
@@ -532,15 +548,15 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
   }
 
   Future<void> _applyDirectSub() async {
-    final info = _info!;
-    if (_sub == null) {
+    _syncPgs();
+    if (_sub == null || _isPgs(_sub)) {
       await _player.setSubtitleTrack(SubtitleTrack.no());
     } else {
       final s = _player.state.tracks.subtitle.where((x) => x.id == '${_sub! + 1}');
       if (s.isNotEmpty) await _player.setSubtitleTrack(s.first);
     }
-    // Text subs are drawn by Flutter (any font incl. Thai); image subs (PGS/VobSub) by mpv.
-    final image = _sub != null && !info.subs[_sub!].text;
+    // Text subs are drawn by Flutter (any font incl. Thai), PGS by PgsOverlay, other picture subs by mpv.
+    final image = _otherImage(_sub);
     if (image && _sub != null) await _mpv('sid', '${_sub! + 1}'); // make sure mpv has it selected
     await _mpv('sub-visibility', image ? 'yes' : 'no');
     await _mpv('sub-delay', _subDelay.toStringAsFixed(3));
@@ -548,6 +564,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
 
   Future<void> _applyTranscodeSubs() async {
     final info = _info!;
+    _syncPgs();
     await _mpv('sub-visibility', 'no');
     if (_sub == null || !info.subs[_sub!].text) {
       await _player.setSubtitleTrack(SubtitleTrack.no());
@@ -667,12 +684,12 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
   }
 
   Future<void> _setSub(int? i) async {
-    final info = _info!;
-    final wasImage = _sub != null && !info.subs[_sub!].text;
+    final wasImage = _otherImage(_sub);
     _sub = i;
     _saveTracks();
+    _syncPgs();
     if (_transcode) {
-      final isImage = i != null && !info.subs[i].text;
+      final isImage = _otherImage(i);
       if (wasImage || isImage) {
         await _open(_position, play: _player.state.playing); // burn-in changes the video
       } else {
@@ -680,12 +697,11 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
       }
     } else {
       await _applyDirectSub();
-      final isImage = i != null && !info.subs[i].text;
-      if (isImage && mounted) {
-        // some devices don't draw image subs in Direct mode — offer the server-side burn-in
+      if (_otherImage(i) && mounted) {
+        // VobSub/DVB are left to mpv, which doesn't always draw them: offer the server-side burn-in
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           duration: const Duration(seconds: 8),
-          content: const Text("Image subtitles (PGS). Not showing? Burn them in on the server."),
+          content: const Text("Picture subtitles. Not showing? Burn them in on the server."),
           action: SnackBarAction(label: 'Burn in', onPressed: () => _setQuality(true, _maxh)),
         ));
       }
@@ -841,7 +857,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
             ListTile(
               leading: Icon(s.index == _sub ? Icons.radio_button_checked : Icons.radio_button_off),
               title: Text('${s.index + 1}. ${s.label}${s.isDefault ? '  ★' : ''}'),
-              subtitle: Text(s.detail + (!s.text && _transcode ? ' (burned in on server)' : '')),
+              subtitle: Text(s.detail + (_otherImage(s.index) && _transcode ? ' (burned in on server)' : '')),
               onTap: () {
                 Navigator.pop(context);
                 _setSub(s.index);
@@ -911,6 +927,19 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
             label: '${(api.settings.subScale * 100).round()}%',
             onChanged: (v) {
               api.settings.subScale = v;
+              setSheet(() {});
+              setState(() {});
+            },
+          ),
+          const _SheetTitle('Subtitle position'),
+          Slider(
+            value: api.settings.subRaise.clamp(-10, 40).toDouble(),
+            min: -10,
+            max: 40,
+            divisions: 25,
+            label: '${api.settings.subRaise > 0 ? '+' : ''}${api.settings.subRaise.round()}%',
+            onChanged: (v) {
+              api.settings.subRaise = v;
               setSheet(() {});
               setState(() {});
             },
@@ -996,9 +1025,22 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
             backgroundColor: const Color(0x66000000),
             shadows: const [Shadow(blurRadius: 3, color: Colors.black), Shadow(blurRadius: 6, color: Colors.black)],
           ),
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
+          padding: EdgeInsets.fromLTRB(24, 0, 24, 28 + api.settings.subRaise / 100 * box.maxHeight),
         ),
       ),
+      if (_pgs != null)
+        Positioned.fill(
+          child: PgsOverlay(
+            track: _pgs!,
+            seconds: _position - _subDelay,
+            videoSize: _player.state.width != null && _player.state.height != null
+                ? Size(_player.state.width!.toDouble(), _player.state.height!.toDouble())
+                : null,
+            fit: _fit,
+            scale: scale,
+            raise: api.settings.subRaise,
+          ),
+        ),
       GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => _locked ? _pokeLock() : (_controls ? setState(() => _controls = false) : _showControls()),

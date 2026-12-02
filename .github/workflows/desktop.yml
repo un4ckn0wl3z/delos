@@ -100,6 +100,11 @@ jobs:
             }
             if (-not $ok) { throw "couldn't get $name" }
           }
+      - name: Unit tests
+        if: matrix.platform == 'linux'
+        run: |
+          flutter pub get
+          flutter test test/pgs_test.dart
       - name: Build
         run: |
           flutter pub get

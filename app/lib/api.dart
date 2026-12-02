@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -408,6 +409,16 @@ class Api {
 
   Future<String> subtitle(String path, int index) async =>
       await _req('GET', 'subtitle', q: {'path': path, 'sub': '$index'}) as String;
+
+  /// Picture subtitles (PGS) of track [sub] from [from] s for [dur] s, as raw .sup data.
+  Future<Uint8List> pgs(String path, int sub, double from, double dur) async {
+    final r = await _client.get(
+      _u('pgs', {'path': path, 'sub': '$sub', 'from': from.toStringAsFixed(1), 'dur': dur.toStringAsFixed(1)}),
+      headers: {...authHeaders, 'X-Delos-Client': _clientHeader},
+    ).timeout(const Duration(minutes: 3));
+    if (r.statusCode != 200) throw ApiException(r.statusCode, utf8.decode(r.bodyBytes, allowMalformed: true));
+    return r.bodyBytes;
+  }
 
   String rawUrl(String path) => _u('raw', {'path': path, 'token': settings.token ?? ''}).toString();
 
