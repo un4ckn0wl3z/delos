@@ -254,7 +254,9 @@ Future<void> localItemMenu(BuildContext context, OfflineItem it, {Api? api, Sett
   final a = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
-    builder: (ctx) => SafeArea(
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => SheetBody(
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),

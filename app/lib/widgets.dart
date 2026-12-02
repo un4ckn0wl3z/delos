@@ -287,3 +287,14 @@ class RolePill extends StatelessWidget {
     );
   }
 }
+
+/// The body of a menu sheet: inside the system bars, and scrollable when the list is taller
+/// than the screen (a long-press menu on a short phone), so the last items stay reachable.
+/// Use with `isScrollControlled: true, useSafeArea: true` so the sheet may grow past the
+/// default 9/16 of the screen.
+class SheetBody extends StatelessWidget {
+  const SheetBody({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => SafeArea(top: false, child: SingleChildScrollView(child: child));
+}

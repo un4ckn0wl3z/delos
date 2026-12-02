@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../widgets.dart';
 import 'chat.dart';
 import 'home_screen.dart';
 import 'movies.dart';
@@ -218,7 +219,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void _avatarMenu() {
     showModalBottomSheet(
       context: context,
-      builder: (ctx) => SafeArea(
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => SheetBody(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           ListTile(
             leading: const Icon(Icons.photo_library_outlined),

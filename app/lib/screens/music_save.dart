@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../library.dart';
 import '../offline/store.dart';
+import '../widgets.dart';
 import 'home_screen.dart';
 import 'playlists.dart';
 import 'remote.dart';
@@ -23,7 +24,9 @@ Future<void> queueMenu(BuildContext context, AppCtx app, List<Item> tracks) asyn
   final a = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
-    builder: (ctx) => SafeArea(
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => SheetBody(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         ListTile(leading: const Icon(Icons.queue_play_next), title: const Text('Play next'), onTap: () => Navigator.pop(ctx, 'next')),
         ListTile(leading: const Icon(Icons.queue_music), title: const Text('Add to queue'), onTap: () => Navigator.pop(ctx, 'end')),
@@ -50,7 +53,9 @@ Future<void> songMenu(BuildContext context, AppCtx app, Item t, {List<Item>? lis
   final a = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
-    builder: (ctx) => SafeArea(
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => SheetBody(
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),

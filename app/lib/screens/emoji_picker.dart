@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../api.dart';
+import '../widgets.dart';
 
 /// The emoji list comes from the server (/emoji.json, the same one the web app uses).
 class EmojiData {
@@ -42,7 +43,9 @@ Future<String?> pickReaction(BuildContext context, Api api, {String? copyText}) 
   final quick = <String>{...EmojiData.recent, '👍', '❤️', '😂', '😮', '😢', '🙏'}.take(6).toList();
   final r = await showModalBottomSheet<String>(
     context: context,
-    builder: (ctx) => SafeArea(
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => SheetBody(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),

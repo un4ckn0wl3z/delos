@@ -286,21 +286,14 @@ class AlbumScreen extends StatelessWidget {
                           style: const TextStyle(fontSize: 12.5, color: Color(0xFF9DB7D8))),
                     const SizedBox(height: 8),
                     Chips(album.genres.toList()),
-                    const SizedBox(height: 8),
-                    Wrap(spacing: 8, children: [
-                      FilledButton.icon(icon: const Icon(Icons.play_arrow), label: const Text('Play'), onPressed: () => app.audio.playQueue(album.tracks, 0)),
-                      OutlinedButton.icon(icon: const Icon(Icons.shuffle), label: const Text('Shuffle'), onPressed: () => app.audio.playQueue(album.tracks, 0, shuffled: true)),
-                      OutlinedButton.icon(icon: const Icon(Icons.queue_music), label: const Text('Queue'), onPressed: () => queueMenu(context, app, album.tracks)),
-                      OutlinedButton.icon(icon: const Icon(Icons.playlist_add), label: const Text('Playlist'), onPressed: () => addToPlaylist(context, app, album.tracks)),
-                      if (app.playSave)
-                        OutlinedButton.icon(
-                            icon: const Icon(Icons.play_for_work), label: const Text('Play & save'), onPressed: () => app.audio.playQueue(album.tracks, 0, save: true)),
-                      if (app.offline)
-                        OutlinedButton.icon(icon: const Icon(Icons.download_for_offline_outlined), label: const Text('Save'), onPressed: () => saveMusic(context, app, album.tracks)),
-                    ]),
                   ]),
                 ),
               ]),
+            ),
+            // the actions get the whole width under the cover (beside it, on a phone, they stacked one per line)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: _AlbumActions(app: app, album: album),
             ),
             TrackList(app: app, tracks: album.tracks, shrink: true),
           ]),
@@ -308,6 +301,40 @@ class AlbumScreen extends StatelessWidget {
         MiniPlayer(audio: app.audio),
       ]),
     );
+  }
+}
+
+/// Play and Shuffle side by side across the width on a phone (one row with the rest on a wide
+/// screen), then the other actions as compact buttons that wrap.
+class _AlbumActions extends StatelessWidget {
+  const _AlbumActions({required this.app, required this.album});
+  final AppCtx app;
+  final Album album;
+  @override
+  Widget build(BuildContext context) {
+    final tracks = album.tracks;
+    final play = FilledButton.icon(icon: const Icon(Icons.play_arrow), label: const Text('Play'), onPressed: () => app.audio.playQueue(tracks, 0));
+    final shuffle =
+        OutlinedButton.icon(icon: const Icon(Icons.shuffle), label: const Text('Shuffle'), onPressed: () => app.audio.playQueue(tracks, 0, shuffled: true));
+    const dense = ButtonStyle(visualDensity: VisualDensity.compact);
+    final more = <Widget>[
+      TextButton.icon(style: dense, icon: const Icon(Icons.queue_music, size: 20), label: const Text('Queue'), onPressed: () => queueMenu(context, app, tracks)),
+      TextButton.icon(style: dense, icon: const Icon(Icons.playlist_add, size: 20), label: const Text('Playlist'), onPressed: () => addToPlaylist(context, app, tracks)),
+      if (app.playSave)
+        TextButton.icon(
+            style: dense, icon: const Icon(Icons.play_for_work, size: 20), label: const Text('Play & save'), onPressed: () => app.audio.playQueue(tracks, 0, save: true)),
+      if (app.offline)
+        TextButton.icon(
+            style: dense, icon: const Icon(Icons.download_for_offline_outlined, size: 20), label: const Text('Save'), onPressed: () => saveMusic(context, app, tracks)),
+    ];
+    return LayoutBuilder(builder: (context, c) {
+      if (c.maxWidth >= 600) return Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [play, shuffle, ...more]);
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [Expanded(child: play), const SizedBox(width: 10), Expanded(child: shuffle)]),
+        const SizedBox(height: 4),
+        Wrap(alignment: WrapAlignment.spaceEvenly, children: more),
+      ]);
+    });
   }
 }
 

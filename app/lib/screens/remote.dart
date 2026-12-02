@@ -398,7 +398,9 @@ Future<void> playOnDevice(BuildContext context, AppCtx app, Item it) async {
   final dev = await showModalBottomSheet<Map>(
     context: context,
     showDragHandle: true,
-    builder: (ctx) => SafeArea(
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (ctx) => SheetBody(
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
