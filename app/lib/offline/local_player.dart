@@ -214,8 +214,13 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
     if (dur <= 0 || pos < 10) return;
     OfflineStore.instance.setPos(it, pos, dur);
     // keep the server's "continue watching" in step for downloaded files
-    if (it.isServer && widget.api != null && widget.api!.settings.server == it.server) {
-      widget.api!.saveProgress(it.serverPath, pos: pos > dur - 120 ? 0 : pos, duration: dur, done: pos > dur - 120).catchError((_) {});
+    // (the server it came from, whichever one is showing now)
+    final from = it.isServer ? (widget.settings ?? widget.api?.settings)?.serverAt(it.server) : null;
+    final api = from == null || !from.loggedIn
+        ? null
+        : (widget.api != null && widget.api!.settings.server == from.server ? widget.api! : Api(from));
+    if (api != null) {
+      api.saveProgress(it.serverPath, pos: pos > dur - 120 ? 0 : pos, duration: dur, done: pos > dur - 120).catchError((_) {});
     }
   }
 

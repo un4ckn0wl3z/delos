@@ -7,43 +7,67 @@ import '../settings.dart';
 import 'home_screen.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, required this.settings});
+  const LoginScreen({super.key, required this.settings, this.serverId, this.adding = false});
   final Settings settings;
+
+  /// Sign in again to this saved server.
+  final String? serverId;
+
+  /// Add another server (keeps the others).
+  final bool adding;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  late final _server = TextEditingController(text: widget.settings.server);
-  late final _user = TextEditingController(text: widget.settings.username);
+  Settings get root => widget.settings;
+
+  /// The server this sign-in is for: a saved one, or a new id (saved once signed in).
+  late final String _id = widget.serverId ??
+      (widget.adding || root.servers.where((e) => e.id == root.activeServerId).isEmpty ? root.newServerId() : root.activeServerId);
+  late final bool _isNew = root.servers.where((e) => e.id == _id).isEmpty;
+  late final Settings _s = root.forServer(_id);
+
+  late final _server = TextEditingController(text: _isNew ? '' : _s.server);
+  late final _user = TextEditingController(text: _isNew ? '' : _s.username);
+  late final _nick = TextEditingController(text: _isNew ? '' : root.servers.firstWhere((e) => e.id == _id).nick);
   final _pass = TextEditingController();
   bool _busy = false;
   String? _error;
 
   Future<void> _submit() async {
-    final s = widget.settings;
+    final s = _s;
     if (_server.text.trim().isEmpty || _user.text.trim().isEmpty) {
       setState(() => _error = 'Enter the server URL and username');
+      return;
+    }
+    final url = Settings.normalizeServer(_server.text);
+    final dup = root.serverAt(url);
+    if (dup != null && dup.serverId != _id && dup.username == _user.text.trim()) {
+      setState(() => _error = 'You already have this server as "${dup.serverNick}"');
       return;
     }
     setState(() {
       _busy = true;
       _error = null;
     });
-    s.server = _server.text;
+    s.server = url;
     s.username = _user.text.trim();
     s.password = _pass.text;
     s.token = null;
     final api = Api(s);
     try {
       await api.login();
-      s.offlineMode = false;
+      await root.addServer(_id, _nick.text);
+      root.activeServerId = _id;
+      root.offlineMode = false;
       // let the system password manager offer to save the login (Google, Samsung Pass, iCloud…)
       TextInput.finishAutofillContext();
       if (!mounted) return;
-      Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => HomeScreen(api: api)));
+      Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => HomeScreen(api: api)), (_) => false);
     } catch (e) {
+      if (_isNew) await root.removeServer(_id); // nothing half-saved
       setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -53,6 +77,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      appBar: Navigator.of(context).canPop() ? AppBar(title: Text(widget.adding ? 'Add a server' : 'Sign in')) : null,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -76,6 +101,15 @@ class _LoginScreenState extends State<LoginScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Server URL',
                         hintText: 'http://seedbox.example.com:8090/',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _nick,
+                      decoration: const InputDecoration(
+                        labelText: 'Name for this server (optional)',
+                        hintText: 'e.g. Mine, Ann\'s',
                         border: OutlineInputBorder(),
                       ),
                     ),
@@ -111,7 +145,8 @@ class _LoginScreenState extends State<LoginScreen> {
                             : const Text('Sign in'),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    if (!widget.adding) const SizedBox(height: 16),
+                    if (!widget.adding)
                     OutlinedButton.icon(
                       onPressed: _busy
                           ? null
@@ -122,6 +157,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       icon: const Icon(Icons.offline_pin_outlined),
                       label: const Text('Use offline — without a server'),
                     ),
+                    if (!widget.adding)
                     const Padding(
                       padding: EdgeInsets.only(top: 6),
                       child: Text('Watch what you downloaded and your own video folders on this device.',

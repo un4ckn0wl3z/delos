@@ -68,7 +68,7 @@ class StreamMkvApp extends StatelessWidget {
             )
           : child ?? const SizedBox.shrink(),
       home: settings.loggedIn
-          ? HomeScreen(api: Api(settings))
+          ? HomeScreen(api: Api(settings.forServer(settings.activeServerId)))
           : settings.offlineMode
               ? OfflineHome(settings: settings)
               : LoginScreen(settings: settings),

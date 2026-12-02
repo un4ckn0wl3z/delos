@@ -1,30 +1,152 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Persistent app settings (SharedPreferences).
+class ServerEntry {
+  ServerEntry(this.id, this.nick);
+  final String id;
+  String nick;
+  Map<String, dynamic> toJson() => {'id': id, 'nick': nick};
+}
+
+/// The app's settings. Most are the app's own (subtitle size, tray, DLNA…); a few belong to
+/// one server — account and token, playback quality, preferred languages and what the server
+/// says about this user ([_perServer]). A Settings made with [forServer] reads and writes those
+/// for that server; the others are shared.
 class Settings {
-  Settings._(this._p);
+  Settings._(this._p, [this.serverId]);
   final SharedPreferences _p;
 
-  static Future<Settings> load() async => Settings._(await SharedPreferences.getInstance());
+  /// The server this object's per-server settings belong to (null: the active one).
+  final String? serverId;
 
-  String get server => _p.getString('server') ?? '';
-  set server(String v) => _p.setString('server', normalizeServer(v));
+  static const _perServer = {
+    'server', 'username', 'password', 'token', 'quality', 'maxh', 'audioLang', 'subLang', //
+    'discordAppId', 'discordButtons', 'discordUrl', 'discordGetUrl', 'discordInvite', 'playSaveAllowed',
+  };
 
-  String get username => _p.getString('username') ?? '';
-  set username(String v) => _p.setString('username', v);
+  String _k(String key) {
+    final id = serverId ?? activeServerId;
+    return id.isEmpty || !_perServer.contains(key) ? key : 'srv.$id.$key';
+  }
 
-  String get password => _p.getString('password') ?? '';
-  set password(String v) => _p.setString('password', v);
+  static Future<Settings> load() async {
+    final s = Settings._(await SharedPreferences.getInstance());
+    await s._migrate();
+    return s;
+  }
 
-  String? get token => _p.getString('token');
-  set token(String? v) => v == null ? _p.remove('token') : _p.setString('token', v);
+  /// This app's settings, with [id]'s per-server ones.
+  Settings forServer(String id) => Settings._(_p, id);
+
+  // ---------------------------------------------------------------- servers
+  List<ServerEntry> get servers {
+    try {
+      final l = jsonDecode(_p.getString('servers') ?? '[]') as List;
+      return [for (final m in l) ServerEntry('${(m as Map)['id']}', '${m['nick'] ?? ''}')];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> _saveServers(List<ServerEntry> l) => _p.setString('servers', jsonEncode([for (final e in l) e.toJson()]));
+
+  String get activeServerId => _p.getString('activeServer') ?? '';
+  set activeServerId(String v) => _p.setString('activeServer', v);
+
+  /// What this server is called here (its nickname, else its host).
+  String get serverNick {
+    final id = serverId ?? activeServerId;
+    final e = servers.where((x) => x.id == id).firstOrNull;
+    if (e != null && e.nick.isNotEmpty) return e.nick;
+    return Uri.tryParse(server)?.host ?? server;
+  }
+
+  /// A new id for a server being added (its settings can be written before it is saved).
+  String newServerId() {
+    final r = Random.secure();
+    final have = {for (final e in servers) e.id};
+    while (true) {
+      final id = List.generate(6, (_) => r.nextInt(36).toRadixString(36)).join();
+      if (!have.contains(id)) return id;
+    }
+  }
+
+  Future<void> addServer(String id, String nick) async {
+    final l = servers..removeWhere((e) => e.id == id);
+    l.add(ServerEntry(id, nick.trim()));
+    await _saveServers(l);
+  }
+
+  Future<void> renameServer(String id, String nick) async {
+    final l = servers;
+    for (final e in l) {
+      if (e.id == id) e.nick = nick.trim();
+    }
+    await _saveServers(l);
+  }
+
+  /// Forgets a server: its login and its settings.
+  Future<void> removeServer(String id) async {
+    await _saveServers(servers..removeWhere((e) => e.id == id));
+    for (final k in _p.getKeys().where((k) => k.startsWith('srv.$id.')).toList()) {
+      await _p.remove(k);
+    }
+    if (activeServerId == id) activeServerId = servers.firstOrNull?.id ?? '';
+  }
+
+  /// The saved server at this address, if any (offline files remember where they came from).
+  Settings? serverAt(String url) {
+    final u = normalizeServer(url);
+    for (final e in servers) {
+      final s = forServer(e.id);
+      if (s.server == u) return s;
+    }
+    return null;
+  }
+
+  /// Before several servers: the one server's settings become server #1.
+  Future<void> _migrate() async {
+    if (_p.containsKey('servers')) return;
+    final legacy = _p.getString('server') ?? '';
+    if (legacy.isEmpty) {
+      await _saveServers([]);
+      return;
+    }
+    final id = newServerId();
+    for (final k in _perServer) {
+      final v = _p.get(k);
+      if (v == null) continue;
+      final nk = 'srv.$id.$k';
+      if (v is String) await _p.setString(nk, v);
+      if (v is int) await _p.setInt(nk, v);
+      if (v is bool) await _p.setBool(nk, v);
+      if (v is double) await _p.setDouble(nk, v);
+      if (v is List) await _p.setStringList(nk, v.cast<String>());
+      await _p.remove(k);
+    }
+    await _saveServers([ServerEntry(id, '')]);
+    activeServerId = id;
+  }
+
+  String get server => _p.getString(_k('server')) ?? '';
+  set server(String v) => _p.setString(_k('server'), normalizeServer(v));
+
+  String get username => _p.getString(_k('username')) ?? '';
+  set username(String v) => _p.setString(_k('username'), v);
+
+  String get password => _p.getString(_k('password')) ?? '';
+  set password(String v) => _p.setString(_k('password'), v);
+
+  String? get token => _p.getString(_k('token'));
+  set token(String? v) => v == null ? _p.remove(_k('token')) : _p.setString(_k('token'), v);
 
   /// 'direct' = original file played by mpv, 'transcode' = server-side H.264.
-  String get quality => _p.getString('quality') ?? 'direct';
-  set quality(String v) => _p.setString('quality', v);
+  String get quality => _p.getString(_k('quality')) ?? 'direct';
+  set quality(String v) => _p.setString(_k('quality'), v);
 
   /// Mix 5.1/7.1 audio down to stereo in the player. Phones and tablets have
   /// stereo speakers anyway, and multichannel output makes some Android
@@ -87,14 +209,14 @@ class Settings {
   bool get wifiOnly => _p.getBool('wifiOnly') ?? true;
   set wifiOnly(bool v) => _p.setBool('wifiOnly', v);
 
-  int get maxh => _p.getInt('maxh') ?? 720;
-  set maxh(int v) => _p.setInt('maxh', v);
+  int get maxh => _p.getInt(_k('maxh')) ?? 720;
+  set maxh(int v) => _p.setInt(_k('maxh'), v);
 
-  String get audioLang => _p.getString('audioLang') ?? '';
-  set audioLang(String v) => _p.setString('audioLang', v);
+  String get audioLang => _p.getString(_k('audioLang')) ?? '';
+  set audioLang(String v) => _p.setString(_k('audioLang'), v);
 
-  String get subLang => _p.getString('subLang') ?? '';
-  set subLang(String v) => _p.setString('subLang', v);
+  String get subLang => _p.getString(_k('subLang')) ?? '';
+  set subLang(String v) => _p.setString(_k('subLang'), v);
 
   double get subScale => _p.getDouble('subScale') ?? 1.0;
   set subScale(double v) => _p.setDouble('subScale', v);
@@ -107,17 +229,17 @@ class Settings {
   bool get discord => _p.getBool('discord') ?? false;
   set discord(bool v) => _p.setBool('discord', v);
   /// The Discord application the server asks for ('' = Delos, 'off' = turned off by the admin).
-  String get discordAppId => _p.getString('discordAppId') ?? '';
-  set discordAppId(String v) => _p.setString('discordAppId', v);
+  String get discordAppId => _p.getString(_k('discordAppId')) ?? '';
+  set discordAppId(String v) => _p.setString(_k('discordAppId'), v);
   /// Presence buttons the server asks for ("open", "web", "get"), and where they link.
-  List<String> get discordButtons => _p.getStringList('discordButtons') ?? const ['open', 'get'];
-  set discordButtons(List<String> v) => _p.setStringList('discordButtons', v);
-  String get discordUrl => _p.getString('discordUrl') ?? '';
-  set discordUrl(String v) => _p.setString('discordUrl', v);
-  String get discordGetUrl => _p.getString('discordGetUrl') ?? '';
-  set discordGetUrl(String v) => _p.setString('discordGetUrl', v);
-  String get discordInvite => _p.getString('discordInvite') ?? '';
-  set discordInvite(String v) => _p.setString('discordInvite', v);
+  List<String> get discordButtons => _p.getStringList(_k('discordButtons')) ?? const ['open', 'get'];
+  set discordButtons(List<String> v) => _p.setStringList(_k('discordButtons'), v);
+  String get discordUrl => _p.getString(_k('discordUrl')) ?? '';
+  set discordUrl(String v) => _p.setString(_k('discordUrl'), v);
+  String get discordGetUrl => _p.getString(_k('discordGetUrl')) ?? '';
+  set discordGetUrl(String v) => _p.setString(_k('discordGetUrl'), v);
+  String get discordInvite => _p.getString(_k('discordInvite')) ?? '';
+  set discordInvite(String v) => _p.setString(_k('discordInvite'), v);
 
   /// A random id for this install (which device played music last, see AudioController).
   String get deviceId {
@@ -134,8 +256,8 @@ class Settings {
   bool get playSaveAll => _p.getBool('playSaveAll') ?? false;
   set playSaveAll(bool v) => _p.setBool('playSaveAll', v);
   /// The server lets this user save while playing (offline permission + not turned off).
-  bool get playSaveAllowed => _p.getBool('playSaveAllowed') ?? false;
-  set playSaveAllowed(bool v) => _p.setBool('playSaveAllowed', v);
+  bool get playSaveAllowed => _p.getBool(_k('playSaveAllowed')) ?? false;
+  set playSaveAllowed(bool v) => _p.setBool(_k('playSaveAllowed'), v);
 
   /// Desktop: the app's own volume (0–100), for films and for music.
   double get videoVolume => _p.getDouble('videoVolume') ?? 100;
@@ -155,8 +277,8 @@ class Settings {
   bool get loggedIn => server.isNotEmpty && token != null;
 
   Future<void> logout() async {
-    await _p.remove('token');
-    await _p.remove('password');
+    await _p.remove(_k('token'));
+    await _p.remove(_k('password'));
   }
 
   static String normalizeServer(String v) {

@@ -16,6 +16,7 @@ import '../offline/store.dart';
 import '../fullscreen.dart';
 import '../party.dart';
 import '../remote.dart';
+import '../servers.dart';
 import '../social.dart';
 import '../update.dart';
 import '../util.dart';
@@ -357,9 +358,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _signOut() async {
     await app.audio.stop();
-    await widget.api.settings.logout();
+    final s = widget.api.settings;
+    final id = s.serverId ?? s.activeServerId;
+    await s.logout();
     if (!mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => LoginScreen(settings: widget.api.settings)), (_) => false);
+    // still signed in to another server: go there; else sign in to this one again
+    final other = s.servers.where((e) => e.id != id && s.forServer(e.id).loggedIn).firstOrNull;
+    if (other != null) {
+      await switchServer(context, s, other.id);
+      return;
+    }
+    Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => LoginScreen(settings: s, serverId: id)), (_) => false);
   }
 
   IconData _icon(String type) => switch (type) {
@@ -378,6 +387,8 @@ class _HomeScreenState extends State<HomeScreen> {
             Text('Delos', style: Theme.of(context).textTheme.titleLarge),
           ]),
         ),
+        // which server this is; the others are a tap away
+        ServerSwitcher(api: widget.api, before: () => app.audio.stop()),
         // me: name + role badges (Admin / 🏷 role / Guest)
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
@@ -707,7 +718,10 @@ class _HomeViewState extends State<HomeView> {
       }
     }
     cont.sort((a, b) => b.$2.watched.compareTo(a.$2.watched));
-    final sections = <Widget>[];
+    final sections = <Widget>[
+      // the servers you're connected to, this one highlighted: one tap to another
+      ServerStrip(api: app.api, before: () => app.audio.stop()),
+    ];
     if (cont.isNotEmpty) {
       sections.add(const SectionTitle('Continue watching'));
       sections.add(HRow(itemWidth: 240, aspect: 16 / 9, children: [
@@ -787,8 +801,8 @@ class _HomeViewState extends State<HomeView> {
       sections.add(SectionTitle('Recently added · ${d.info.name}', onMore: () => widget.open(widget.libs.indexWhere((l) => l.id == d.info.id))));
       sections.add(HRow(itemWidth: aspect > 1 ? 220 : 130, aspect: aspect, children: cards));
     }
-    if (sections.isEmpty) {
-      return const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No libraries yet — an admin can add them in the dashboard.')));
+    if (sections.length == 1) {
+      sections.add(const Padding(padding: EdgeInsets.all(24), child: Text('No libraries yet — an admin can add them in the dashboard.', textAlign: TextAlign.center)));
     }
     return RefreshIndicator(
       onRefresh: () async {

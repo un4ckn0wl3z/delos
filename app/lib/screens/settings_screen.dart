@@ -5,6 +5,7 @@ import '../api.dart';
 import '../discord.dart';
 import '../dlna/dlna_host.dart';
 import '../dlna/dlna_screen.dart';
+import '../servers.dart';
 import '../settings.dart';
 import '../social.dart';
 import '../tray.dart';
@@ -97,7 +98,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
-          const _Section('Playback'),
+          _Group('This server — ${s.serverNick}', 'Your account, quality and languages here; other servers keep their own.'),
+          const _Section('Account'),
+          ListTile(
+            leading: CircleAvatar(
+              radius: 24,
+              backgroundColor: const Color(0xFF253043),
+              foregroundImage: _avatar > 0 ? NetworkImage(widget.api.avatarUrl(s.username, _avatar), headers: widget.api.authHeaders) : null,
+              child: _avBusy
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text(s.username.isNotEmpty ? s.username[0].toUpperCase() : '?', style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            title: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(s.username),
+              if (_admin) const RolePill('Admin', kind: RolePillKind.admin),
+              for (final r in _roles) RolePill('${r['name']}', kind: r['id'] == 'guest' ? RolePillKind.guest : RolePillKind.role),
+            ]),
+            subtitle: Text(_roles.any((r) => r['id'] == 'guest')
+                ? 'Guest: no role yet — the admin decides which libraries you see. Profile picture — shown in People and Chat'
+                : 'Profile picture — shown in People and Chat'),
+            trailing: Wrap(spacing: 4, children: [
+              TextButton(onPressed: _avBusy ? null : _pickAvatar, child: const Text('Change')),
+              if (_avatar > 0) TextButton(onPressed: _avBusy ? null : _removeAvatar, child: const Text('Remove')),
+            ]),
+          ),
+          ListTile(title: const Text('Address'), subtitle: Text(s.server)),
+          ListTile(
+            leading: const Icon(Icons.dns_outlined),
+            title: const Text('Servers'),
+            subtitle: const Text('Add another Delos server (a friend\'s, say), rename or remove one'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ServersScreen(settings: s))).then((_) => setState(() {})),
+          ),
+          ListTile(title: const Text('Server version'), subtitle: Text(_server)),
+          ListTile(
+            leading: const Icon(Icons.logout),
+            title: const Text('Sign out'),
+            onTap: () => Navigator.of(context).pop(true),
+          ),
+          const _Section('Quality'),
           ListTile(
             title: const Text('Default quality'),
             subtitle: Text(s.quality == 'direct'
@@ -122,6 +161,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   .toList(),
             ),
           ),
+          const _Section('Preferred languages'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: TextField(
+              controller: _audio,
+              decoration: const InputDecoration(
+                  labelText: 'Audio', hintText: 'jpn,eng', border: OutlineInputBorder()),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: TextField(
+              controller: _sub,
+              decoration: const InputDecoration(
+                  labelText: 'Subtitles', hintText: 'tha,eng', border: OutlineInputBorder()),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Text('Comma-separated ISO codes, first match wins. Your choice per movie is remembered '
+                'and synced with the browser.', style: TextStyle(fontSize: 12, color: Color(0xFF7D8696))),
+          ),
+          const _Group('This app — every server', 'The same whichever server you use.'),
+          const _Section('Playback'),
           SwitchListTile(
             title: const Text('Stereo audio (downmix 5.1 / 7.1)'),
             subtitle: const Text('Fixes stuttering surround tracks on many phones and tablets. Turn off for an AV receiver.'),
@@ -156,28 +219,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               label: '${(s.subScale * 100).round()}%',
               onChanged: (v) => setState(() => s.subScale = v),
             ),
-          ),
-          const _Section('Preferred languages'),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: TextField(
-              controller: _audio,
-              decoration: const InputDecoration(
-                  labelText: 'Audio', hintText: 'jpn,eng', border: OutlineInputBorder()),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: TextField(
-              controller: _sub,
-              decoration: const InputDecoration(
-                  labelText: 'Subtitles', hintText: 'tha,eng', border: OutlineInputBorder()),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Text('Comma-separated ISO codes, first match wins. Your choice per movie is remembered '
-                'and synced with the browser.', style: TextStyle(fontSize: 12, color: Color(0xFF7D8696))),
           ),
           if (DlnaHost.supported) ...[
             const _Section('TV'),
@@ -235,45 +276,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
           const _Section('About'),
           ListTile(title: const Text('App version'), subtitle: Text(appVersion)),
-          ListTile(title: const Text('Server version'), subtitle: Text(_server)),
           ListTile(
             leading: const Icon(Icons.system_update),
             title: const Text('Check for app updates'),
             onTap: () => checkForUpdate(context, s, manual: true),
           ),
-          const _Section('Account'),
-          ListTile(
-            leading: CircleAvatar(
-              radius: 24,
-              backgroundColor: const Color(0xFF253043),
-              foregroundImage: _avatar > 0 ? NetworkImage(widget.api.avatarUrl(s.username, _avatar), headers: widget.api.authHeaders) : null,
-              child: _avBusy
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : Text(s.username.isNotEmpty ? s.username[0].toUpperCase() : '?', style: const TextStyle(fontWeight: FontWeight.bold)),
-            ),
-            title: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Text(s.username),
-              if (_admin) const RolePill('Admin', kind: RolePillKind.admin),
-              for (final r in _roles) RolePill('${r['name']}', kind: r['id'] == 'guest' ? RolePillKind.guest : RolePillKind.role),
-            ]),
-            subtitle: Text(_roles.any((r) => r['id'] == 'guest')
-                ? 'Guest: no role yet — the admin decides which libraries you see. Profile picture — shown in People and Chat'
-                : 'Profile picture — shown in People and Chat'),
-            trailing: Wrap(spacing: 4, children: [
-              TextButton(onPressed: _avBusy ? null : _pickAvatar, child: const Text('Change')),
-              if (_avatar > 0) TextButton(onPressed: _avBusy ? null : _removeAvatar, child: const Text('Remove')),
-            ]),
-          ),
-          ListTile(title: const Text('Server'), subtitle: Text(s.server)),
-          ListTile(
-            leading: const Icon(Icons.logout),
-            title: const Text('Sign out'),
-            onTap: () => Navigator.of(context).pop(true),
-          ),
         ],
       ),
     );
   }
+}
+
+class _Group extends StatelessWidget {
+  const _Group(this.title, this.note);
+  final String title, note;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 22, 16, 2),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+          Text(note, style: const TextStyle(fontSize: 12, color: Color(0xFF7D8696))),
+        ]),
+      );
 }
 
 class _Section extends StatelessWidget {
