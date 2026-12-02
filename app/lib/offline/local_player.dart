@@ -7,7 +7,10 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../api.dart';
+import '../ass_view.dart';
 import '../fullscreen.dart';
+import '../mkv.dart';
+import '../pgs_view.dart';
 import '../settings.dart';
 import '../social.dart';
 import '../tray.dart';
@@ -58,9 +61,59 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
   double _subDelay = 0;
   final _focus = FocusNode();
 
+  // Subtitles read straight out of the file and drawn here, as VLC does: PGS and VobSub
+  // pictures (PgsOverlay) and styled ASS/SSA (AssOverlay). Plain text stays with mpv.
+  List<MkvTrack>? _mkvSubs; // the file's subtitle tracks, in mpv's order
+  PgsTrack? _pgs;
+  AssTrack? _ass;
+  String? _drawnId; // the mpv subtitle track id we draw ourselves
+
+  MkvTrack? _mkvFor(SubtitleTrack x) {
+    final subs = _mkvSubs;
+    if (subs == null) return null;
+    final list = _player.state.tracks.subtitle.where((y) => y.id != 'auto' && y.id != 'no').toList();
+    final i = list.indexWhere((y) => y.id == x.id);
+    return i >= 0 && list.length == subs.length ? subs[i] : null;
+  }
+
+  static bool _picCodec(String c) => c == 'S_HDMV/PGS' || c == 'S_VOBSUB';
+  static bool _assCodec(String c) => c == 'S_TEXT/ASS' || c == 'S_TEXT/SSA' || c == 'S_ASS' || c == 'S_SSA';
+
+  /// mpv picked a subtitle track (the file's default, say) that we draw ourselves: take it over.
+  void _adoptMpvSub() {
+    final cur = _player.state.track.subtitle;
+    if (cur.id == 'no' || cur.id == 'auto' || _drawnId != null) return;
+    final t = _mkvFor(cur);
+    if (t != null && (_picCodec(t.codec) || _assCodec(t.codec))) _selectSub(cur);
+  }
+
+  Future<void> _selectSub(SubtitleTrack? x) async {
+    _pgs?.dispose();
+    _ass?.dispose();
+    _pgs = null;
+    _ass = null;
+    _drawnId = null;
+    final t = x == null ? null : _mkvFor(x);
+    if (t != null && _picCodec(t.codec)) _pgs = PgsTrack.file(it.file, t);
+    if (t != null && _assCodec(t.codec)) _ass = AssTrack.file(it.file, t);
+    if (x == null || _pgs != null || _ass != null) {
+      _drawnId = x == null ? null : x.id;
+      await _player.setSubtitleTrack(SubtitleTrack.no());
+      await _mpv('sub-visibility', 'no');
+    } else {
+      await _player.setSubtitleTrack(x);
+      // plain text: Flutter draws it (any font, Thai included); other picture formats: mpv
+      await _mpv('sub-visibility', _isImageSub(x) ? 'yes' : 'no');
+    }
+    if (mounted) setState(() {});
+  }
+
   double get _duration => _player.state.duration.inMilliseconds / 1000;
   double get _position => _player.state.position.inMilliseconds / 1000;
   double get _subScale => widget.settings?.subScale ?? 1.0;
+  Size? get _videoSize => _player.state.width != null && _player.state.height != null
+      ? Size(_player.state.width!.toDouble(), _player.state.height!.toDouble())
+      : null;
 
   // ------------------------------------------------------------------ lifecycle
 
@@ -104,7 +157,15 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
       _player.stream.error.listen((e) {
         if (mounted && e.isNotEmpty) _toast('Playback error: $e');
       }),
+      _player.stream.track.listen((_) => _adoptMpvSub()),
+      _player.stream.tracks.listen((_) => _adoptMpvSub()),
     ]);
+    mkvTracks(it.file).then((t) {
+      _mkvSubs = t.where((x) => x.isSubtitle).toList();
+      _adoptMpvSub();
+    }).catchError((Object e) {
+      debugPrint('not read as Matroska (${it.file}): $e'); // MP4 and others: mpv does it all
+    });
     _start();
     _saveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _savePos());
   }
@@ -165,6 +226,8 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
 
   @override
   void dispose() {
+    _pgs?.dispose();
+    _ass?.dispose();
     AppTray.instance.hidden.removeListener(_trayHidden);
     AppFullscreen.instance.removeListener(_fsChanged);
     _hideTimer?.cancel();
@@ -357,7 +420,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
 
   void _subSheet() {
     final t = _player.state.tracks.subtitle.where((x) => x.id != 'auto' && x.id != 'no').toList();
-    final cur = _player.state.track.subtitle.id;
+    final cur = _drawnId ?? _player.state.track.subtitle.id;
     _sheet((_) => ListView(shrinkWrap: true, children: [
           const _SheetTitle('Subtitles'),
           ListTile(
@@ -365,8 +428,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
             title: const Text('Off'),
             onTap: () {
               Navigator.pop(context);
-              _player.setSubtitleTrack(SubtitleTrack.no());
-              setState(() {});
+              _selectSub(null);
             },
           ),
           for (final x in t)
@@ -376,10 +438,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
               subtitle: (x.codec ?? '').isEmpty ? null : Text(x.codec!),
               onTap: () async {
                 Navigator.pop(context);
-                await _player.setSubtitleTrack(x);
-                // text subs are drawn by Flutter (any font, Thai included); image subs (PGS) by mpv
-                await _mpv('sub-visibility', _isImageSub(x) ? 'yes' : 'no');
-                if (mounted) setState(() {});
+                await _selectSub(x);
               },
             ),
         ]));
@@ -423,6 +482,19 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
               label: '${(_subScale * 100).round()}%',
               onChanged: (v) {
                 widget.settings!.subScale = v;
+                setSheet(() {});
+                setState(() {});
+              },
+            ),
+            const _SheetTitle('Subtitle position'),
+            Slider(
+              value: widget.settings!.subRaise.clamp(-10, 40).toDouble(),
+              min: -10,
+              max: 40,
+              divisions: 25,
+              label: '${widget.settings!.subRaise > 0 ? '+' : ''}${widget.settings!.subRaise.round()}%',
+              onChanged: (v) {
+                widget.settings!.subRaise = v;
                 setSheet(() {});
                 setState(() {});
               },
@@ -487,7 +559,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
     final double pos = (_drag ?? _position).clamp(0.0, dur > 0 ? dur : 0.0).toDouble();
     final playing = _player.state.playing;
     final buffering = _player.state.buffering;
-    final subOff = _player.state.track.subtitle.id == 'no';
+    final subOff = _drawnId == null && _player.state.track.subtitle.id == 'no';
 
     return Stack(fit: StackFit.expand, children: [
       Video(
@@ -504,9 +576,31 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
             backgroundColor: const Color(0x66000000),
             shadows: const [Shadow(blurRadius: 3, color: Colors.black), Shadow(blurRadius: 6, color: Colors.black)],
           ),
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
+          padding: EdgeInsets.fromLTRB(24, 0, 24, 28 + (widget.settings?.subRaise ?? 0) / 100 * box.maxHeight),
         ),
       ),
+      if (_pgs != null)
+        Positioned.fill(
+          child: PgsOverlay(
+            track: _pgs!,
+            seconds: _position - _subDelay,
+            videoSize: _videoSize,
+            fit: _fit,
+            scale: _subScale,
+            raise: widget.settings?.subRaise ?? 0,
+          ),
+        ),
+      if (_ass != null)
+        Positioned.fill(
+          child: AssOverlay(
+            track: _ass!,
+            seconds: _position - _subDelay,
+            videoSize: _videoSize,
+            fit: _fit,
+            scale: _subScale,
+            raise: widget.settings?.subRaise ?? 0,
+          ),
+        ),
       GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => _locked ? _pokeLock() : (_controls ? setState(() => _controls = false) : _showControls()),

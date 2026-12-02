@@ -2966,7 +2966,7 @@
       const v = info.video;
       const pick = pickTracks(info, f.path, server);
       S.audio = pick.audio;
-      S.sub = pick.sub != null ? { idx: pick.sub, text: info.subs[pick.sub].text, pic: picKind(info.subs[pick.sub]) } : null;
+      S.sub = pick.sub != null ? { idx: pick.sub, text: info.subs[pick.sub].text, pic: picKind(info.subs[pick.sub]), ass: isAss(info.subs[pick.sub]) } : null;
       syncPgs();
 
       selAudio.innerHTML = info.audio.length
@@ -2989,7 +2989,8 @@
         toast(`Resumed at ${fmtTime(pos)}`, 6000, { label: 'Start over', fn: () => playAt(0, true) });
       }
       playAt(start, opts.autoplay !== false);
-      if (S.sub && S.sub.text) loadSubCues();
+      if (S.sub && S.sub.ass) loadAss();
+      else if (S.sub && S.sub.text) loadSubCues();
       if (v) $('#smkv-meta').title = JSON.stringify(v);
     }
 
@@ -3331,13 +3332,14 @@
       if (!S.info) return;
       const wasBurn = burnSub();
       S.cues = []; renderSubs(true);
-      S.sub = value === '' ? null : { idx: +value, text: S.info.subs[+value].text, pic: picKind(S.info.subs[+value]) };
+      S.sub = value === '' ? null : { idx: +value, text: S.info.subs[+value].text, pic: picKind(S.info.subs[+value]), ass: isAss(S.info.subs[+value]) };
       saveTracks();
       syncPgs();
       const isBurn = burnSub();
       if (wasBurn || isBurn) playAt(cur(), !media.paused || media.readyState < 2);
       else updateMeta();
-      if (S.sub && S.sub.text) loadSubCues();
+      if (S.sub && S.sub.ass) loadAss();
+      else if (S.sub && S.sub.text) loadSubCues();
     }
 
     async function loadSubCues() {
@@ -3386,6 +3388,7 @@
     // and is drawn on #smkv-pgs over the picture — no server burn-in, any playback mode.
     const isPgs = (t) => !!t && !t.text && /pgs/i.test(t.codec || '');
     const isVob = (t) => !!t && t.codec === 'dvd_subtitle';
+    const isAss = (t) => !!t && /^(ass|ssa)$/i.test(t.codec || ''); // drawn with their styles (renderAss)
     const picKind = (t) => (isPgs(t) ? 'pgs' : isVob(t) ? 'vobsub' : null); // picture subs drawn here
     function ycc(y, cb, cr, a, bt709) {
       const yy = 1.164 * (y - 16), u = cb - 128, v = cr - 128;
@@ -3614,6 +3617,257 @@
       e.pieces.forEach((pc, k) => { const r = rects[k]; pgsCtx.drawImage(pgsPicture(pc), r[0], r[1] + dy, r[2], r[3]); });
     }
 
+    // ------------------------------------------------------------ ASS/SSA subtitles, drawn as made
+    // The script (api/ass) is parsed here and laid out on a stage the size of its PlayRes,
+    // scaled onto the picture: styles, colours, outlines, shadows, \pos, \move, \an, \fad,
+    // \frz, \fscx/\fscy, \b \i \u \s, \fn \fs, \alpha, \r. Drawings (\p) and \clip are left out.
+    function assParse(txt) {
+      const S = { resX: 0, resY: 0, wrap: 0, styles: new Map(), events: [] };
+      let sec = '', fmt = null, v4 = false;
+      const num = (v, d = 0) => { const n = parseFloat(v); return Number.isFinite(n) ? n : d; };
+      for (const raw of txt.replace(/^﻿/, '').split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!line || line[0] === ';') continue;
+        if (line[0] === '[') { sec = line.toLowerCase(); fmt = null; v4 = sec === '[v4 styles]'; continue; }
+        const i = line.indexOf(':');
+        if (i < 0) continue;
+        const key = line.slice(0, i).trim().toLowerCase(), val = line.slice(i + 1).trim();
+        if (sec === '[script info]') {
+          if (key === 'playresx') S.resX = num(val);
+          else if (key === 'playresy') S.resY = num(val);
+          else if (key === 'wrapstyle') S.wrap = num(val);
+        } else if (key === 'format') {
+          fmt = val.split(',').map((f) => f.trim().toLowerCase());
+        } else if (key === 'style' && fmt) {
+          const f = val.split(','), g = (n, d) => { const k = fmt.indexOf(n); return k >= 0 && k < f.length ? f[k].trim() : d; };
+          let an = num(g('alignment', '2'), 2);
+          if (v4) an = assLegacyAlign(an);
+          S.styles.set(g('name', 'Default'), {
+            font: g('fontname', 'Arial'), size: num(g('fontsize', '20'), 20),
+            c1: assColor(g('primarycolour', '&H00FFFFFF')), c2: assColor(g('secondarycolour', '&H000000FF')),
+            c3: assColor(g('outlinecolour', g('tertiarycolour', '&H00000000'))), c4: assColor(g('backcolour', '&H80000000')),
+            bold: num(g('bold', '0')), italic: num(g('italic', '0')) !== 0, under: num(g('underline', '0')) !== 0, strike: num(g('strikeout', '0')) !== 0,
+            sx: num(g('scalex', '100'), 100), sy: num(g('scaley', '100'), 100), sp: num(g('spacing', '0')), angle: num(g('angle', '0')),
+            bs: num(g('borderstyle', '1'), 1), bord: num(g('outline', '2'), 2), shad: num(g('shadow', '0')), an,
+            ml: num(g('marginl', '10')), mr: num(g('marginr', '10')), mv: num(g('marginv', '10')),
+          });
+        } else if (key === 'dialogue' && fmt) {
+          const n = fmt.length, f = val.split(','), head = f.slice(0, n - 1), text = f.slice(n - 1).join(',');
+          const g = (name, d) => { const k = fmt.indexOf(name); return k >= 0 && k < n - 1 ? (head[k] || '').trim() : d; };
+          const st = g('style', 'Default').replace(/^\*/, '');
+          S.events.push({ id: S.events.length, start: assTime(g('start', '0')), end: assTime(g('end', '0')), layer: num(g('layer', '0')),
+            style: st, ml: num(g('marginl', '0')), mr: num(g('marginr', '0')), mv: num(g('marginv', '0')), text });
+        }
+      }
+      if (!S.resX && !S.resY) { S.resX = 384; S.resY = 288; }
+      else if (!S.resY) S.resY = S.resX === 1280 ? 1024 : Math.round((S.resX * 3) / 4);
+      else if (!S.resX) S.resX = S.resY === 1024 ? 1280 : Math.round((S.resY * 4) / 3);
+      if (!S.styles.has('Default')) S.styles.set('Default', { font: 'Arial', size: 20, c1: assColor('&H00FFFFFF'), c2: assColor('&H000000FF'), c3: assColor('&H00000000'), c4: assColor('&H80000000'), bold: 0, italic: false, under: false, strike: false, sx: 100, sy: 100, sp: 0, angle: 0, bs: 1, bord: 2, shad: 0, an: 2, ml: 10, mr: 10, mv: 10 });
+      S.events.sort((a, b) => a.start - b.start || a.id - b.id);
+      return S;
+    }
+    function assTime(s) {
+      const m = /(\d+):(\d+):(\d+)(?:[.:](\d+))?/.exec(s);
+      return m ? ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 1000 + Math.round(+('0.' + (m[4] || '0')) * 1000) : 0;
+    }
+    // "&HAABBGGRR" (alpha 00 = opaque) → [r, g, b, opacity]
+    function assColor(v) {
+      v = String(v).trim();
+      let n = /^&?h/i.test(v) ? parseInt(v.replace(/^&?h/i, '').replace(/&$/, ''), 16) : parseInt(v, 10);
+      if (!Number.isFinite(n)) n = 0xffffff;
+      return [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, 1 - ((n >>> 24) & 255) / 255];
+    }
+    const assLegacyAlign = (a) => (a & 3) + (a & 8 ? 3 : a & 4 ? 6 : 0) || 2;
+    const assRgba = (c, a = c[3]) => `rgba(${c[0]},${c[1]},${c[2]},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+
+    // one event → runs of text with their look, and the line's placement
+    function assEvent(S, e) {
+      if (e.parsed) return e.parsed;
+      const base = S.styles.get(e.style) || S.styles.get('Default');
+      const L = { an: base.an, pos: null, move: null, fad: null, frz: base.angle, org: null, runs: [], hasDraw: false };
+      let st = { ...base };
+      let anSet = false, drawing = false;
+      const parts = e.text.split(/(\{[^}]*\})/);
+      for (const part of parts) {
+        if (!part) continue;
+        if (part[0] === '{' && part.endsWith('}')) {
+          const re = /\\(\d?[a-z]+)(\([^)]*\)|[^\\]*)/gi;
+          let m;
+          while ((m = re.exec(part))) {
+            const tag = m[1].toLowerCase(), arg = m[2].trim();
+            const args = arg.startsWith('(') ? arg.slice(1, -1).split(',').map((x) => x.trim()) : [arg];
+            const n = parseFloat(args[0]), ok = Number.isFinite(n);
+            if (tag === 'pos' && args.length >= 2 && !L.pos) L.pos = [+args[0], +args[1]];
+            else if (tag === 'move' && args.length >= 4 && !L.move) L.move = args.map(Number);
+            else if (tag === 'an' && ok && !anSet) { L.an = n; anSet = true; }
+            else if (tag === 'a' && ok && !anSet) { L.an = assLegacyAlign(n); anSet = true; }
+            else if (tag === 'fad' && args.length >= 2) L.fad = [+args[0], +args[1]];
+            else if (tag === 'fade' && args.length >= 7) L.fad = args.map(Number);
+            else if ((tag === 'frz' || tag === 'fr') && ok) L.frz = n;
+            else if (tag === 'org' && args.length >= 2) L.org = [+args[0], +args[1]];
+            else if (tag === 'p') drawing = ok && n > 0;
+            else if (tag === 'r') st = { ...(S.styles.get(arg) || base) };
+            else if (tag === 'b') st.bold = ok ? n : 0;
+            else if (tag === 'i') st.italic = n === 1;
+            else if (tag === 'u') st.under = n === 1;
+            else if (tag === 's') st.strike = n === 1;
+            else if (tag === 'fn') st.font = arg || base.font;
+            else if (tag === 'fs' && ok) st.size = /^[+-]/.test(arg) ? st.size * (1 + n / 10) : n;
+            else if (tag === 'fscx' && ok) st.sx = n;
+            else if (tag === 'fscy' && ok) st.sy = n;
+            else if (tag === 'fsp' && ok) st.sp = n;
+            else if ((tag === 'bord' || tag === 'xbord' || tag === 'ybord') && ok) st.bord = n;
+            else if ((tag === 'shad' || tag === 'xshad' || tag === 'yshad') && ok) st.shad = n;
+            else if ((tag === 'c' || tag === '1c') && arg) st.c1 = [...assColor(arg).slice(0, 3), st.c1[3]];
+            else if (tag === '3c' && arg) st.c3 = [...assColor(arg).slice(0, 3), st.c3[3]];
+            else if (tag === '4c' && arg) st.c4 = [...assColor(arg).slice(0, 3), st.c4[3]];
+            else if (/^[1-4]a$|^alpha$/.test(tag) && arg) {
+              const a = 1 - (parseInt(arg.replace(/[&h]/gi, ''), 16) & 255) / 255;
+              const set = (k) => { st[k] = [...st[k].slice(0, 3), a]; };
+              if (tag === 'alpha') ['c1', 'c2', 'c3', 'c4'].forEach(set);
+              else set('c' + tag[0]);
+            }
+          }
+          continue;
+        }
+        if (drawing) { L.hasDraw = true; continue; }
+        const text = part.replace(/\\N/g, '\n').replace(/\\n/g, S.wrap === 2 ? '\n' : ' ').replace(/\\h/g, ' ');
+        if (text) L.runs.push({ text, st: { ...st } });
+      }
+      return (e.parsed = L);
+    }
+
+    const assStage = (() => { const d = document.createElement('div'); d.id = 'smkv-ass'; return d; })();
+    let assKey = '', assAnim = [];
+    function renderAss() {
+      const A = S.ass;
+      const on = A && A.script && S.file && S.sub && S.sub.ass && A.idx === S.sub.idx && A.path === S.file.path;
+      if (!assStage.isConnected) { const subs = $('#smkv-subs'); if (subs) subs.after(assStage); }
+      if (!on) { if (assKey) { assStage.innerHTML = ''; assKey = ''; } return; }
+      const sc = A.script, t = (cur() - S.subDelay) * 1000;
+      const act = sc.events.filter((e) => e.start <= t && t < e.end);
+      const W = player.clientWidth, H = player.clientHeight;
+      const ctl = player.classList.contains('ctl');
+      const key = act.map((e) => e.id).join(',') + `|${W}x${H}|${S.subSize}|${S.subPos}|${ctl}`;
+      if (key !== assKey) {
+        assKey = key;
+        assBuild(sc, act, W, H, ctl);
+      }
+      for (const a of assAnim) a(t); // \fad, \move
+    }
+    function assBuild(sc, act, W, H, ctl) {
+      assStage.innerHTML = '';
+      assAnim = [];
+      if (!act.length || !W || !H) return;
+      // the picture (contain), and the script's PlayRes stretched over it
+      const v = S.info && S.info.video, ar = v && v.width && v.height ? v.width / v.height : sc.resX / sc.resY;
+      const pw = Math.min(W, H * ar), ph = pw / ar;
+      const stage = document.createElement('div');
+      stage.style.cssText = `position:absolute;left:${(W - pw) / 2}px;top:${(H - ph) / 2}px;width:${sc.resX}px;height:${sc.resY}px;transform-origin:0 0;transform:scale(${pw / sc.resX},${ph / sc.resY})`;
+      assStage.appendChild(stage);
+      // the user's raise, and room for the control bar while it shows (as for text subtitles)
+      const k = S.subSize / 100, raise = (S.subPos / 100) * sc.resY + (ctl ? Math.max(0, 78 - ((H - ph) / 2)) * (sc.resY / ph) : 0);
+      const groups = new Map(); // un-positioned lines of the same placement stack together
+      for (const e of act) {
+        const L = assEvent(sc, e);
+        if (!L.runs.length) continue;
+        const base = sc.styles.get(e.style) || sc.styles.get('Default');
+        const ml = e.ml || base.ml, mr = e.mr || base.mr, mv = e.mv || base.mv;
+        const free = !L.pos && !L.move; // ordinary dialogue: the user's size and position apply
+        const el = assLine(L, free ? k : 1, sc.resX - ml - mr);
+        el.style.zIndex = String(e.layer);
+        const h = ((L.an - 1) % 3), vtc = L.an >= 7 ? 'top' : L.an >= 4 ? 'mid' : 'bot';
+        if (free) {
+          const gk = `${L.an}|${ml}|${mr}|${mv}`;
+          let g = groups.get(gk);
+          if (!g) {
+            g = document.createElement('div');
+            const align = ['flex-start', 'center', 'flex-end'][h];
+            g.style.cssText = `position:absolute;left:${ml}px;right:${mr}px;display:flex;align-items:${align};text-align:${['left', 'center', 'right'][h]};` +
+              (vtc === 'bot' ? `bottom:${mv + raise}px;flex-direction:column-reverse` : vtc === 'top' ? `top:${mv}px;flex-direction:column` : `top:50%;transform:translateY(-50%);flex-direction:column`);
+            groups.set(gk, g);
+            stage.appendChild(g);
+          }
+          g.appendChild(el);
+        } else {
+          // anchored at a point: a zero-size holder there, the line placed by its alignment
+          const hold = document.createElement('div');
+          hold.style.cssText = 'position:absolute;width:0;height:0';
+          el.style.position = 'absolute';
+          el.style.left = '0'; el.style.top = '0';
+          el.style.width = 'max-content';
+          el.style.transform = `translate(${['0', '-50%', '-100%'][h]},${vtc === 'top' ? '0' : vtc === 'mid' ? '-50%' : '-100%'})`;
+          el.style.textAlign = ['left', 'center', 'right'][h];
+          hold.appendChild(el);
+          stage.appendChild(hold);
+          const place = (x, y) => { hold.style.left = x + 'px'; hold.style.top = y + 'px'; };
+          if (L.move) {
+            const [x1, y1, x2, y2, t1 = 0, t2 = 0] = L.move;
+            assAnim.push((t) => {
+              const d = t - e.start, a = t2 > t1 ? t1 : 0, b = t2 > t1 ? t2 : e.end - e.start;
+              const p = Math.max(0, Math.min(1, b > a ? (d - a) / (b - a) : 1));
+              place(x1 + (x2 - x1) * p, y1 + (y2 - y1) * p);
+            });
+          } else place(L.pos[0], L.pos[1]);
+          if (L.frz) {
+            hold.style.transformOrigin = '0 0';
+            hold.style.transform = `rotate(${-L.frz}deg)`;
+          }
+        }
+        if (L.fad) {
+          const f = L.fad;
+          assAnim.push((t) => {
+            const d = t - e.start, len = e.end - e.start;
+            let o = 1;
+            if (f.length === 2) { if (f[0] > 0 && d < f[0]) o = d / f[0]; if (f[1] > 0 && d > len - f[1]) o = Math.min(o, (len - d) / f[1]); }
+            else {
+              const [a1, a2, a3, t1, t2, t3, t4] = f, lerp = (x, y, p) => x + (y - x) * Math.max(0, Math.min(1, p));
+              const al = d < t1 ? a1 : d < t2 ? lerp(a1, a2, (d - t1) / (t2 - t1 || 1)) : d < t3 ? a2 : d < t4 ? lerp(a2, a3, (d - t3) / (t4 - t3 || 1)) : a3;
+              o = 1 - al / 255;
+            }
+            el.style.opacity = String(Math.max(0, Math.min(1, o)));
+          });
+        }
+      }
+    }
+    function assLine(L, k, wrapW) {
+      const el = document.createElement('div');
+      el.style.cssText = `max-width:${wrapW}px;white-space:pre-wrap;line-height:1.2;overflow-wrap:break-word`;
+      const r0 = L.runs[0].st;
+      if (r0.sx !== 100 || r0.sy !== 100) el.style.scale = `${r0.sx / 100} ${r0.sy / 100}`;
+      for (const r of L.runs) {
+        const st = r.st, sp = document.createElement('span');
+        const size = st.size * k, bord = st.bord * k, shad = st.shad * k;
+        sp.textContent = r.text;
+        const css = [
+          `font-family:"${st.font.replace(/"/g, '')}",system-ui,sans-serif`, `font-size:${size}px`,
+          `font-weight:${st.bold === 1 || st.bold === -1 ? 700 : st.bold > 1 ? st.bold : 400}`,
+          `font-style:${st.italic ? 'italic' : 'normal'}`, `color:${assRgba(st.c1)}`,
+          `text-decoration:${[st.under && 'underline', st.strike && 'line-through'].filter(Boolean).join(' ') || 'none'}`,
+          st.sp ? `letter-spacing:${st.sp * k}px` : '',
+        ];
+        if (st.bs === 3) css.push(`background:${assRgba(st.c3)}`, `padding:0 ${bord}px`, 'box-decoration-break:clone', '-webkit-box-decoration-break:clone');
+        else if (bord > 0) css.push(`-webkit-text-stroke:${bord * 2}px ${assRgba(st.c3)}`, 'paint-order:stroke fill');
+        if (shad > 0) css.push(`text-shadow:${shad}px ${shad}px 0 ${assRgba(st.c4)}`);
+        sp.style.cssText = css.filter(Boolean).join(';');
+        el.appendChild(sp);
+      }
+      return el;
+    }
+    async function loadAss() {
+      const file = S.file, idx = S.sub.idx;
+      toast('Loading subtitles…', 0);
+      try {
+        const txt = await api('ass', { path: file.path, sub: idx }, { text: true });
+        if (S.file !== file || !S.sub || S.sub.idx !== idx) return;
+        S.ass = { path: file.path, idx, script: assParse(txt) };
+        assKey = '';
+        toast(`Subtitles loaded (${S.ass.script.events.length} lines)`, 2000);
+      } catch (e) {
+        toast('Subtitle error: ' + e.message, 6000);
+      }
+    }
+
     function renderSubs(force) {
       const cues = S.cues;
       let key = '', html = '';
@@ -3629,7 +3883,7 @@
       }
       if (force || key !== S.lastCueKey) { S.lastCueKey = key; subsEl.innerHTML = html; }
     }
-    (function loop() { renderSubs(false); renderPgs(); if (S.dragging || S.pendingTarget != null) updateTime(); requestAnimationFrame(loop); })();
+    (function loop() { renderSubs(false); renderPgs(); renderAss(); if (S.dragging || S.pendingTarget != null) updateTime(); requestAnimationFrame(loop); })();
 
     function sizeSubs() {
       const h = player.clientHeight;
@@ -4885,6 +5139,8 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 #smkv-player:not(.ctl) #smkv-canvas{cursor:none}
 #smkv-player:not(.ctl) #smkv-video{cursor:none}
 #smkv-pgs{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#smkv-ass{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#smkv-ass span{-webkit-font-smoothing:antialiased}
 #smkv-subs{position:absolute;left:5%;right:5%;bottom:calc(7% + var(--sraise,0%));text-align:center;pointer-events:none;color:#fff;line-height:1.25;
   text-shadow:0 0 3px #000,0 0 3px #000,1px 1px 2px #000,-1px -1px 2px #000,1px -1px 2px #000,-1px 1px 2px #000;transition:bottom .2s}
 #smkv-player.ctl #smkv-subs{bottom:calc(max(7%,78px) + var(--sraise,0%))}

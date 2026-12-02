@@ -4,11 +4,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'mkv.dart';
 import 'models.dart';
 import 'pgs.dart';
 import 'vobsub.dart';
@@ -18,13 +20,36 @@ bool isPgs(SubInfo s) => !s.text && s.codec.toLowerCase().contains('pgs');
 /// Picture subtitles the app draws itself: 'pgs', 'vobsub', or null.
 String? picKind(SubInfo s) => isPgs(s) ? 'pgs' : (s.codec == 'dvd_subtitle' ? 'vobsub' : null);
 
-/// One PGS track of one file, loaded in stretches as playback moves.
+typedef PicFetch = Future<List<PgsEvent>> Function(double from, double dur);
+
+/// One picture-subtitle track (PGS or VobSub) of one file, loaded in stretches as playback moves:
+/// from the server, or straight out of a Matroska file on this device.
 class PgsTrack {
-  PgsTrack(this.api, this.path, this.sub, [this.kind = 'pgs']);
-  final Api api;
-  final String path;
+  PgsTrack(this.sub, this._fetch);
+
+  /// From the server (api/pgs, api/vobsub): cut out of the file there, nothing re-encoded.
+  factory PgsTrack.server(Api api, String path, int sub, String kind) => PgsTrack(sub, (from, dur) async {
+        if (kind != 'vobsub') return parsePgs(await api.pgs(path, sub, from, dur));
+        final j = await api.vobsub(path, sub, from, dur);
+        final pal = [for (final c in (j['palette'] as List? ?? const [])) (c as num).toInt()];
+        return spuEvents([
+          for (final p in (j['packets'] as List? ?? const []))
+            ((((p as List)[0] as num) * 1000).round(), base64Decode(p[1] as String)),
+        ], pal, (j['width'] as num?)?.toInt() ?? 0, (j['height'] as num?)?.toInt() ?? 0);
+      });
+
+  /// From a Matroska file on this device, like VLC: no server involved.
+  factory PgsTrack.file(String file, MkvTrack t) {
+    final idx = t.codec == 'S_VOBSUB' ? parseIdx(utf8.decode(t.private ?? Uint8List(0), allowMalformed: true)) : null;
+    return PgsTrack(t.number, (from, dur) async {
+      final blocks = await mkvBlocks(file, {t.number}, (from * 1000).round(), ((from + dur) * 1000).round());
+      if (idx != null) return spuEvents([for (final b in blocks) (b.time, b.data)], idx.palette, idx.width, idx.height);
+      return parsePgs(pgsBlocksToSup(blocks));
+    });
+  }
+
   final int sub;
-  final String kind; // 'pgs' or 'vobsub'
+  final PicFetch _fetch;
   static const _win = 300; // seconds per request
   static const _back = 20; // each request starts this much earlier, for captions spanning the edge
   final _events = <PgsEvent>[];
@@ -44,28 +69,11 @@ class PgsTrack {
     if (_disposed || !_loaded.add(i)) return;
     try {
       final from = math.max(0, i * _win - _back).toDouble();
-      final dur = (i * _win + _win - from).toDouble();
-      final List<PgsEvent> evs;
-      if (kind == 'vobsub') {
-        final j = await api.vobsub(path, sub, from, dur);
-        final pal = [for (final c in (j['palette'] as List? ?? const [])) (c as num).toInt()];
-        final w = (j['width'] as num?)?.toInt() ?? 0, h = (j['height'] as num?)?.toInt() ?? 0;
-        evs = [];
-        for (final p in (j['packets'] as List? ?? const [])) {
-          final at = ((p as List)[0] as num) * 1000;
-          final s = decodeSpu(base64Decode(p[1] as String), pal);
-          if (s == null) continue;
-          evs.add(PgsEvent(at.round() + s.start, w > 0 ? w : s.w, h > 0 ? h : s.h, [PgsPiece.decoded(s.x, s.y, s.w, s.h, s.rgba)])
-            ..end = s.stop == null ? null : at.round() + s.stop!);
-        }
-        evs.sort((a, b) => a.start.compareTo(b.start));
-      } else {
-        evs = parsePgs(await api.pgs(path, sub, from, dur));
-      }
+      final evs = await _fetch(from, (i * _win + _win - from).toDouble());
       if (_disposed) return;
       _merge(evs);
     } catch (e) {
-      debugPrint('pgs $path #$sub @${i * _win}s: $e');
+      debugPrint('picture subtitles #$sub @${i * _win}s: $e');
       Timer(const Duration(seconds: 15), () => _loaded.remove(i)); // try again later
     }
   }
@@ -261,4 +269,57 @@ class _PgsPainter extends CustomPainter {
   @override
   bool shouldRepaint(_PgsPainter o) =>
       o.e != e || o.images != images || o.video != video || o.fit != fit || o.scale != scale || o.raise != raise;
+}
+
+/// VobSub packets (time in ms, SPU) → captions on a [w]×[h] canvas.
+List<PgsEvent> spuEvents(List<(int, Uint8List)> packets, List<int> palette, int w, int h) {
+  final evs = <PgsEvent>[];
+  for (final (at, data) in packets) {
+    final s = decodeSpu(data, palette);
+    if (s == null) continue;
+    evs.add(PgsEvent(at + s.start, w > 0 ? w : s.x + s.w, h > 0 ? h : s.y + s.h, [PgsPiece.decoded(s.x, s.y, s.w, s.h, s.rgba)])
+      ..end = s.stop == null ? null : at + s.stop!);
+  }
+  evs.sort((a, b) => a.start.compareTo(b.start));
+  return evs;
+}
+
+/// Matroska keeps PGS segments without their "PG" + time headers: put them back for parsePgs.
+Uint8List pgsBlocksToSup(List<MkvBlock> blocks) {
+  final out = BytesBuilder(copy: false);
+  for (final b in blocks) {
+    final pts = b.time * 90;
+    final d = b.data;
+    for (var p = 0; p + 3 <= d.length;) {
+      final size = d[p + 1] << 8 | d[p + 2];
+      if (p + 3 + size > d.length) break;
+      out.add([0x50, 0x47, pts >> 24 & 255, pts >> 16 & 255, pts >> 8 & 255, pts & 255, 0, 0, 0, 0]);
+      out.add(Uint8List.sublistView(d, p, p + 3 + size));
+      p += 3 + size;
+    }
+  }
+  return out.toBytes();
+}
+
+/// A VobSub track's .idx header (Matroska CodecPrivate): frame size and 16-colour palette.
+({int width, int height, List<int> palette}) parseIdx(String idx) {
+  var w = 0, h = 0;
+  final m = RegExp(r'size:\s*(\d+)x(\d+)').firstMatch(idx);
+  if (m != null) {
+    w = int.parse(m[1]!);
+    h = int.parse(m[2]!);
+  }
+  final pal = <int>[];
+  final p = RegExp(r'palette:\s*([0-9a-fA-F, ]+)').firstMatch(idx);
+  if (p != null) {
+    for (final c in p[1]!.split(',')) {
+      final v = int.tryParse(c.trim(), radix: 16);
+      if (v != null) pal.add(v);
+    }
+  }
+  while (pal.length < 16) {
+    final g = pal.length * 17;
+    pal.add(g << 16 | g << 8 | g);
+  }
+  return (width: w, height: h, palette: pal);
 }

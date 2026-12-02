@@ -240,6 +240,7 @@ func main() {
 	mux.HandleFunc("GET /api/subtitle", s.auth(s.handleSubtitle))
 	mux.HandleFunc("GET /api/pgs", s.auth(s.handlePGS))
 	mux.HandleFunc("GET /api/vobsub", s.auth(s.handleVobsub))
+	mux.HandleFunc("GET /api/ass", s.auth(s.handleASS))
 	mux.HandleFunc("GET /api/lyrics", s.auth(s.handleLyrics))
 	go s.cleanOldTrickplay()
 	mux.HandleFunc("GET /api/trickplay", s.auth(s.handleTrickplay))

@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../api.dart';
+import '../ass_view.dart';
 import '../fullscreen.dart';
 import '../social.dart';
 import '../models.dart';
@@ -199,12 +200,26 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
   /// Other picture subtitles (DVB…): drawn by mpv in Direct, burned in when transcoding.
   bool _otherImage(int? i) => i != null && _info != null && !_info!.subs[i].text && _picKind(i) == null;
 
+  /// ASS/SSA, drawn with their styles by AssOverlay (ass_view.dart).
+  AssTrack? _ass;
+
+  bool _isAss(int? i) => i != null && _info != null && isAss(_info!.subs[i]);
+
+  /// Subtitles the app draws itself (mpv gets no subtitle track for them).
+  bool _selfDrawn(int? i) => _picKind(i) != null || _isAss(i);
+
   void _syncPgs() {
     final kind = _picKind(_sub);
     final want = kind == null ? null : _sub;
-    if (_pgs?.sub == want) return;
-    _pgs?.dispose();
-    _pgs = want == null ? null : PgsTrack(api, path, want, kind!);
+    if (_pgs?.sub != want) {
+      _pgs?.dispose();
+      _pgs = want == null ? null : PgsTrack.server(api, path, want, kind!);
+    }
+    final ass = _isAss(_sub) ? _sub : null;
+    if (_ass?.sub != ass) {
+      _ass?.dispose();
+      _ass = ass == null ? null : AssTrack.server(api, path, ass);
+    }
   }
 
   // ------------------------------------------------------------------ lifecycle
@@ -289,6 +304,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
   @override
   void dispose() {
     _pgs?.dispose();
+    _ass?.dispose();
     AppTray.instance.hidden.removeListener(_trayHidden);
     AppFullscreen.instance.removeListener(_fsChanged);
     if (widget.party?.video == this) widget.party!.video = null;
@@ -550,7 +566,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
 
   Future<void> _applyDirectSub() async {
     _syncPgs();
-    if (_sub == null || _picKind(_sub) != null) {
+    if (_sub == null || _selfDrawn(_sub)) {
       await _player.setSubtitleTrack(SubtitleTrack.no());
     } else {
       final s = _player.state.tracks.subtitle.where((x) => x.id == '${_sub! + 1}');
@@ -567,7 +583,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
     final info = _info!;
     _syncPgs();
     await _mpv('sub-visibility', 'no');
-    if (_sub == null || !info.subs[_sub!].text) {
+    if (_sub == null || !info.subs[_sub!].text || _isAss(_sub)) {
       await _player.setSubtitleTrack(SubtitleTrack.no());
       return;
     }
@@ -1029,6 +1045,19 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
           padding: EdgeInsets.fromLTRB(24, 0, 24, 28 + api.settings.subRaise / 100 * box.maxHeight),
         ),
       ),
+      if (_ass != null)
+        Positioned.fill(
+          child: AssOverlay(
+            track: _ass!,
+            seconds: _position - _subDelay,
+            videoSize: _player.state.width != null && _player.state.height != null
+                ? Size(_player.state.width!.toDouble(), _player.state.height!.toDouble())
+                : null,
+            fit: _fit,
+            scale: scale,
+            raise: api.settings.subRaise,
+          ),
+        ),
       if (_pgs != null)
         Positioned.fill(
           child: PgsOverlay(

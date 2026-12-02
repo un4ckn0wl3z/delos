@@ -81,7 +81,7 @@ class Api {
       throw ApiException(r.statusCode, msg);
     }
     if (text.isEmpty) return null;
-    return path == 'subtitle' ? text : jsonDecode(text);
+    return path == 'subtitle' || path == 'ass' ? text : jsonDecode(text);
   }
 
   Future<void> login() async {
@@ -406,6 +406,9 @@ class Api {
 
   /// Throws ApiException with the server's reason when a stream limit is hit.
   Future<void> streamCheck(String path, String kind) => _req('GET', 'stream/check', q: {'path': path, 'kind': kind});
+
+  /// An ASS/SSA track as written (styles, positions), for ass_view.dart.
+  Future<String> ass(String path, int index) async => await _req('GET', 'ass', q: {'path': path, 'sub': '$index'}) as String;
 
   Future<String> subtitle(String path, int index) async =>
       await _req('GET', 'subtitle', q: {'path': path, 'sub': '$index'}) as String;

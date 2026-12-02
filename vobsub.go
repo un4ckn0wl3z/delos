@@ -12,7 +12,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -155,4 +157,53 @@ func hexDump(s string) []byte {
 		}
 	}
 	return out
+}
+
+// GET /api/ass?path=…&sub=N → the ASS/SSA track as written (styles, positions, effects), so
+// players can draw it the way it was made instead of the plain text of the WebVTT version.
+// Taken out of the file once and cached, like the WebVTT.
+func (s *Server) handleASS(w http.ResponseWriter, r *http.Request) {
+	path, st, err := s.resolveFor(r, r.URL.Query().Get("path"))
+	if err != nil {
+		httpErr(w, 404, err.Error())
+		return
+	}
+	info, err := s.media.Probe(r.Context(), path, st)
+	if err != nil {
+		httpErr(w, 500, err.Error())
+		return
+	}
+	idx := qInt(r, "sub", -1)
+	if idx < 0 || idx >= len(info.Subs) {
+		httpErr(w, 400, "invalid subtitle index")
+		return
+	}
+	if c := info.Subs[idx].Codec; c != "ass" && c != "ssa" {
+		httpErr(w, 400, "not an ASS subtitle ("+c+")")
+		return
+	}
+	key := cacheKey(path, strconv.FormatInt(st.ModTime().UnixNano(), 10), strconv.Itoa(idx), "ass")
+	file := filepath.Join(s.cfg.CacheDir, key+".ass")
+	lock := s.media.keyLock(key)
+	lock.Lock()
+	defer lock.Unlock()
+	if _, err := os.Stat(file); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute) // fills the cache even if the client gives up
+		defer cancel()
+		cmd := exec.CommandContext(ctx, s.cfg.FFmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
+			"-i", path, "-map", fmt.Sprintf("0:s:%d", idx), "-c:s", "copy", "-f", "ass", "pipe:1")
+		var stderr bytes.Buffer
+		cmd.Stderr = &limitedWriter{buf: &stderr, max: 4096}
+		out, err := cmd.Output()
+		if err != nil {
+			httpErr(w, 500, "subtitle extraction failed: "+strings.TrimSpace(stderr.String()))
+			return
+		}
+		if err := os.WriteFile(file+".tmp", out, 0o644); err == nil {
+			os.Rename(file+".tmp", file)
+		}
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	http.ServeFile(w, r, file)
 }
