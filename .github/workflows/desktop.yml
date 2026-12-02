@@ -75,6 +75,8 @@ jobs:
           'The plugin sets:'; [regex]::Matches($cm, '(?m)^\s*set\(.*$') | ForEach-Object { '  ' + $_.Value.Trim() }
           # every set(NAME "value"), so ${NAME} inside a URL can be filled in
           $vars = @{}
+          # we build x64: drop an if/else's ARM64 branch first, or its set()s (the archive and its MD5) win
+          $cm = [regex]::Replace($cm, '(?s)else\(\)(?:(?!endif\(\)).)*?aarch64(?:(?!endif\(\)).)*endif\(\)', 'endif()')
           foreach ($m in [regex]::Matches($cm, 'set\((\w+)\s+"([^"]*)"')) { $vars[$m.Groups[1].Value] = $m.Groups[2].Value }
           function Expand($v) { for ($n = 0; $n -lt 5 -and $v -match '\$\{(\w+)\}'; $n++) { $v = [regex]::Replace($v, '\$\{(\w+)\}', { param($x) $vars[$x.Groups[1].Value] }) }; $v }
           $urls = @{}; $md5s = @{}
