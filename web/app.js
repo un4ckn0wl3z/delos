@@ -332,7 +332,65 @@
         const o = lsGet('navOpen', {}); o[d.dataset.o] = d.open; lsSet('navOpen', o);
       });
       drawMini();
+      mobileBits();
     }
+    // ------------------------------------------------------------ phones: drawer, tabs, title
+    // On narrow screens the sidebar is a drawer (☰, "More", or a swipe from the left edge) and
+    // a tab bar sits at the bottom. The drawer takes a history entry, so Android's Back closes it.
+    const narrowUI = () => matchMedia('(max-width:820px)').matches;
+    let drawerGo = null; // a link tapped in the drawer: followed once its history entry is gone
+    function drawer(on) {
+      const open = document.body.classList.contains('smkv-drawer');
+      if (on === open || (on && !narrowUI())) return;
+      if (on) {
+        document.body.classList.add('smkv-drawer');
+        history.pushState({ smkvDrawer: 1 }, '');
+      } else if (history.state && history.state.smkvDrawer) history.back(); // → popstate closes it
+      else document.body.classList.remove('smkv-drawer');
+    }
+    window.addEventListener('popstate', () => {
+      if (!document.body.classList.contains('smkv-drawer')) return;
+      document.body.classList.remove('smkv-drawer');
+      if (drawerGo != null) { const h = drawerGo; drawerGo = null; location.hash = h; }
+    });
+    function mobileBits() {
+      const cur = location.hash || '#/';
+      const t = cur === '#/' || cur === '#' ? 'home' : BR.mode === 'music' && modeOf(cur) === 'music' ? 'music'
+        : cur.startsWith('#/watchlist') ? 'watchlist' : cur.startsWith('#/party') ? 'party' : '';
+      document.querySelectorAll('#smkv-mtabs a').forEach((a) => a.classList.toggle('on', a.dataset.t === t));
+      const on = [...document.querySelectorAll('#smkv-nav a.on')].find((a) => !a.closest('.smkv-modes'));
+      const title = on ? (on.querySelector('.smkv-nt') || on).textContent.trim() : BR.mode === 'music' ? 'Music' : 'Delos';
+      $('#smkv-mtitle').textContent = t === 'home' ? 'Delos' : title;
+      const me = $('#smkv-mme');
+      if (BR.me && !me.dataset.u) { me.dataset.u = BR.me.user; me.innerHTML = avatarHtml(BR.me.user, 30); }
+    }
+    $('#smkv-mmenu').onclick = () => drawer(true);
+    $('#smkv-mme').onclick = () => drawer(true);
+    $('#smkv-mmore').onclick = (e) => { e.preventDefault(); drawer(true); };
+    $('#smkv-scrim').onclick = () => drawer(false);
+    $('#smkv-mchat').onclick = () => toggleChat();
+    $('#smkv-side').addEventListener('click', (e) => {
+      const a = e.target.closest('a[href^="#"]');
+      if (!a || !document.body.classList.contains('smkv-drawer')) return;
+      e.preventDefault();
+      drawerGo = a.getAttribute('href');
+      drawer(false);
+    });
+    // swipe: from the left edge to open, leftwards on the drawer to close
+    let sw = null;
+    document.addEventListener('touchstart', (e) => {
+      if (!narrowUI() || e.touches.length !== 1 || document.body.classList.contains('smkv-watching')) { sw = null; return; }
+      const x = e.touches[0].clientX, open = document.body.classList.contains('smkv-drawer');
+      sw = open || x < 22 ? { x, y: e.touches[0].clientY, open } : null;
+    }, { passive: true });
+    document.addEventListener('touchmove', (e) => {
+      if (!sw) return;
+      const dx = e.touches[0].clientX - sw.x, dy = e.touches[0].clientY - sw.y;
+      if (Math.abs(dy) > Math.abs(dx)) { sw = null; return; }
+      if (!sw.open && dx > 50) { sw = null; drawer(true); }
+      else if (sw.open && dx < -50) { sw = null; drawer(false); }
+    }, { passive: true });
+
     // music keeps playing while you browse videos: a small pill in the sidebar
     function drawMini() {
       const m = $('#smkv-mini');
@@ -2280,6 +2338,8 @@
     function drawUnread() {
       const n = SO.convs.reduce((t, c) => t + (c.unread || 0), 0), b = $('#smkv-unread');
       if (b) { b.hidden = !n; b.textContent = n > 99 ? '99+' : n; }
+      const m = $('#smkv-mchat i');
+      if (m) { m.hidden = !n; m.textContent = n > 99 ? '99+' : n; }
     }
     function startSocial() {
       if (SO.es || !BR.me || !window.EventSource) return;
@@ -4536,6 +4596,15 @@
     <div id="smkv-view"></div>
   </main>
 </div>
+<header id="smkv-mtop"><button id="smkv-mmenu" aria-label="Menu"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><b id="smkv-mtitle">Delos</b><span class="smkv-sp"></span><button id="smkv-mchat" aria-label="Chats"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 18l-1 3 4-2h9a3 3 0 0 0 3-3V8a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v7"/></svg><i hidden></i></button><button id="smkv-mme" aria-label="Menu"></button></header>
+<div id="smkv-scrim"></div>
+<nav id="smkv-mtabs">
+  <a data-t="home" href="#/"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/></svg><span>Home</span></a>
+  <a data-t="music" href="#/music"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg><span>Music</span></a>
+  <a data-t="watchlist" href="#/watchlist"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l2.4 5 5.6.8-4 3.9.9 5.5L12 16.6 7.1 19.2l.9-5.5-4-3.9 5.6-.8z"/></svg><span>Watchlist</span></a>
+  <a data-t="party" href="#/party"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l5-14 9 9z"/><path d="M14 5l1-2M18 9l2-1M16 6l2-2"/></svg><span>Party</span></a>
+  <a data-t="more" href="#" id="smkv-mmore"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg><span>More</span></a>
+</nav>
 <div id="smkv-watch">
   <div id="smkv-player">
     <video id="smkv-video" playsinline preload="auto"></video>
@@ -5236,24 +5305,70 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 }
 @media (max-width:820px){#smkv-sidefoot{display:none!important}}
 @media (max-width:820px){
-  #smkv-app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
   #smkv-app>*{min-width:0}
-  #smkv-side{border-right:none;border-bottom:1px solid #1f242d}
-  #smkv-nav{flex-direction:row;overflow-x:auto;padding:0 8px 8px}
-  #smkv-nav details.smkv-ngrp{display:contents}
-  #smkv-nav .smkv-navh{display:none}
-  #smkv-nav details.smkv-ngrp>summary{white-space:nowrap;color:#8b95a5;font-size:12px;padding:6px 4px 6px 10px}
-  #smkv-nav details.smkv-ngrp>summary::before,#smkv-nav details.smkv-ngrp>summary .smkv-n{display:none}
-  #smkv-nav details.smkv-ngrp>a{padding-left:10px}
-  #smkv-nav a{white-space:nowrap}
-  .smkv-n{display:none}
   #smkv-view,#smkv-toolbar{padding-left:12px;padding-right:12px}
   .smkv-grid{grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:12px}
   .smkv-showhead,.smkv-albumhead,.smkv-dhead{flex-direction:column;align-items:flex-start}
   .smkv-dposter{width:120px}
   .smkv-still{width:120px}
   #smkv-vol,.smkv-ainfo,#smkv-avol,#smkv-aqueue{display:none}
-}`;
+}
+/* ---------------------------------------------------------------- phones: an app, not a squeezed page
+   a short top bar, the sidebar as a drawer (☰ or a swipe from the left edge), tabs at the bottom,
+   and room for the notch and the system bars (viewport-fit=cover) */
+#smkv-mtop,#smkv-mtabs,#smkv-scrim{display:none}
+@media (max-width:820px){
+  html,body{height:100%;overflow:hidden;-webkit-tap-highlight-color:transparent}
+  body{touch-action:manipulation}
+  :root{--mtop:calc(52px + env(safe-area-inset-top));--mtabs:calc(58px + env(safe-area-inset-bottom))}
+  #smkv-app{display:block;height:100dvh!important}
+  #smkv-mtop{display:flex;position:fixed;left:0;right:0;top:0;z-index:30;align-items:center;gap:4px;height:var(--mtop);padding:env(safe-area-inset-top) calc(6px + env(safe-area-inset-right)) 0 calc(6px + env(safe-area-inset-left));box-sizing:border-box;background:rgba(13,15,19,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid #1a1f27}
+  #smkv-mtop button{background:none;border:0;color:#c9cfd8;width:44px;height:44px;display:grid;place-items:center;border-radius:50%;padding:0;position:relative}
+  #smkv-mtop button:active{background:#1d232c}
+  #smkv-mtop i{position:absolute;top:8px;right:6px;min-width:16px;height:16px;border-radius:8px;background:#e5484d;color:#fff;font:600 10px/16px system-ui;font-style:normal;text-align:center;padding:0 3px;box-sizing:border-box}
+  #smkv-mtitle{font-size:17px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;padding-left:2px}
+  #smkv-mme .smkv-av,#smkv-mme img{width:30px;height:30px}
+  #smkv-browse{position:fixed;inset:0;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-top:var(--mtop);padding-bottom:var(--mtabs);box-sizing:border-box;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+  body.smkv-audio-on #smkv-browse{padding-bottom:calc(var(--mtabs) + 76px)}
+  #smkv-toolbar{top:0;padding:10px 12px}
+  #smkv-toolbar:empty,#smkv-toolbar:not(:has(> :not([hidden]):not([style*="display: none"]))){display:none}
+  #smkv-mtabs{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:30;height:var(--mtabs);padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);box-sizing:border-box;background:rgba(15,18,23,.96);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-top:1px solid #1a1f27}
+  #smkv-mtabs a{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#7d8696;text-decoration:none;font-size:11px;font-weight:500;-webkit-user-select:none;user-select:none}
+  #smkv-mtabs a.on{color:#fff}
+  #smkv-mtabs a.on svg{color:#4c8dff}
+  body.smkv-music-mode #smkv-mtabs a.on svg{color:#e0609a}
+  #smkv-abar{bottom:var(--mtabs);padding-left:calc(12px + env(safe-area-inset-left));padding-right:calc(12px + env(safe-area-inset-right));gap:10px}
+  /* the sidebar becomes a drawer */
+  #smkv-side{position:fixed;top:0;bottom:0;left:0;width:min(86vw,330px);z-index:40;transform:translateX(-102%);transition:transform .22s ease;border-right:1px solid #1f242d!important;border-bottom:none!important;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);padding-left:env(safe-area-inset-left);box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;box-shadow:10px 0 40px rgba(0,0,0,.45)}
+  body.smkv-drawer #smkv-side{transform:none}
+  #smkv-scrim{display:block;position:fixed;inset:0;z-index:39;background:rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .22s}
+  body.smkv-drawer #smkv-scrim{opacity:1;pointer-events:auto}
+  #smkv-side #smkv-nav{flex-direction:column;overflow:visible;padding:4px 8px}
+  #smkv-side #smkv-nav a{padding:11px 10px;font-size:15px}
+  #smkv-side #smkv-nav details.smkv-ngrp{display:block}
+  #smkv-side #smkv-nav .smkv-navh{display:block}
+  #smkv-side .smkv-n{display:inline-block}
+  #smkv-side #smkv-people{max-height:none}
+  /* watching a video: the player has the whole screen */
+  body.smkv-watching #smkv-mtop,body.smkv-watching #smkv-mtabs{display:none}
+  #smkv-watch{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);box-sizing:border-box}
+  #smkv-chat{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);box-sizing:border-box}
+  #smkv-toast{bottom:calc(var(--mtabs) + 12px)}
+  body.smkv-audio-on #smkv-toast{bottom:calc(var(--mtabs) + 88px)}
+}
+/* touch screens: no keyboard help; a phone turned sideways plays full screen, like a video app */
+@media (hover:none){.smkv-keys{display:none}}
+@media (max-width:1000px) and (max-height:540px) and (orientation:landscape){
+  body.smkv-watching #smkv-player{aspect-ratio:auto;height:100dvh;max-height:none}
+  #smkv-watch{padding-top:0!important}
+}
+/* installed (PWA): no page behaviours — no pull-to-refresh, no text selection on the interface */
+@media (display-mode:standalone),(display-mode:fullscreen){
+  html,body{overscroll-behavior:none}
+  #smkv-app,#smkv-mtabs,#smkv-mtop,#smkv-abar,#smkv-side{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  #smkv-app input,#smkv-app textarea,#smkv-chat input,#smkv-chat textarea,[contenteditable]{-webkit-user-select:text;user-select:text}
+}
+`;
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootApp);
   else bootApp();
