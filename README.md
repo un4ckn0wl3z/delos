@@ -561,6 +561,8 @@ The web app plays the **original file** itself, like mpv does in the app:
 - **Seeking**: the client sends a new request with `?start=`. In copy mode it first asks for the nearest keyframe (`/api/keyframe`) so the seek bar and subtitles stay in sync.
 - **Text subtitles** (SRT/ASS/VTT): extracted to WebVTT and cached on the server, then drawn by the web app in an overlay. You can adjust the subtitle delay and change subtitles without restarting the video.
 - **Picture subtitles — PGS (Blu-ray) and VobSub (DVD)**: drawn by the player itself — web, app and desktop — in every mode. The server hands over the track a few minutes at a time, read straight out of the file with nothing decoded (`/api/pgs`, `/api/vobsub`), so the video plays direct and nothing is re-encoded.
+- **ASS/SSA subtitles**: drawn with their styles — fonts, colours, outlines, shadows, signs placed with `\pos`/`\move`, `\an` alignment, fades, rotation — on the web and in the apps (`/api/ass` hands over the track as written). Your subtitle size and position apply to ordinary lines; signs stay where they were placed. Not drawn: vector drawings (`\p`), `\clip`, animated `\t` and karaoke colouring.
+- **Offline**: the app's offline player reads PGS, VobSub and ASS straight out of the MKV on the device, like VLC — no server needed.
 - **DVB subtitles** (from TV recordings): burned into the video, which forces transcode mode.
 - **The UI is served by the server itself** (same origin as the media), so there are no CORS, mixed-content or CSP problems.
 
@@ -782,6 +784,7 @@ GET  /api/probe        ?path=            → {duration,start,video,audio[],subs[
 GET  /api/keyframe     ?path=&t=         → {"t": keyframe time ≤ t}
 GET  /api/pgs          ?path=&sub=N&from=S&dur=D                → PGS track from S for D seconds (.sup, file timestamps)
 GET  /api/vobsub       ?path=&sub=N&from=S&dur=D                → {width, height, palette[16], packets[[seconds, base64 SPU]]}
+GET  /api/ass          ?path=&sub=N                             → the ASS/SSA track as written (text)
 GET  /api/stream       ?path=&audio=N&start=S&v=copy|transcode&burn=N&maxh=1080&crf=22  → video/mp4 (fragmented)
 GET  /api/subtitle     ?path=&sub=N      → text/vtt
 GET  /api/raw          ?path=            → original file (HTTP Range)
