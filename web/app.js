@@ -2884,8 +2884,9 @@
     }
     // in-browser engine: needs WebCodecs + WebAssembly (Chrome/Edge/Firefox/Safari recent)
     const engineOK = typeof VideoDecoder !== 'undefined' && typeof AudioDecoder !== 'undefined' && typeof WebAssembly !== 'undefined' && typeof AudioContext !== 'undefined';
+    const burnSub = () => !!(S.sub && !S.sub.text && !S.sub.pgs);
     function effectiveMode() {
-      if (S.sub && !S.sub.text) return 'transcode'; // image subs (PGS) are burned in by the server
+      if (burnSub()) return 'transcode'; // picture subs other than PGS (VobSub, DVB…) are burned in by the server
       if (S.vmode === 'browser') return engineOK && !S.browserFail ? 'browser' : (canCopy(S.info && S.info.video) ? 'copy' : 'transcode');
       if (S.vmode !== 'auto') return S.vmode;
       if (engineOK && !S.browserFail && getSettings().engine !== 'server') return 'browser';
@@ -2897,7 +2898,7 @@
       const parts = [`${i + 1}.`, (t.language || 'und').toUpperCase()];
       if (t.title) parts.push(t.title);
       if (kind === 'a') parts.push(`· ${t.codec} ${t.layout || (t.channels ? t.channels + 'ch' : '')}`.trim());
-      else parts.push(`· ${t.codec}${t.text ? '' : ' (burn-in)'}`);
+      else parts.push(`· ${t.codec}${t.text || isPgs(t) ? '' : ' (burn-in)'}`);
       if (t.forced) parts.push('[forced]');
       if (t.default) parts.push('★');
       return parts.join(' ');
@@ -2965,7 +2966,8 @@
       const v = info.video;
       const pick = pickTracks(info, f.path, server);
       S.audio = pick.audio;
-      S.sub = pick.sub != null ? { idx: pick.sub, text: info.subs[pick.sub].text } : null;
+      S.sub = pick.sub != null ? { idx: pick.sub, text: info.subs[pick.sub].text, pgs: isPgs(info.subs[pick.sub]) } : null;
+      syncPgs();
 
       selAudio.innerHTML = info.audio.length
         ? info.audio.map((a, i) => `<option value="${i}">${esc(trackLabel(a, i, 'a'))}</option>`).join('')
@@ -3026,7 +3028,7 @@
       S.pendingTarget = null;
       const u = new URL('api/stream', BASE);
       const q = { path: S.file.path, audio: S.audio, start: start.toFixed(3), v: mode, maxh: S.maxh };
-      if (S.sub && !S.sub.text) {
+      if (burnSub()) {
         q.burn = S.sub.idx;
         if (S.subSize !== 100) q.subscale = S.subSize;
         if (S.subPos) q.subpos = S.subPos;
@@ -3167,7 +3169,7 @@
       const me = await fetch(new URL('api/me', BASE), { credentials: 'same-origin' });
       if (!me.ok) { await ensureLogin(); return playAt(t, true); }
       // a stream limit? show the server's reason instead of retrying
-      try { await api('stream/check', { path: S.file.path, kind: S.sub && !S.sub.text ? 'transcode' : effectiveMode() }); }
+      try { await api('stream/check', { path: S.file.path, kind: effectiveMode() }); }
       catch (e) { spinner(false); S.errCount = 99; toast(e.message, 12000); return; }
       if (effectiveMode() === 'copy' && S.vmode === 'auto') {
         S.forceTranscode = true;
@@ -3268,9 +3270,9 @@
       $('#smkv-sp').textContent = (S.subPos > 0 ? '+' : '') + S.subPos + '%';
       player.style.setProperty('--sraise', S.subPos + '%');
       sizeSubs();
-      if (changed && S.file && S.sub && !S.sub.text) {
+      if (changed && S.file && burnSub()) {
         clearTimeout(subLookTimer);
-        subLookTimer = setTimeout(() => { if (S.file && S.sub && !S.sub.text) playAt(cur(), !media.paused); }, 700);
+        subLookTimer = setTimeout(() => { if (S.file && burnSub()) playAt(cur(), !media.paused); }, 700);
       }
     }
     $('#smkv-ss-minus').onclick = () => { S.subSize -= 10; updateSubLook(true); };
@@ -3327,11 +3329,12 @@
     // ------------------------------------------------------------ subtitles
     async function setSub(value) {
       if (!S.info) return;
-      const wasBurn = !!(S.sub && !S.sub.text);
+      const wasBurn = burnSub();
       S.cues = []; renderSubs(true);
-      S.sub = value === '' ? null : { idx: +value, text: S.info.subs[+value].text };
+      S.sub = value === '' ? null : { idx: +value, text: S.info.subs[+value].text, pgs: isPgs(S.info.subs[+value]) };
       saveTracks();
-      const isBurn = !!(S.sub && !S.sub.text);
+      syncPgs();
+      const isBurn = burnSub();
       if (wasBurn || isBurn) playAt(cur(), !media.paused || media.readyState < 2);
       else updateMeta();
       if (S.sub && S.sub.text) loadSubCues();
@@ -3378,6 +3381,178 @@
       return cues;
     }
 
+    // ------------------------------------------------------------ PGS picture subtitles, drawn here
+    // The track comes from api/pgs a few minutes at a time (cut out of the file, no re-encode)
+    // and is drawn on #smkv-pgs over the picture — no server burn-in, any playback mode.
+    const isPgs = (t) => !!t && !t.text && /pgs/i.test(t.codec || '');
+    function ycc(y, cb, cr, a, bt709) {
+      const yy = 1.164 * (y - 16), u = cb - 128, v = cr - 128;
+      const r = bt709 ? yy + 1.793 * v : yy + 1.596 * v;
+      const g = bt709 ? yy - 0.213 * u - 0.533 * v : yy - 0.392 * u - 0.813 * v;
+      const b = bt709 ? yy + 2.112 * u : yy + 2.017 * u;
+      const c = (x) => (x < 0 ? 0 : x > 255 ? 255 : Math.round(x));
+      return [c(r), c(g), c(b), a];
+    }
+    // .sup → captions [{start, end, w, h, pieces:[{x, y, w, h, rle, sw, cx, cy, pal}]}] (ms)
+    function parsePgs(b) {
+      const ev = [], objs = new Map(), pals = new Map();
+      let comps = [], palId = 0, cw = 0, ch = 0, pts = 0, p = 0;
+      const u16 = (o) => (b[o] << 8) | b[o + 1];
+      while (p + 13 <= b.length && b[p] === 0x50 && b[p + 1] === 0x47) {
+        const segPts = ((b[p + 2] << 24) | (b[p + 3] << 16) | (b[p + 4] << 8) | b[p + 5]) >>> 0;
+        const type = b[p + 10], size = u16(p + 11), d = p + 13;
+        if (d + size > b.length) break;
+        if (type === 0x16 && size >= 11) { // PCS
+          pts = segPts; cw = u16(d); ch = u16(d + 2);
+          if (b[d + 7] & 0x80) { objs.clear(); pals.clear(); } // epoch start
+          palId = b[d + 9];
+          comps = [];
+          for (let k = 0, n = b[d + 10], o = d + 11; k < n && o + 8 <= d + size; k++) {
+            const c = { id: u16(o), x: u16(o + 4), y: u16(o + 6), crop: null };
+            const fl = b[o + 3];
+            o += 8;
+            if (fl & 0x80 && o + 8 <= d + size) { c.crop = [u16(o), u16(o + 2), u16(o + 4), u16(o + 6)]; o += 8; }
+            comps.push(c);
+          }
+        } else if (type === 0x14 && size >= 2) { // PDS
+          let pal = pals.get(b[d]);
+          if (!pal) { pal = new Uint8Array(256 * 4); pals.set(b[d], pal); }
+          const bt709 = !ch || ch > 576;
+          for (let o = d + 2; o + 5 <= d + size; o += 5) pal.set(ycc(b[o + 1], b[o + 3], b[o + 2], b[o + 4], bt709), b[o] * 4);
+        } else if (type === 0x15 && size >= 4) { // ODS
+          const id = u16(d);
+          let o = d + 4;
+          if (b[d + 3] & 0x80) {
+            if (size < 11) { p = d + size; continue; }
+            objs.set(id, { w: u16(o + 3), h: u16(o + 5), parts: [] });
+            o += 7;
+          }
+          const ob = objs.get(id);
+          if (ob) ob.parts.push(b.subarray(o, d + size));
+        } else if (type === 0x80) { // END
+          const ms = Math.round(pts / 90);
+          const last = ev[ev.length - 1];
+          if (last && (last.end == null || last.end > ms)) last.end = ms;
+          const pal = pals.get(palId);
+          if (comps.length && pal) {
+            const pieces = [];
+            for (const c of comps) {
+              const ob = objs.get(c.id);
+              if (!ob || !ob.w || !ob.h) continue;
+              if (!ob.rle) { let n = 0; for (const q of ob.parts) n += q.length; ob.rle = new Uint8Array(n); n = 0; for (const q of ob.parts) { ob.rle.set(q, n); n += q.length; } }
+              const cr = c.crop;
+              pieces.push({ x: c.x, y: c.y, w: cr ? Math.min(Math.max(cr[2], 1), ob.w) : ob.w, h: cr ? Math.min(Math.max(cr[3], 1), ob.h) : ob.h,
+                rle: ob.rle, sw: ob.w, cx: cr ? cr[0] : 0, cy: cr ? cr[1] : 0, pal: pal.slice() });
+            }
+            if (pieces.length) ev.push({ start: ms, end: null, w: cw, h: ch, pieces });
+          }
+        }
+        p = d + size;
+      }
+      return ev;
+    }
+    // one picture → a canvas (decoded once)
+    function pgsPicture(pc) {
+      if (pc.cv) return pc.cv;
+      const img = new ImageData(pc.w, pc.h), px = img.data, b = pc.rle, pal = pc.pal;
+      let x = 0, y = 0, i = 0;
+      const put = (col, n) => {
+        for (let k = 0; k < n; k++, x++) {
+          const X = x - pc.cx, Y = y - pc.cy;
+          if (X < 0 || Y < 0 || X >= pc.w || Y >= pc.h) continue;
+          const o = (Y * pc.w + X) * 4, q = col * 4;
+          px[o] = pal[q]; px[o + 1] = pal[q + 1]; px[o + 2] = pal[q + 2]; px[o + 3] = pal[q + 3];
+        }
+      };
+      while (i < b.length && y < pc.cy + pc.h) {
+        const v = b[i++];
+        if (v) { put(v, 1); continue; }
+        if (i >= b.length) break;
+        const f = b[i++];
+        if (!f) { x = 0; y++; continue; }
+        let n = f & 0x3f;
+        if (f & 0x40) n = (n << 8) | b[i++];
+        put(f & 0x80 ? b[i++] : 0, n);
+        if (x > pc.sw + 64) x = pc.sw + 64;
+      }
+      const cv = document.createElement('canvas');
+      cv.width = pc.w; cv.height = pc.h;
+      cv.getContext('2d').putImageData(img, 0, 0);
+      pc.rle = null; // the canvas is all that's needed now
+      return (pc.cv = cv);
+    }
+    function pgsTrack(path, idx) {
+      const WIN = 300, BACK = 20, T = { path, idx, ev: [], loaded: new Set(), dead: false };
+      const first = (ms) => { let lo = 0, hi = T.ev.length; while (lo < hi) { const m = (lo + hi) >> 1; if (T.ev[m].start < ms) lo = m + 1; else hi = m; } return lo; };
+      async function load(i) {
+        if (T.dead || T.loaded.has(i)) return;
+        T.loaded.add(i);
+        try {
+          const from = Math.max(0, i * WIN - BACK);
+          const u = new URL('api/pgs', BASE);
+          for (const [k, v] of Object.entries({ path, sub: idx, from, dur: i * WIN + WIN - from })) u.searchParams.set(k, v);
+          const r = await fetch(u, { credentials: 'same-origin', headers: clientHdr() });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+          const evs = parsePgs(new Uint8Array(await r.arrayBuffer()));
+          if (T.dead) return;
+          for (const e of evs) {
+            const k = first(e.start), o = T.ev[k];
+            if (o && o.start === e.start) { if (e.end != null && (o.end == null || e.end < o.end)) o.end = e.end; continue; }
+            T.ev.splice(k, 0, e);
+          }
+          for (let k = 0; k + 1 < T.ev.length; k++) if (T.ev[k].end == null || T.ev[k].end > T.ev[k + 1].start) T.ev[k].end = T.ev[k + 1].start;
+          pgsKey = '';
+        } catch (e) {
+          console.warn('pgs', i * WIN, e);
+          if (i === 0 || !T.warned) { T.warned = true; toast('Picture subtitles: ' + e.message, 5000); }
+          setTimeout(() => T.loaded.delete(i), 15000);
+        }
+      }
+      T.need = (t) => { t = Math.max(0, t); const i = Math.floor(t / WIN); load(i); if (t - i * WIN > WIN - 90) load(i + 1); };
+      T.at = (ms) => { const k = first(ms + 1) - 1; if (k < 0) return null; const e = T.ev[k]; return ms < (e.end ?? e.start + 10000) ? e : null; };
+      return T;
+    }
+    const pgsCv = $('#smkv-pgs'), pgsCtx = pgsCv.getContext('2d');
+    let pgsKey = '';
+    function syncPgs() {
+      const want = S.file && S.sub && S.sub.pgs ? S.sub.idx : null;
+      if (S.pgs && S.pgs.idx === want && S.pgs.path === (S.file && S.file.path)) return;
+      if (S.pgs) S.pgs.dead = true;
+      S.pgs = want == null ? null : pgsTrack(S.file.path, want);
+      pgsKey = '';
+    }
+    function renderPgs() {
+      const T = S.pgs;
+      let e = null;
+      if (T && S.file && S.sub && S.sub.pgs) {
+        const t = cur() - S.subDelay;
+        T.need(t);
+        e = T.at(Math.round(t * 1000));
+      }
+      const W = player.clientWidth, H = player.clientHeight, dpr = window.devicePixelRatio || 1;
+      const key = e ? `${e.start}|${W}x${H}@${dpr}|${S.subSize}|${S.subPos}` : '';
+      if (key === pgsKey) return;
+      pgsKey = key;
+      if (pgsCv.width !== Math.round(W * dpr) || pgsCv.height !== Math.round(H * dpr)) { pgsCv.width = Math.round(W * dpr); pgsCv.height = Math.round(H * dpr); }
+      pgsCtx.setTransform(1, 0, 0, 1, 0, 0);
+      pgsCtx.clearRect(0, 0, pgsCv.width, pgsCv.height);
+      if (!e || !e.w || !e.h || !W || !H) return;
+      pgsCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // the picture's place (contain), as on screen; the canvas spans its width, centred on it
+      const v = S.info && S.info.video;
+      const ar = v && v.width && v.height ? v.width / v.height : e.w / e.h;
+      const pw = Math.min(W, H * ar), ph = pw / ar, pcx = W / 2, pcy = H / 2;
+      const s0 = pw / e.w, h0 = e.h * s0, f = s0 * S.subSize / 100;
+      const left = pcx - (e.w * f) / 2, top = pcy + h0 / 2 - (S.subPos / 100) * ph - e.h * f;
+      const rects = e.pieces.map((pc) => [left + pc.x * f, top + pc.y * f, pc.w * f, pc.h * f]);
+      let dy = 0;
+      const low = Math.max(...rects.map((r) => r[1] + r[3])), high = Math.min(...rects.map((r) => r[1]));
+      if (low > H - 4) dy = H - 4 - low;
+      if (high + dy < 4) dy = 4 - high;
+      pgsCtx.imageSmoothingQuality = 'high';
+      e.pieces.forEach((pc, k) => { const r = rects[k]; pgsCtx.drawImage(pgsPicture(pc), r[0], r[1] + dy, r[2], r[3]); });
+    }
+
     function renderSubs(force) {
       const cues = S.cues;
       let key = '', html = '';
@@ -3393,7 +3568,7 @@
       }
       if (force || key !== S.lastCueKey) { S.lastCueKey = key; subsEl.innerHTML = html; }
     }
-    (function loop() { renderSubs(false); if (S.dragging || S.pendingTarget != null) updateTime(); requestAnimationFrame(loop); })();
+    (function loop() { renderSubs(false); renderPgs(); if (S.dragging || S.pendingTarget != null) updateTime(); requestAnimationFrame(loop); })();
 
     function sizeSubs() {
       const h = player.clientHeight;
@@ -4050,6 +4225,7 @@
   <div id="smkv-player">
     <video id="smkv-video" playsinline preload="auto"></video>
     <canvas id="smkv-canvas"></canvas>
+    <canvas id="smkv-pgs"></canvas>
     <div id="smkv-subs"></div>
     <div id="smkv-spinner"></div>
     <div id="smkv-controls">
@@ -4647,6 +4823,7 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 #smkv-player.engine #smkv-video{visibility:hidden}
 #smkv-player:not(.ctl) #smkv-canvas{cursor:none}
 #smkv-player:not(.ctl) #smkv-video{cursor:none}
+#smkv-pgs{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #smkv-subs{position:absolute;left:5%;right:5%;bottom:calc(7% + var(--sraise,0%));text-align:center;pointer-events:none;color:#fff;line-height:1.25;
   text-shadow:0 0 3px #000,0 0 3px #000,1px 1px 2px #000,-1px -1px 2px #000,1px -1px 2px #000,-1px 1px 2px #000;transition:bottom .2s}
 #smkv-player.ctl #smkv-subs{bottom:calc(max(7%,78px) + var(--sraise,0%))}

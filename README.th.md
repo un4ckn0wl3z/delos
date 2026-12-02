@@ -112,7 +112,7 @@ flowchart TD
   C -->|"ได้"| B["เล่นใน browser เอง<br/>Mediabunny + WebCodecs<br/>DTS/TrueHD/AC-3 → WASM<br/>ไม่ใช้ CPU ของ server"]
   C -->|"ไม่ได้"| R{"codec ภาพ<br/>browser รองรับไหม?"}
   R -->|"รองรับ"| X["server remux<br/>ภาพเดิม · เสียง → AAC"]
-  R -->|"ไม่รองรับ / ซับภาพ"| T["server transcode<br/>H.264 · ฝังซับ PGS"]
+  R -->|"ไม่รองรับ / ซับ VobSub"| T["server transcode<br/>H.264 · ฝังซับ VobSub"]
   M --> PR[("💾 จำตำแหน่งและแทร็ก<br/>แยกตาม user")]
   B --> PR
   X --> PR
@@ -277,7 +277,7 @@ admin เพิ่ม library ได้ไม่จำกัดที่ **/admi
 
 | ขีดจำกัด | นับอะไร | ค่าเริ่มต้น |
 |---|---|---|
-| **Transcodes** | การแปลงภาพใหม่: โหมด Transcode และการฝังซับ PGS ใช้ CPU หนัก seedbox ทั่วไปไหว 1–2 สตรีมที่ 1080p | `-max-streams` (3) |
+| **Transcodes** | การแปลงภาพใหม่: โหมด Transcode และการฝังซับ VobSub/DVB ใช้ CPU หนัก seedbox ทั่วไปไหว 1–2 สตรีมที่ 1080p | `-max-streams` (3) |
 | **Light streams** | งาน ffmpeg ที่ไม่แปลงภาพ: browser ที่แค่เปลี่ยน container และเพลงที่แปลงสด (wma/ape → mp3) | 10 |
 | **Per user** | จำนวนวิดีโอต่างเรื่องที่หนึ่งคนดูพร้อมกันได้ ทุกโหมดรวม Direct ของแอป เพลงไม่นับ และ admin ไม่ถูกจำกัด | 0 = ไม่จำกัด |
 
@@ -514,7 +514,7 @@ Delos รองรับหลาย user แต่ละคนมีประ�
 
 #### รายละเอียด Android
 
-- **Direct**: mpv สตรีมไฟล์ MKV ต้นฉบับผ่าน `/api/raw` (รองรับ HTTP Range) เล่นได้ทุก codec (HEVC, DTS, TrueHD…) สลับแทร็กเสียงและซับในไฟล์ได้ แสดง ASS แบบเต็มและ PGS กรอได้แม่นยำ server แทบไม่ใช้ CPU แต่ต้องมีเน็ตพอสำหรับ bitrate ต้นฉบับ
+- **Direct**: mpv สตรีมไฟล์ MKV ต้นฉบับผ่าน `/api/raw` (รองรับ HTTP Range) เล่นได้ทุก codec (HEVC, DTS, TrueHD…) สลับแทร็กเสียงและซับในไฟล์ได้ แสดง ASS แบบเต็ม (ซับ PGS แอปวาดเอง) กรอได้แม่นยำ server แทบไม่ใช้ CPU แต่ต้องมีเน็ตพอสำหรับ bitrate ต้นฉบับ
 - **Transcode 1080/720/480p**: เล่นสตรีมจาก `/api/stream` ใช้ประหยัดเน็ตมือถือ
 - **ประวัติและแทร็ก** เก็บบน server (`/api/progress`) แอปและทุก browser ดูต่อจากกันได้
 - **ท่าทาง**: แตะสองครั้งซ้าย/ขวาเพื่อย้อน/ข้าม 10 วิ แตะสองครั้งตรงกลางเพื่อเล่น/หยุด เมนู ⚙ มีคุณภาพ ดีเลย์ซับ และขนาดซับ
@@ -544,7 +544,7 @@ CI (`.github/workflows/app.yml`) sign APK ด้วย key จาก secret `AND
 - เสียง **AC-3, E-AC-3 (DD+), DTS และ TrueHD** ที่ browser เล่นไม่ได้ ถอดรหัสด้วย FFmpeg ที่ compile เป็น **WebAssembly** (โหลดเฉพาะตอนไฟล์ต้องใช้ ราว 0.2–0.4 MB ต่อตัวหลังบีบอัด) จึงได้ **ทุกแทร็กเสียง** และจำนวน channel เดิม
 - วาดภาพบน canvas และ sync กับนาฬิกาเสียง ซับแบบข้อความใช้ overlay แบบเดิม
 - browser เปิด WebCodecs ให้เฉพาะ **หน้าที่ปลอดภัย** (https หรือ localhost) — ดู HTTPS ด้านล่าง ถ้าเปิดผ่าน http เว็บจะมีปุ่มสลับให้
-- ถ้า browser ทำไม่ได้ จะใช้ server แทน **อัตโนมัติ** เช่น codec ภาพที่เครื่องถอดไม่ได้ (DivX เก่า, HEVC 10-bit ที่ไม่มี hardware), ซับแบบภาพ (PGS/VobSub, server ฝังให้) หรือ browser ที่ไม่มี WebCodecs ป้ายในตัวเล่นบอกว่าใช้แบบไหน: **direct · in browser**, **remux · server** หรือ **transcode** เลือกเองได้ที่ *Video* และ ⚙ Settings → *Playback* ตั้งให้ใช้ server เป็นค่าเริ่มต้นได้
+- ถ้า browser ทำไม่ได้ จะใช้ server แทน **อัตโนมัติ** เช่น codec ภาพที่เครื่องถอดไม่ได้ (DivX เก่า, HEVC 10-bit ที่ไม่มี hardware), ซับภาพแบบ VobSub/DVB (server ฝังให้) หรือ browser ที่ไม่มี WebCodecs ป้ายในตัวเล่นบอกว่าใช้แบบไหน: **direct · in browser**, **remux · server** หรือ **transcode** เลือกเองได้ที่ *Video* และ ⚙ Settings → *Playback* ตั้งให้ใช้ server เป็นค่าเริ่มต้นได้
 
 #### เล่นผ่าน server
 
@@ -552,7 +552,8 @@ CI (`.github/workflows/app.yml`) sign APK ด้วย key จาก secret `AND
 - **เสียง**: ส่งเฉพาะแทร็กที่เลือก (`-map 0:a:N`) แปลงเป็น AAC stereo เสมอ เพราะ browser เล่น AC3/DTS/TrueHD ไม่ได้
 - **การกรอ**: ขอใหม่ด้วย `?start=` ในโหมด copy จะถาม keyframe ที่ใกล้ที่สุดก่อน (`/api/keyframe`) ให้แถบเวลาและซับตรงกัน
 - **ซับแบบข้อความ** (SRT/ASS/VTT): แยกเป็น WebVTT เก็บ cache บน server แล้วเว็บวาดเป็น overlay ปรับดีเลย์และเปลี่ยนซับได้โดยไม่ต้องเริ่มวิดีโอใหม่
-- **ซับแบบภาพ** (PGS/VobSub): ฝังลงในภาพ ต้องใช้โหมด transcode
+- **ซับภาพ PGS** (จาก Blu-ray): ตัวเล่นวาดเองทั้งเว็บ แอป และ desktop ในทุกโหมด server แค่ตัดแทร็กซับออกจากไฟล์ทีละไม่กี่นาที (`/api/pgs` แบบ copy ไม่ถอดรหัส) ภาพจึงเล่นแบบ direct ได้และไม่มีการ encode ใหม่
+- **ซับภาพแบบอื่น** (VobSub/DVB): ฝังลงในภาพ ต้องใช้โหมด transcode
 - **หน้าเว็บมาจาก server เอง** (origin เดียวกับไฟล์) ไม่มีปัญหา CORS, mixed content หรือ CSP
 
 #### เครื่องมือ (ffmpeg, yt-dlp, Deno, rtorrent)
