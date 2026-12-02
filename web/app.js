@@ -5448,7 +5448,8 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
   body.smkv-watching #smkv-mtop,body.smkv-watching #smkv-mtabs{display:none}
   #smkv-watch{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);box-sizing:border-box}
   #smkv-chat{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);box-sizing:border-box}
-  #smkv-toast{bottom:calc(var(--mtabs) + 12px)}
+  /* top:auto — with the desktop top:16px still on, top and bottom stretched it into a tall box */
+  #smkv-toast{top:auto;bottom:calc(var(--mtabs) + 12px);width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;text-align:center}
   /* dialogs open over the bars, inside the notch and the system bars, and their ✕ stays in reach when scrolled */
   #smkv-detail{z-index:35;padding:calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left))}
   .smkv-dbox{max-height:100%!important;overscroll-behavior:contain}
