@@ -3133,7 +3133,7 @@
         if (autoplay) await wp.play();
         updateMeta(); updateTime();
       } catch (e) {
-        if (S.file !== f) return;
+        if (S.file !== f || seq !== S.loadSeq) return; // a load that was replaced: its failure isn't this one's
         S.engFile = null;
         S.browserFail = (e && e.message) || String(e);
         console.warn('in-browser playback:', e);
@@ -3312,6 +3312,8 @@
     selAudio.onchange = () => {
       S.audio = +selAudio.value;
       saveTracks();
+      // the in-browser engine gave up on the other track's audio: this one may be fine — try again
+      if (S.browserFail && /audio/.test(S.browserFail)) S.browserFail = null;
       playAt(cur(), !media.paused || media.readyState < 2);
     };
     selSub.onchange = () => setSub(selSub.value);

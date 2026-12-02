@@ -21,13 +21,15 @@ const EXT = {
 const extLoaded = {};
 async function ensureAudioExtension(codec, base) {
   const ext = EXT[codec];
-  if (!ext || extLoaded[ext]) return;
-  extLoaded[ext] = (async () => {
+  if (!ext) return;
+  // one load per decoder; a caller that comes while it's still loading waits for it too
+  // (returning early here made a track "undecodable" when picked during the background fetch)
+  extLoaded[ext] ??= (async () => {
     const m = await import(new URL(`vendor/mediabunny-${ext}.min.mjs`, base).href);
     if (ext === 'ac3') m.registerAc3Decoder();
     if (ext === 'dts') m.registerDtsDecoder();
     if (ext === 'truehd') m.registerTrueHdDecoder();
-  })();
+  })().catch((e) => { delete extLoaded[ext]; throw e; }); // a failed download can be tried again
   await extLoaded[ext];
 }
 
@@ -105,7 +107,12 @@ export class WasmPlayer extends EventTarget {
     this.videoTrack = video;
     this.audioTracks = audios;
     this.duration = duration || (await this.input.computeDuration().catch(() => 0));
-    await this._useAudio(audioIndex);
+    try {
+      await this._useAudio(audioIndex);
+    } catch (e) {
+      if (gen !== this._gen) return; // replaced while waiting for a decoder: its input is gone
+      throw e;
+    }
     // fetch decoders for the other audio tracks in the background (instant switching)
     for (const t of audios) ensureAudioExtension(t.codec, this.base).catch(() => {});
     if (gen !== this._gen) return;
