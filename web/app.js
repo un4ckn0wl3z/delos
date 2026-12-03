@@ -3842,8 +3842,10 @@
       const ms = (d) => Math.round((d * 1024) / 90); // delays count 1024/90000 s
       return { start: ms(start || 0), stop: stop == null ? null : ms(stop), x: x1, y: y1, w, h, cv };
     }
+    // The server cuts each stretch out of the file — reading everything in it, video included — so on a
+    // high-bitrate remux a long stretch takes a while: 60 s at a time, the next ones fetched ahead.
     function picTrack(path, idx, kind) {
-      const WIN = 300, BACK = 20, T = { path, idx, kind, ev: [], loaded: new Set(), dead: false };
+      const WIN = 60, BACK = 10, T = { path, idx, kind, ev: [], loaded: new Set(), done: new Set(), dead: false };
       const first = (ms) => { let lo = 0, hi = T.ev.length; while (lo < hi) { const m = (lo + hi) >> 1; if (T.ev[m].start < ms) lo = m + 1; else hi = m; } return lo; };
       async function load(i) {
         if (T.dead || T.loaded.has(i)) return;
@@ -3874,6 +3876,7 @@
             T.ev.splice(k, 0, e);
           }
           for (let k = 0; k + 1 < T.ev.length; k++) if (T.ev[k].end == null || T.ev[k].end > T.ev[k + 1].start) T.ev[k].end = T.ev[k + 1].start;
+          T.done.add(i);
           pgsKey = '';
         } catch (e) {
           console.warn('pgs', i * WIN, e);
@@ -3881,7 +3884,17 @@
           setTimeout(() => T.loaded.delete(i), 15000);
         }
       }
-      T.need = (t) => { t = Math.max(0, t); const i = Math.floor(t / WIN); load(i); if (t - i * WIN > WIN - 90) load(i + 1); };
+      let ahead = false;
+      T.need = (t) => {
+        t = Math.max(0, t);
+        const i = Math.floor(t / WIN);
+        if (!T.loaded.has(i)) load(i); // what's on screen: straight away
+        if (ahead || !T.done.has(i)) return; // then the next two, one at a time
+        const j = [i + 1, i + 2].find((n) => !T.loaded.has(n));
+        if (j == null) return;
+        ahead = true;
+        load(j).finally(() => { ahead = false; });
+      };
       T.at = (ms) => { const k = first(ms + 1) - 1; if (k < 0) return null; const e = T.ev[k]; return ms < (e.end ?? e.start + 10000) ? e : null; };
       return T;
     }
@@ -4061,7 +4074,8 @@
         e = T.at(Math.round(t * 1000));
       }
       const W = player.clientWidth, H = player.clientHeight, dpr = window.devicePixelRatio || 1;
-      const key = e ? `${e.start}|${W}x${H}@${dpr}|${S.subSize}|${S.subPos}` : '';
+      const ctl = player.classList.contains('ctl');
+      const key = e ? `${e.start}|${W}x${H}@${dpr}|${S.subSize}|${S.subPos}|${ctl}` : '';
       if (key === pgsKey) return;
       pgsKey = key;
       if (pgsCv.width !== Math.round(W * dpr) || pgsCv.height !== Math.round(H * dpr)) { pgsCv.width = Math.round(W * dpr); pgsCv.height = Math.round(H * dpr); }
@@ -4073,12 +4087,16 @@
       const v = S.info && S.info.video;
       const ar = v && v.width && v.height ? v.width / v.height : e.w / e.h;
       const pw = Math.min(W, H * ar), ph = pw / ar, pcx = W / 2, pcy = H / 2;
-      const s0 = pw / e.w, h0 = e.h * s0, f = s0 * S.subSize / 100;
-      const left = pcx - (e.w * f) / 2, top = pcy + h0 / 2 - (S.subPos / 100) * ph - e.h * f;
-      const rects = e.pieces.map((pc) => [left + pc.x * f, top + pc.y * f, pc.w * f, pc.h * f]);
+      // PGS pixels are square. A DVD's (VobSub) aren't: its 720×576/480 frame is shown 16:9 (4:3 for
+      // a 4:3 film), so it's squeezed to that height — else everything is ~1.4× too tall and low.
+      const sx = pw / e.w, sy = S.pgs && S.pgs.kind === 'vobsub' ? pw / (ar > 1.5 ? 16 / 9 : 4 / 3) / e.h : sx;
+      const h0 = e.h * sy, k = S.subSize / 100, fx = sx * k, fy = sy * k;
+      const left = pcx - (e.w * fx) / 2, top = pcy + h0 / 2 - (S.subPos / 100) * ph - e.h * fy;
+      const rects = e.pieces.map((pc) => [left + pc.x * fx, top + pc.y * fy, pc.w * fx, pc.h * fy]);
       let dy = 0;
       const low = Math.max(...rects.map((r) => r[1] + r[3])), high = Math.min(...rects.map((r) => r[1]));
-      if (low > H - 4) dy = H - 4 - low;
+      const floor = H - (ctl ? 78 : 4); // above the control bar while it shows
+      if (low > floor) dy = floor - low;
       if (high + dy < 4) dy = 4 - high;
       pgsCtx.imageSmoothingQuality = 'high';
       e.pieces.forEach((pc, k) => { const r = rects[k]; pgsCtx.drawImage(pgsPicture(pc), r[0], r[1] + dy, r[2], r[3]); });
