@@ -751,12 +751,31 @@ class _HomeViewState extends State<HomeView> {
       for (final it in items) {
         if (cards.length >= 16) break;
         final type = d.info.type;
-        if (type == 'movies') {
+        // an episode in a movie / plain-folder library: its series, as the web shows it (not a
+        // "movie" named after its season folder)
+        final wide = type != 'movies' && type != 'tv';
+        if (it.show.isNotEmpty && (type == 'movies' || type == 'videos')) {
+          if (!seen.add('show:${it.show}')) continue;
+          final s = d.showOf(it);
+          cards.add(PosterCard(
+            title: s?.title ?? it.title,
+            subtitle: 'New episodes',
+            image: wide && (s?.backdrop ?? '').isNotEmpty ? s!.backdrop : (s?.poster ?? ''),
+            aspect: wide ? 16 / 9 : 2 / 3,
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ShowScreen(app: app, data: d, show: it.show))),
+            onLongPress: () {
+              final eps = d.items.where((e) => e.show == it.show).toList();
+              showItemMenu(context, app, d, title: s?.title ?? it.title, items: eps, play: nextUp(eps), showKey: it.show, onChanged: _refresh);
+            },
+          ));
+          if (wide) aspect = 16 / 9;
+        } else if (type == 'movies') {
           if (!seen.add('${it.movieId != 0 ? it.movieId : it.path}')) continue;
           final m = d.movieOf(it);
+          final year = m?.year ?? it.year;
           cards.add(PosterCard(
             title: m?.title ?? it.title,
-            subtitle: '${m?.year ?? it.year}',
+            subtitle: year > 0 ? '$year' : '',
             image: m?.poster ?? '',
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => MovieScreen(app: app, data: d, groupKey: it.movieId != 0 ? '${it.movieId}' : it.path))),
             onLongPress: () => showItemMenu(context, app, d, title: m?.title ?? it.title, items: [it], play: it, onChanged: _refresh),
