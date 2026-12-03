@@ -586,15 +586,27 @@
         sub: `${s.eps.length} file${s.eps.length > 1 ? 's' : ''}${s.meta.year ? ' · ' + s.meta.year : ''}`, raw: rawNames(s.eps, tmdbTag(s.meta.tmdbId || 0)) });
     };
     // the "Series" row on top of a movie / plain-folder library
-    function seriesRow(lib, d, genre) {
+    // sel (pick mode): picked series are 'show:<key>' in it
+    function seriesRow(lib, d, genre, sel = null) {
       const list = [...seriesOfLib(d).values()].filter((s) => (!genre || (s.meta.genres || []).includes(genre)) && matchQ(s.meta.title, s.meta.originalTitle, ...s.eps.map((e) => e.name)))
         .sort((a, b) => Math.max(...b.eps.map((e) => e.added)) - Math.max(...a.eps.map((e) => e.added)));
-      return list.length ? `<h3 class="smkv-h">📺 Series</h3><div class="smkv-grid smkv-series">${list.map((s) => seriesCard(d, s)).join('')}</div>` : '';
+      const card = (s) => sel ? `<div class="smkv-pickwrap${sel.has('show:' + s.key) ? ' picked' : ''}">${seriesCard(d, s)}</div>` : seriesCard(d, s);
+      return list.length ? `<h3 class="smkv-h">📺 Series</h3><div class="smkv-grid smkv-series">${list.map(card).join('')}</div>` : '';
     }
-    const bindSeries = (lib) => view.querySelectorAll('.smkv-series .smkv-card').forEach((c) => c.onclick = (e) => { e.stopPropagation(); location.hash = `#/show/${encodeURIComponent(lib)}/${encodeURIComponent(c.dataset.k)}`; });
+    // a series card opens the show — or, picking, picks / unpicks all its files (to group two
+    // folders of one show, say)
+    const bindSeries = (lib, sel = null, redraw = null) => view.querySelectorAll('.smkv-series .smkv-card').forEach((c) => c.onclick = (e) => {
+      e.stopPropagation();
+      if (!sel) { location.hash = `#/show/${encodeURIComponent(lib)}/${encodeURIComponent(c.dataset.k)}`; return; }
+      const k = 'show:' + c.dataset.k;
+      if (sel.has(k)) sel.delete(k); else sel.add(k);
+      redraw();
+    });
+    /** The files of picked series ('show:<key>' in sel). */
+    const pickedEps = (d, sel) => [...sel].filter((k) => k.startsWith('show:')).flatMap((k) => (seriesOfLib(d).get(k.slice(5)) || { eps: [] }).eps);
 
     // ---- pick several files → one series
-    const selBar = (n) => `<div id="smkv-selbar"><span>${n ? `<b>${n}</b> file${n > 1 ? 's' : ''} picked` : 'Tap files to pick them'}</span>
+    const selBar = (n) => `<div id="smkv-selbar"><span>${n ? `<b>${n}</b> file${n > 1 ? 's' : ''} picked` : 'Tap files or series to pick them'}</span>
       <button class="smkv-primary" data-s="group" ${n ? '' : 'disabled'}>📺 Group as series…</button><button data-s="clear" ${n ? '' : 'disabled'}>Clear</button><button data-s="done">Done</button></div>`;
     function bindSelBar(lib, d, picked, clear, done) {
       const bar = $('#smkv-selbar');
@@ -613,13 +625,13 @@
       const preview = (root) => {
         const f = root.querySelector('#smkv-gsf'), start = Math.max(1, parseInt(f.start.value, 10) || 1), keep = f.num.value === 'keep';
         f.start.style.visibility = keep ? 'hidden' : '';
-        root.querySelector('#smkv-gsp').innerHTML = order().map((it, i) => `<div><b>S${f.season.value || 1}E${keep && it.episode ? it.episode : start + i}</b> ← ${esc(it.name)}</div>`).join('');
+        root.querySelector('#smkv-gsp').innerHTML = order().map((it, i) => `<div><b>S${keep && it.season ? it.season : f.season.value || 1}E${keep && it.episode ? it.episode : start + i}</b> ← ${esc(it.name)}</div>`).join('');
       };
       detailModal(`<h2>Group as series</h2><div class="smkv-dim2">${items.length} file${items.length > 1 ? 's' : ''} → one series. You can undo it per episode with ✎ → “Reset to automatic”.</div>
         <form id="smkv-gsf" style="display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:center;margin-top:12px">
           <label>Series</label><input class="smkv-inp" name="title" list="smkv-gsl" value="${esc(guess)}" placeholder="Series title (pick one to add to it)" required autocomplete="off">
           <datalist id="smkv-gsl">${existing.map((t) => `<option value="${esc(t)}">`).join('')}</datalist>
-          <label>Season</label><input class="smkv-inp" name="season" type="number" min="0" value="${items[0].season || 1}" style="width:90px">
+          <label>Season</label><input class="smkv-inp" name="season" type="number" min="0" value="${items[0].season || 1}" style="width:90px" title="Keeping the numbers found in the names keeps each file's own season: this is for the files without one">
           <label>Episodes</label><div><select class="smkv-inp" name="num" style="width:auto">
             <option value="picked">Number them in the order I picked them, from</option><option value="name">Number them in name order, from</option>${items.every((i) => i.episode) ? '<option value="keep" selected>Keep the numbers found in the names</option>' : ''}</select>
             <input class="smkv-inp" name="start" type="number" min="1" value="1" style="width:70px;margin-left:6px"></div>
@@ -639,7 +651,8 @@
             try {
               for (const [i, it] of order().entries()) {
                 ok.textContent = `${i + 1} / ${items.length}…`;
-                const fields = Object.assign({}, (d.edits || {})[it.path] || {}, { showTitle: title, season, episode: String(keep && it.episode ? it.episode : start + i) });
+                // keeping the numbers keeps each file's season too (a season 1 and a season 2 folder)
+                const fields = Object.assign({}, (d.edits || {})[it.path] || {}, { showTitle: title, season: keep && it.season ? String(it.season) : season, episode: String(keep && it.episode ? it.episode : start + i) });
                 await apiPost('meta/edit', { lib: it.path.split('/')[0], key: it.path, fields });
               }
               close(); reloadAfterEdit(lib, `Grouped ${items.length} file${items.length > 1 ? 's' : ''} into “${title}”`);
@@ -681,19 +694,19 @@
           rating: (a, b) => (b.meta?.rating || 0) - (a.meta?.rating || 0),
         }[sort];
         list.sort(cmp);
-        const series = seriesRow(lib, d, genre);
+        const series = seriesRow(lib, d, genre, sel);
         view.innerHTML = series + (series && list.length ? '<h3 class="smkv-h">🎬 Movies</h3>' : '') + (list.length ? `<div class="smkv-grid smkv-movies">${list.map((g) => {
           const it = g.items.find((i) => i.pos) || g.items[0];
           return (sel ? `<div class="smkv-pickwrap${sel.has(String(g.key)) ? ' picked' : ''}">` : '') + posterCard({ key: String(g.key), title: g.meta?.title || it.title || it.name, sub: [g.meta?.year || it.year, g.meta?.rating ? '★ ' + g.meta.rating.toFixed(1) : ''].filter(Boolean).join(' · '),
             img: g.meta?.poster, bar: progressBar(it), badge: g.items.length > 1 ? g.items.length + ' versions' : '', raw: rawNames(g.items, tmdbTag(g.meta?.id || 0)) }) + (sel ? '</div>' : '');
-        }).join('')}</div>` : series ? '' : '<div class="smkv-dim">No movies</div>') + (sel ? selBar([...groups.values()].filter((g) => sel.has(String(g.key))).reduce((n, g) => n + g.items.length, 0)) : '');
+        }).join('')}</div>` : series ? '' : '<div class="smkv-dim">No movies</div>') + (sel ? selBar([...groups.values()].filter((g) => sel.has(String(g.key))).reduce((n, g) => n + g.items.length, 0) + pickedEps(d, sel).length) : '');
         view.querySelectorAll('.smkv-movies .smkv-card').forEach((c) => c.onclick = () => {
           if (!sel) return movieDetail(lib, c.dataset.k);
           if (sel.has(c.dataset.k)) sel.delete(c.dataset.k); else sel.add(c.dataset.k);
           draw();
         });
-        if (sel) bindSelBar(lib, d, () => [...sel].flatMap((k) => ([...groups.values()].find((g) => String(g.key) === k) || { items: [] }).items), () => { sel.clear(); draw(); }, () => sb.click());
-        bindSeries(lib);
+        if (sel) bindSelBar(lib, d, () => [...[...sel].flatMap((k) => ([...groups.values()].find((g) => String(g.key) === k) || { items: [] }).items), ...pickedEps(d, sel)], () => { sel.clear(); draw(); }, () => sb.click());
+        bindSeries(lib, sel, draw);
       }
       draw();
     }
@@ -2105,22 +2118,22 @@
       if (sb) sb.onclick = () => { sel = sel ? null : new Set(); sb.classList.toggle('on', !!sel); sb.textContent = sel ? '✕ Done' : '☑ Select'; draw(); };
       function draw() {
         const files = d.items.filter((f) => !f.show && matchQ(f.path, f.name)).sort((a, b) => (a.dir || '').localeCompare(b.dir || '') || a.name.localeCompare(b.name));
-        const series = seriesRow(lib, d, '');
+        const series = seriesRow(lib, d, '', sel);
         let html = series ? series + (files.length ? '<h3 class="smkv-h">📁 Files</h3>' : '') : '', lastDir = null;
         for (const f of files) {
           if (f.dir !== lastDir) { lastDir = f.dir; html += `<div class="smkv-dir">${esc(f.dir || '/')}</div>`; }
           html += `<div class="smkv-item${sel && sel.has(f.path) ? ' picked' : ''}" data-path="${esc(f.path)}"><div class="smkv-name">${sel ? `<input type="checkbox" class="smkv-pick" ${sel.has(f.path) ? 'checked' : ''}>` : ''}${esc(f.name)}${canEditLib(lib) && !sel ? '<button class="smkv-epedit smkv-fser" title="Put this file in a series">📺</button>' : ''}${canDelete(lib) ? '<button class="smkv-epedit smkv-fdel" title="Delete this file">🗑</button>' : ''}</div>
             <div class="smkv-sub">${fmtSize(f.size)}${f.pos ? ` · <span class="smkv-resume">⏵ ${fmtTime(f.pos)}</span>` : ''}</div></div>`;
         }
-        view.innerHTML = (html || '<div class="smkv-dim">No files</div>') + (sel ? selBar(sel.size) : '');
-        bindSeries(lib);
+        view.innerHTML = (html || '<div class="smkv-dim">No files</div>') + (sel ? selBar([...sel].filter((k) => !k.startsWith('show:')).length + pickedEps(d, sel).length) : '');
+        bindSeries(lib, sel, draw);
         view.querySelectorAll('.smkv-item').forEach((el) => el.onclick = () => {
           if (!sel) return playVideo(el.dataset.path);
           const p = el.dataset.path;
           if (sel.has(p)) sel.delete(p); else sel.add(p);
           draw();
         });
-        if (sel) bindSelBar(lib, d, () => [...sel].map((p) => d.items.find((f) => f.path === p)).filter(Boolean), () => { sel.clear(); draw(); }, () => sb.click());
+        if (sel) bindSelBar(lib, d, () => [...[...sel].map((p) => d.items.find((f) => f.path === p)).filter(Boolean), ...pickedEps(d, sel)], () => { sel.clear(); draw(); }, () => sb.click());
         view.querySelectorAll('.smkv-fser').forEach((b) => b.onclick = (ev) => {
           ev.stopPropagation();
           const f = d.items.find((x) => x.path === b.closest('.smkv-item').dataset.path);

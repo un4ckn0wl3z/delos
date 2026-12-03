@@ -695,6 +695,24 @@ func (ix *Indexer) scrapeShows(lib Library, li *LibIndex) {
 		if id <= 0 || (cur != nil && cur.TMDBID == id && time.Since(time.Unix(cur.Fetched, 0)) < 30*24*time.Hour) {
 			continue
 		}
+		// the same show under another folder's key (merged below on every scan): reuse what's fetched
+		ix.mu.Lock()
+		var same *ShowMeta
+		for _, o := range li.Shows {
+			if o != nil && o.TMDBID == id && time.Since(time.Unix(o.Fetched, 0)) < 30*24*time.Hour {
+				same = o
+				break
+			}
+		}
+		if same != nil {
+			cp := *same
+			cp.Key = key
+			li.Shows[key] = &cp
+		}
+		ix.mu.Unlock()
+		if same != nil {
+			continue
+		}
 		sm, err := tm.TV(id)
 		if err != nil {
 			ix.setErr(err.Error())
@@ -705,6 +723,10 @@ func (ix *Indexer) scrapeShows(lib Library, li *LibIndex) {
 		li.Shows[key] = sm
 		ix.mu.Unlock()
 	}
+
+	ix.mu.Lock()
+	mergeShows(li)
+	ix.mu.Unlock()
 
 	// episode titles: one request per (show, season) we have files for
 	type ss struct{ id, season int }
@@ -807,5 +829,51 @@ func (ix *Indexer) covers(lib Library, li *LibIndex) {
 			}
 		}
 		ix.mu.Unlock()
+	}
+}
+
+// mergeShows puts the shows TMDB matched to the same series under one key, so a series split over
+// folders ("Show", "Show Season 2", a second release…) is one series with its seasons. The key
+// kept is the one with the earliest season (then the first by name); its ShowMeta stays.
+// Callers hold ix.mu.
+func mergeShows(li *LibIndex) {
+	byID := map[int][]string{}
+	for k, sm := range li.Shows {
+		if sm != nil && sm.TMDBID > 0 {
+			byID[sm.TMDBID] = append(byID[sm.TMDBID], k)
+		}
+	}
+	first := map[string]int{} // show key → its earliest season (0 / unknown last)
+	for _, it := range li.Items {
+		if it.Show == "" {
+			continue
+		}
+		s := it.Season
+		if s <= 0 {
+			s = 1 << 20
+		}
+		if v, ok := first[it.Show]; !ok || s < v {
+			first[it.Show] = s
+		}
+	}
+	for _, keys := range byID {
+		if len(keys) < 2 {
+			continue
+		}
+		sort.Slice(keys, func(a, b int) bool {
+			if first[keys[a]] != first[keys[b]] {
+				return first[keys[a]] < first[keys[b]]
+			}
+			return keys[a] < keys[b]
+		})
+		to := keys[0]
+		for _, k := range keys[1:] {
+			for _, it := range li.Items {
+				if it.Show == k {
+					it.Show = to
+				}
+			}
+			delete(li.Shows, k)
+		}
 	}
 }
