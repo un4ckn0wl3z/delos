@@ -93,9 +93,12 @@ jobs:
           if [ -z "$KS" ]; then echo "no signing key secret here (a fork?): not checked"; exit 0; fi
           SIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
           for f in ../dist/*.apk; do
-            got=$("$SIGNER" verify --print-certs "$f" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            out=$("$SIGNER" verify --print-certs "$f" 2>&1) || true
+            # "Signer #1 …" or, newer apksigners, "Signer (minSdkVersion=…) …": every signer must be ours
+            got=$(printf '%s\n' "$out" | sed -n 's/^Signer.*certificate SHA-256 digest: //p' | sort -u)
             echo "$f: $got"
             if [ "$got" != "$WANT" ]; then
+              printf '%s\n' "$out"
               echo "::error::$f is signed with another key ($got) — installed apps couldn't update to it"
               exit 1
             fi
