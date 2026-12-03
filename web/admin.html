@@ -285,6 +285,19 @@
   </section>
 
   <section data-tab="settings">
+    <h2>🏆 Ranking data<span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px">watch &amp; listen time behind Ranking, badges, streaks, and songs for “Recently played”</span></h2>
+    <form class="add" id="rank-form" style="border-top:none;font-size:13px;flex-wrap:wrap">
+      <span class="dim" id="rank-info">…</span><span class="sp" style="flex:1"></span>
+      <label class="dim">Clear <select name="before">
+        <option value="3">older than 3 months</option><option value="6">older than 6 months</option>
+        <option value="12" selected>older than 1 year</option><option value="all">everything</option>
+      </select></label>
+      <button class="danger">Clear…</button>
+    </form>
+    <div class="dim" style="font-size:12px;margin:6px 16px 12px">What people watched to the end (“Watched” on their profiles) and where they stopped stay.</div>
+  </section>
+
+  <section data-tab="settings">
     <h2>FTP</h2>
     <form class="add" id="ftp-form" style="border-top:none;font-size:13px;flex-wrap:wrap">
       <span class="dim" style="flex-basis:100%">Move files in and out by hand with FileZilla / WinSCP, signing in with Delos accounts: admins, and users you give FTP access (Users → FTP). The folders are the libraries each user can see; uploads are picked up by a rescan.</span>
@@ -989,6 +1002,7 @@
         ff.lsrc.disabled = !fe.lyrics;
       }
     }
+    if (!rankLoaded) { rankLoaded = true; loadRank(); }
     if (st.chat) {
       const cf = $('#chatf-form');
       if (document.activeElement.form !== cf) { cf.mb.value = st.chat.maxMB; cf.days.value = st.chat.keepDays; }
@@ -1467,6 +1481,33 @@
       document.activeElement.blur(); toast('Saved');
     } catch (x) { toast(x.message); }
   };
+  // ranking data: its size, and clearing what's older than a while (or all of it)
+  let rankLoaded = false;
+  async function loadRank() {
+    try {
+      const i = await api('admin/stats');
+      $('#rank-info').textContent = i.users
+        ? `${i.users} ${i.users > 1 ? 'people' : 'person'} · ${i.days} days · ${i.plays} songs · ${size(i.bytes)}${i.oldest ? ' · since ' + i.oldest : ''}`
+        : `Empty · ${size(i.bytes)}`;
+    } catch { rankLoaded = false; }
+  }
+  $('#rank-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const v = e.target.before.value;
+    let before = '', what = 'ALL ranking data (everyone starts from zero)';
+    if (v !== 'all') {
+      const d = new Date(); d.setMonth(d.getMonth() - +v);
+      before = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      what = `ranking data from before ${before}`;
+    }
+    if (!confirm(`Clear ${what}?\n\nRanking, badges, streaks and "Recently played" lose it. This can't be undone.`)) return;
+    try {
+      const r = await api('admin/stats/clear', { method: 'POST', body: { before } });
+      toast(`Cleared ${r.days} days and ${r.plays} songs`);
+      loadRank();
+    } catch (x) { toast(x.message); }
+  };
+
   $('#chatf-form').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;

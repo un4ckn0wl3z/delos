@@ -28,8 +28,9 @@ type DayStat struct {
 type Stats struct {
 	mu    sync.Mutex
 	file  string
-	Days  map[string]map[string]*DayStat `json:"days"`     // user → "2006-01-02" → stats
-	Done  map[string]map[string]int64    `json:"finished"` // user → path → when it was first watched to the end
+	Days  map[string]map[string]*DayStat `json:"days"`            // user → "2006-01-02" → stats
+	Done  map[string]map[string]int64    `json:"finished"`        // user → path → when it was first watched to the end
+	Plays map[string]map[string]*Play    `json:"plays,omitempty"` // user → song path → plays (profile: recently played, top of the month)
 	dirty bool
 	// live: last progress save / music beat per user
 	lastV map[string]statMark
@@ -55,6 +56,9 @@ func NewStats(dataDir string) *Stats {
 	}
 	if st.Done == nil {
 		st.Done = map[string]map[string]int64{}
+	}
+	if st.Plays == nil {
+		st.Plays = map[string]map[string]*Play{}
 	}
 	go func() {
 		for range time.Tick(time.Minute) {
@@ -143,6 +147,9 @@ func (st *Stats) Music(user string, a *Activity) {
 	}
 	if !had || last.path != key {
 		st.dayLocked(user, now).Songs++
+		if a.Path != "" {
+			st.playLocked(user, a.Path, now)
+		}
 	}
 	st.lastM[user] = statMark{path: key, at: now}
 }
@@ -295,6 +302,8 @@ func (s *Server) userBadges() map[string][]Badge {
 
 func (s *Server) statsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/ranking", s.auth(s.handleRanking))
+	mux.HandleFunc("GET /api/admin/stats", s.adminOnly(s.handleAdminStats))
+	mux.HandleFunc("POST /api/admin/stats/clear", s.adminOnly(s.handleAdminStatsClear))
 }
 
 // GET /api/ranking?period=week|month|year|all
@@ -364,4 +373,146 @@ func hourBadges2() []map[string]any {
 		out = append(out, map[string]any{"hours": b.hours, "video": b.vIcon + " " + b.vName, "music": b.mIcon + " " + b.mName})
 	}
 	return out
+}
+
+// Play: one song's plays by one user.
+type Play struct {
+	Last   int64  `json:"l"`            // last started
+	N      int    `json:"n"`            // all time
+	Month  string `json:"mo,omitempty"` // "2006-01" that MonthN counts
+	MonthN int    `json:"mn,omitempty"`
+}
+
+func (st *Stats) playLocked(user, path string, now time.Time) {
+	if st.Plays == nil {
+		st.Plays = map[string]map[string]*Play{}
+	}
+	m := st.Plays[user]
+	if m == nil {
+		m = map[string]*Play{}
+		st.Plays[user] = m
+	}
+	p := m[path]
+	if p == nil {
+		p = &Play{}
+		m[path] = p
+	}
+	mon := now.Format("2006-01")
+	if p.Month != mon {
+		p.Month, p.MonthN = mon, 0
+	}
+	p.Last, p.N, p.MonthN = now.Unix(), p.N+1, p.MonthN+1
+	st.dirty = true
+}
+
+// PlaysOf: a copy of one user's song plays.
+func (st *Stats) PlaysOf(user string) map[string]Play {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	out := make(map[string]Play, len(st.Plays[user]))
+	for k, v := range st.Plays[user] {
+		out[k] = *v
+	}
+	return out
+}
+
+// ---------------------------------------------------------------- admin: size and clearing
+
+type StatsInfo struct {
+	Users  int    `json:"users"`
+	Days   int    `json:"days"`   // per-user day entries (ranking, badges, streaks)
+	Plays  int    `json:"plays"`  // per-user song entries (recently played, top of the month)
+	Oldest string `json:"oldest"` // first day with stats
+	Bytes  int64  `json:"bytes"`  // stats.json
+}
+
+func (st *Stats) Info() StatsInfo {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var in StatsInfo
+	users := map[string]bool{}
+	for u, d := range st.Days {
+		users[u] = true
+		in.Days += len(d)
+		for k := range d {
+			if in.Oldest == "" || k < in.Oldest {
+				in.Oldest = k
+			}
+		}
+	}
+	for u, p := range st.Plays {
+		users[u] = true
+		in.Plays += len(p)
+	}
+	in.Users = len(users)
+	if fi, err := os.Stat(st.file); err == nil {
+		in.Bytes = fi.Size()
+	}
+	return in
+}
+
+// Clear drops the ranking data from before the day `before` ("2006-01-02"; "" = all of it): the
+// per-day totals (ranking, badges, streaks) and song plays last played before then. What each
+// person finished ("Watched" on their profile) stays.
+func (st *Stats) Clear(before string) (days, plays int) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var cut int64
+	if before != "" {
+		if t, err := time.ParseInLocation("2006-01-02", before, time.Local); err == nil {
+			cut = t.Unix()
+		} else {
+			return 0, 0
+		}
+	}
+	for u, d := range st.Days {
+		for k := range d {
+			if before == "" || k < before {
+				delete(d, k)
+				days++
+			}
+		}
+		if len(d) == 0 {
+			delete(st.Days, u)
+		}
+	}
+	for u, p := range st.Plays {
+		for k, v := range p {
+			if before == "" || v.Last < cut {
+				delete(p, k)
+				plays++
+			}
+		}
+		if len(p) == 0 {
+			delete(st.Plays, u)
+		}
+	}
+	if days > 0 || plays > 0 {
+		st.dirty = true
+	}
+	return days, plays
+}
+
+func (s *Server) handleAdminStats(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, s.stats.Info())
+}
+
+// POST /api/admin/stats/clear {before: "2006-01-02" | ""} — "" clears everything
+func (s *Server) handleAdminStatsClear(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Before string `json:"before"`
+	}
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	if b.Before != "" {
+		if _, err := time.Parse("2006-01-02", b.Before); err != nil {
+			httpErr(w, 400, "before: a date like 2026-01-31")
+			return
+		}
+	}
+	days, plays := s.stats.Clear(b.Before)
+	s.stats.save()
+	log.Printf("stats: %s cleared ranking data before %q: %d days, %d song entries", userOf(r), cmpOr(b.Before, "(all)"), days, plays)
+	writeJSON(w, 200, map[string]any{"days": days, "plays": plays, "info": s.stats.Info()})
 }

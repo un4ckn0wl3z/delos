@@ -104,7 +104,7 @@ func (w *Watchlists) Delete(user string) {
 
 // Card: one title on a profile.
 type Card struct {
-	Kind     string  `json:"kind"` // movie | show
+	Kind     string  `json:"kind"` // movie | show | album | song | artist
 	Lib      string  `json:"lib"`
 	Movie    int     `json:"movie,omitempty"`
 	Show     string  `json:"show,omitempty"`
@@ -115,6 +115,10 @@ type Card struct {
 	At       int64   `json:"at"`
 	Pos      float64 `json:"pos,omitempty"`
 	Duration float64 `json:"duration,omitempty"`
+	// music
+	Cover string `json:"cover,omitempty"` // cover key (/api/cover/<key>)
+	Album string `json:"album,omitempty"` // album key (album artist \x01 album), to open it
+	Plays int    `json:"plays,omitempty"`
 }
 
 // cardMaker resolves paths and watchlist entries for one viewer (only libraries they can open).
@@ -124,10 +128,43 @@ type cardMaker struct {
 	admin  bool
 	snaps  map[string]*LibSnapshot
 	byPath map[string]map[string]*Item
+	msnaps map[string]bool // music libraries looked at (true: the viewer can open it)
 }
 
 func (s *Server) cards(r *http.Request) *cardMaker {
-	return &cardMaker{s: s, viewer: userOf(r), admin: isAdmin(r), snaps: map[string]*LibSnapshot{}, byPath: map[string]map[string]*Item{}}
+	return &cardMaker{s: s, viewer: userOf(r), admin: isAdmin(r), snaps: map[string]*LibSnapshot{}, byPath: map[string]map[string]*Item{},
+		msnaps: map[string]bool{}}
+}
+
+// song: a music file as a song card (kind "song"), or nil (gone, or a library the viewer can't open).
+func (c *cardMaker) song(path string) (*Card, *Item) {
+	lib, _, ok := strings.Cut(path, "/")
+	if !ok {
+		return nil, nil
+	}
+	if _, done := c.msnaps[lib]; !done {
+		c.msnaps[lib] = false
+		if l, ok := c.s.libs.Get(lib); ok && l.Type == LibMusic && c.s.userCanAccess(c.viewer, c.admin, lib) {
+			x := c.s.index.Snapshot(lib)
+			m := map[string]*Item{}
+			for i := range x.Items {
+				m[x.Items[i].Path] = &x.Items[i]
+			}
+			c.byPath[lib] = m
+			c.msnaps[lib] = true
+		}
+	}
+	if !c.msnaps[lib] {
+		return nil, nil
+	}
+	it := c.byPath[lib][path]
+	if it == nil {
+		return nil, nil
+	}
+	artist := cmpOr(it.AlbumArtist, it.Artist)
+	album := cmpOr(it.Album, it.Dir)
+	return &Card{Kind: "song", Lib: lib, Path: path, Title: cmpOr(it.Title, strings.TrimSuffix(it.Name, filepath.Ext(it.Name))),
+		Sub: cmpOr(it.Artist, artist), Cover: it.Cover, Album: artist + "\x01" + album}, it
 }
 
 func (c *cardMaker) snap(lib string) *LibSnapshot {
@@ -390,5 +427,116 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	out["watched"] = watched
 	out["counts"] = map[string]int{"films": films, "episodes": episodes, "series": len(shows)}
 	out["watchlist"] = c.watchlistCards(name)
+	s.profileMusic(out, c, name, now)
 	writeJSON(w, 200, out)
+}
+
+// profileMusic: listening now, recently played albums, and this month's top artists / albums / songs
+// (counted from when plays were first recorded, 2.8.54).
+func (s *Server) profileMusic(out map[string]any, c *cardMaker, name string, now time.Time) {
+	// now: the "now listening" heartbeat, while it's fresh and playing
+	s.chat.pmu.Lock()
+	var act *Activity
+	if p := s.chat.pres[name]; p != nil && p.activity != nil && p.activity.Kind == "music" && now.Unix()-p.activity.At < 90 &&
+		(p.activity.Playing == nil || *p.activity.Playing) && s.chat.online(name) {
+		a := *p.activity
+		act = &a
+	}
+	s.chat.pmu.Unlock()
+	if act != nil && act.Path != "" {
+		if card, _ := c.song(act.Path); card != nil {
+			card.At = act.At
+			out["nowPlaying"] = card
+		}
+	}
+
+	plays := s.stats.PlaysOf(name)
+	type pl struct {
+		path string
+		p    Play
+	}
+	list := make([]pl, 0, len(plays))
+	for k, v := range plays {
+		list = append(list, pl{k, v})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].p.Last > list[j].p.Last })
+
+	// recently played: one card per album
+	recent := []*Card{}
+	seen := map[string]bool{}
+	for _, x := range list {
+		card, it := c.song(x.path)
+		if card == nil || seen[card.Lib+"/"+card.Album] {
+			continue
+		}
+		seen[card.Lib+"/"+card.Album] = true
+		card.Kind, card.Title, card.Sub, card.At = "album", albumTitle(it), cmpOr(it.AlbumArtist, it.Artist), x.p.Last
+		recent = append(recent, card)
+		if len(recent) == 20 {
+			break
+		}
+	}
+	out["listening"] = recent
+
+	// this month
+	mon := now.Format("2006-01")
+	songs := []*Card{}
+	albums := map[string]*Card{}
+	artists := map[string]*Card{}
+	for _, x := range list {
+		if x.p.Month != mon || x.p.MonthN == 0 {
+			continue
+		}
+		card, it := c.song(x.path)
+		if card == nil {
+			continue
+		}
+		card.Plays = x.p.MonthN
+		songs = append(songs, card)
+		ak := card.Lib + "/" + card.Album
+		if albums[ak] == nil {
+			albums[ak] = &Card{Kind: "album", Lib: card.Lib, Path: card.Path, Title: albumTitle(it), Sub: cmpOr(it.AlbumArtist, it.Artist), Cover: card.Cover, Album: card.Album}
+		}
+		albums[ak].Plays += x.p.MonthN
+		name := cmpOr(it.AlbumArtist, it.Artist)
+		if name == "" {
+			continue
+		}
+		if artists[name] == nil {
+			artists[name] = &Card{Kind: "artist", Lib: card.Lib, Path: card.Path, Title: name, Cover: card.Cover, Album: card.Album}
+		}
+		artists[name].Plays += x.p.MonthN
+	}
+	top := func(m map[string]*Card, n int) []*Card {
+		l := make([]*Card, 0, len(m))
+		for _, v := range m {
+			l = append(l, v)
+		}
+		sort.Slice(l, func(i, j int) bool {
+			if l[i].Plays != l[j].Plays {
+				return l[i].Plays > l[j].Plays
+			}
+			return l[i].Title < l[j].Title
+		})
+		if len(l) > n {
+			l = l[:n]
+		}
+		return l
+	}
+	sort.SliceStable(songs, func(i, j int) bool { return songs[i].Plays > songs[j].Plays })
+	if len(songs) > 10 {
+		songs = songs[:10]
+	}
+	out["topMusic"] = map[string]any{"month": mon, "artists": top(artists, 5), "albums": top(albums, 5), "songs": songs}
+}
+
+// albumTitle: the album tag, else its folder's name (as the apps title an untagged album).
+func albumTitle(it *Item) string {
+	if it.Album != "" {
+		return it.Album
+	}
+	if it.Dir == "" {
+		return "(no album)"
+	}
+	return filepath.Base(it.Dir)
 }

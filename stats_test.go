@@ -41,3 +41,32 @@ func TestStatsVideoMusic(t *testing.T) {
 		t.Fatalf("hidden user got badges")
 	}
 }
+
+func TestPlaysAndClear(t *testing.T) {
+	st := NewStats(t.TempDir())
+	st.Music("b", &Activity{Kind: "music", Path: "m/1.mp3", Title: "One"})
+	st.Music("b", &Activity{Kind: "music", Path: "m/1.mp3", Title: "One"}) // same song: not a new play
+	st.Music("b", &Activity{Kind: "music", Path: "m/2.mp3", Title: "Two"})
+	st.Music("b", &Activity{Kind: "music", Path: "m/1.mp3", Title: "One"}) // played again
+	p := st.PlaysOf("b")
+	mon := time.Now().Format("2006-01")
+	if p["m/1.mp3"].N != 2 || p["m/2.mp3"].N != 1 || p["m/1.mp3"].Month != mon || p["m/1.mp3"].MonthN != 2 {
+		t.Fatalf("plays: %+v", p)
+	}
+	// an old day and an old play: cleared by "before", today's kept
+	st.mu.Lock()
+	st.dayLocked("b", time.Now().AddDate(0, -6, 0)).Video = 100
+	st.Plays["b"]["m/old.mp3"] = &Play{Last: time.Now().AddDate(0, -6, 0).Unix(), N: 1}
+	st.mu.Unlock()
+	if in := st.Info(); in.Days != 2 || in.Plays != 3 || in.Users != 1 {
+		t.Fatalf("info: %+v", in)
+	}
+	days, plays := st.Clear(time.Now().AddDate(0, -3, 0).Format("2006-01-02"))
+	if days != 1 || plays != 1 || len(st.PlaysOf("b")) != 2 {
+		t.Fatalf("clear before: %d days, %d plays, left %v", days, plays, st.PlaysOf("b"))
+	}
+	days, plays = st.Clear("")
+	if days != 1 || plays != 2 || st.Info().Users != 0 {
+		t.Fatalf("clear all: %d, %d, %+v", days, plays, st.Info())
+	}
+}

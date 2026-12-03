@@ -2,10 +2,12 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../library.dart';
 import '../widgets.dart';
 import 'chat.dart';
 import 'home_screen.dart';
 import 'movies.dart';
+import 'music.dart';
 import 'ranking.dart';
 import 'shows.dart';
 
@@ -93,6 +95,15 @@ Future<void> openCard(BuildContext context, AppCtx app, Map c) async {
   }
   final d = await app.repo.lib(info);
   if (!context.mounted) return;
+  if (_isMusic(c)) {
+    final album = albumsOf(d.items).where((a) => a.key == '${c['album']}').firstOrNull;
+    if (album == null) {
+      messenger.showSnackBar(const SnackBar(content: Text('That album is gone from the library')));
+      return;
+    }
+    Navigator.push(context, MaterialPageRoute(builder: (_) => AlbumScreen(app: app, data: d, album: album)));
+    return;
+  }
   if (c['kind'] == 'show') {
     Navigator.push(context, MaterialPageRoute(builder: (_) => ShowScreen(app: app, data: d, show: '${c['show']}')));
   } else {
@@ -100,6 +111,9 @@ Future<void> openCard(BuildContext context, AppCtx app, Map c) async {
     Navigator.push(context, MaterialPageRoute(builder: (_) => MovieScreen(app: app, data: d, groupKey: movie != 0 ? '$movie' : '${c['path']}')));
   }
 }
+
+/// An album / song / artist card (profile music): square cover, opens the album.
+bool _isMusic(Map c) => c['album'] != null && c['kind'] != 'movie' && c['kind'] != 'show';
 
 String _ago(int ts) {
   final s = DateTime.now().millisecondsSinceEpoch / 1000 - ts;
@@ -117,21 +131,28 @@ class _Poster extends StatelessWidget {
   final bool when;
   @override
   Widget build(BuildContext context) {
-    final poster = '${c['poster'] ?? ''}';
+    final music = _isMusic(c);
+    final cover = '${c['cover'] ?? ''}';
+    final poster = music && cover.isNotEmpty ? app.api.coverUrl(cover) : '${c['poster'] ?? ''}';
     final pos = (c['pos'] as num?)?.toDouble() ?? 0, dur = (c['duration'] as num?)?.toDouble() ?? 0;
-    final sub = [if ('${c['sub'] ?? ''}'.isNotEmpty) '${c['sub']}', if (when && c['at'] != null) _ago((c['at'] as num).toInt())].join(' · ');
+    final plays = (c['plays'] as num?)?.toInt() ?? 0;
+    final sub = [
+      if ('${c['sub'] ?? ''}'.isNotEmpty) '${c['sub']}',
+      if (plays > 0) '$plays play${plays > 1 ? 's' : ''}',
+      if (when && c['at'] != null) _ago((c['at'] as num).toInt()),
+    ].join(' · ');
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: () => openCard(context, app, c),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         AspectRatio(
-          aspectRatio: 2 / 3,
+          aspectRatio: music ? 1 : 2 / 3,
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
             child: Stack(fit: StackFit.expand, children: [
               Container(color: const Color(0xFF1D2430)),
               if (poster.startsWith('http'))
-                Image.network(poster, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox.shrink())
+                Image.network(poster, fit: BoxFit.cover, headers: music ? app.api.authHeaders : null, errorBuilder: (_, __, ___) => const SizedBox.shrink())
               else
                 Center(child: Padding(padding: const EdgeInsets.all(8), child: Text('${c['title']}', textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF8B95A5))))),
               if (pos > 0 && dur > 0)
@@ -147,8 +168,8 @@ class _Poster extends StatelessWidget {
   }
 }
 
-Widget _row(AppCtx app, List list, {bool when = false}) => SizedBox(
-      height: 250,
+Widget _row(AppCtx app, List list, {bool when = false, bool square = false}) => SizedBox(
+      height: square ? 180 : 250,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -297,6 +318,66 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Widget _empty(String t) => Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text(t, style: const TextStyle(color: Color(0xFF8B95A5))));
 
+  /// Music: listening now, recently played albums, and this month's top artists / albums / songs.
+  List<Widget> _music(Map p) {
+    final now = p['nowPlaying'] as Map?;
+    final recent = p['listening'] as List? ?? const [];
+    final top = p['topMusic'] as Map? ?? const {};
+    final songs = top['songs'] as List? ?? const [];
+    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    final m = int.tryParse('${top['month'] ?? ''}'.split('-').last) ?? 0;
+    final month = m >= 1 && m <= 12 ? months[m - 1] : 'this month';
+    const dim = TextStyle(fontSize: 13, color: Color(0xFF8B95A5));
+    return [
+      if (now != null) ...[_head('🎧 Listening now', 0), _row(widget.app, [now], square: true)],
+      _head('🎵 Recently played', recent.length),
+      if (recent.isEmpty) _empty('Nothing played yet (songs count from Delos 2.8.54 on).') else _row(widget.app, recent, when: true, square: true),
+      if (songs.isNotEmpty) ...[
+        _head('🏆 Top of $month', 0),
+        if ((top['artists'] as List? ?? const []).isNotEmpty) ...[
+          const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 6), child: Text('Artists', style: dim)),
+          _row(widget.app, top['artists'] as List, square: true),
+        ],
+        if ((top['albums'] as List? ?? const []).isNotEmpty) ...[
+          const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 6), child: Text('Albums', style: dim)),
+          _row(widget.app, top['albums'] as List, square: true),
+        ],
+        const Padding(padding: EdgeInsets.fromLTRB(16, 4, 16, 2), child: Text('Songs', style: dim)),
+        for (var i = 0; i < songs.length; i++) _songTile(i, songs[i] as Map),
+      ],
+    ];
+  }
+
+  Widget _songTile(int i, Map c) {
+    final cover = '${c['cover'] ?? ''}';
+    final plays = (c['plays'] as num?)?.toInt() ?? 0;
+    return ListTile(
+      dense: true,
+      leading: SizedBox(
+        width: 74,
+        child: Row(children: [
+          SizedBox(width: 22, child: Text('${i + 1}', textAlign: TextAlign.right, style: const TextStyle(color: Color(0xFF8B95A5), fontWeight: FontWeight.w600))),
+          const SizedBox(width: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Container(
+              width: 40,
+              height: 40,
+              color: const Color(0xFF1D2430),
+              child: cover.isEmpty
+                  ? const Icon(Icons.music_note, size: 20, color: Color(0xFF8B95A5))
+                  : Image.network(widget.app.api.coverUrl(cover), fit: BoxFit.cover, headers: widget.app.api.authHeaders, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+            ),
+          ),
+        ]),
+      ),
+      title: Text('${c['title']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text('${c['sub'] ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis),
+      trailing: Text('$plays play${plays > 1 ? 's' : ''}', style: const TextStyle(fontSize: 12, color: Color(0xFF8B95A5))),
+      onTap: () => openCard(context, widget.app, c),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = this.p;
@@ -343,6 +424,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     else ...[
                       _head('▶ Watching now', (p['watching'] as List).length),
                       if ((p['watching'] as List).isEmpty) _empty('Nothing started.') else _row(widget.app, p['watching'] as List, when: true),
+                      ..._music(p),
                       _head('⭐ Watchlist', (p['watchlist'] as List).length),
                       if ((p['watchlist'] as List).isEmpty)
                         _empty(p['me'] == true ? 'Add films and series with ☆ Watchlist on their page.' : 'Empty.')

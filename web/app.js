@@ -1549,11 +1549,18 @@
     }
     // a card on a profile / the watchlist → its page
     function openCard(c) {
+      if (c.album != null && c.kind !== 'movie' && c.kind !== 'show') return (location.hash = `#/album/${encodeURIComponent(c.lib)}/${encodeURIComponent(c.album)}`);
       if (c.kind === 'show') location.hash = `#/show/${encodeURIComponent(c.lib)}/${encodeURIComponent(c.show)}`;
       else movieDetail(c.lib, c.movie ? String(c.movie) : c.path);
     }
-    const cardRow = (list, opts = {}) => list.map((c, i) => posterCard({ key: String(i), title: c.title, img: c.poster || '',
-      sub: [c.sub, opts.when && c.at ? ago(c.at) : ''].filter(Boolean).join(' · '), bar: c.pos ? progressBar({ pos: c.pos, duration: c.duration }) : '' })).join('');
+    const cardRow = (list, opts = {}) => list.map((c, i) => posterCard({ key: String(i), title: c.title, img: c.poster || coverUrl(c.cover),
+      square: c.album != null && c.kind !== 'movie' && c.kind !== 'show',
+      sub: [c.sub, c.plays ? `${c.plays} play${c.plays > 1 ? 's' : ''}` : '', opts.when && c.at ? ago(c.at) : ''].filter(Boolean).join(' · '),
+      bar: c.pos ? progressBar({ pos: c.pos, duration: c.duration }) : '' })).join('');
+    // this month's top songs: a numbered list (cover, title, artist, plays) — opens the album
+    const songList = (list) => `<div class="smkv-topsongs">${list.map((c, i) => `<a href="#/album/${encodeURIComponent(c.lib)}/${encodeURIComponent(c.album)}">
+      <b>${i + 1}</b>${c.cover ? `<img loading="lazy" src="${esc(coverUrl(c.cover))}" alt="">` : '<i>🎵</i>'}<span><span>${esc(c.title)}</span><small class="smkv-dim2">${esc(c.sub || '')}</small></span>
+      <small class="smkv-dim2">${c.plays} play${c.plays > 1 ? 's' : ''}</small></a>`).join('')}</div>`;
     function bindCardList(root, list) {
       root.querySelectorAll('.smkv-card').forEach((el) => el.onclick = () => openCard(list[+el.dataset.k]));
     }
@@ -1576,8 +1583,19 @@
       }
       const sec = (title, list, empty, opts) => `<h3 class="smkv-h">${title} <span class="smkv-dim2">${list.length || ''}</span></h3>` + (list.length
         ? `<div class="${opts && opts.grid ? 'smkv-grid' : 'smkv-row'}" data-sec="${title}">${cardRow(list, opts)}</div>` : `<div class="smkv-dim2">${empty}</div>`);
+      const tm = p.topMusic || {};
+      const monthName = tm.month ? new Date(tm.month + '-01T12:00').toLocaleDateString(undefined, { month: 'long' }) : 'this month';
+      const music = (p.nowPlaying ? sec('🎧 Listening now', [p.nowPlaying], '', {}) : '')
+        + sec('🎵 Recently played', p.listening || [], 'Nothing played yet (songs count from Delos 2.8.54 on).', { when: true })
+        + ((tm.songs || []).length ? `<h3 class="smkv-h">🏆 Top of ${esc(monthName)}</h3>
+            <div class="smkv-topmusic">
+              <div><h4 class="smkv-dim2">Artists</h4><div class="smkv-row" data-sec="top-artists">${cardRow(tm.artists || [])}</div></div>
+              <div><h4 class="smkv-dim2">Albums</h4><div class="smkv-row" data-sec="top-albums">${cardRow(tm.albums || [])}</div></div>
+              <div><h4 class="smkv-dim2">Songs</h4>${songList(tm.songs)}</div>
+            </div>` : '');
       view.innerHTML = head
         + sec('▶ Watching now', p.watching, p.me ? 'Nothing started.' : 'Nothing started.', { when: true })
+        + music
         + sec('⭐ Watchlist', p.watchlist, p.me ? 'Add films and series with ☆ Watchlist on their page.' : 'Empty.', {})
         + sec('✓ Watched', p.watched, 'Nothing watched to the end yet.', { grid: true, when: true })
         + (p.me ? `<div class="smkv-dim2" style="margin-top:18px">Everyone signed in to this server can see this page (titles in libraries they can't open are left out).
@@ -1588,7 +1606,8 @@
         $('#smkv-pavset').onclick = () => changeAvatar(again);
         const del = $('#smkv-pavdel'); if (del) del.onclick = () => removeAvatar(again);
       }
-      const lists = { '▶ Watching now': p.watching, '⭐ Watchlist': p.watchlist, '✓ Watched': p.watched };
+      const lists = { '▶ Watching now': p.watching, '⭐ Watchlist': p.watchlist, '✓ Watched': p.watched,
+        '🎧 Listening now': p.nowPlaying ? [p.nowPlaying] : [], '🎵 Recently played': p.listening || [], 'top-artists': tm.artists || [], 'top-albums': tm.albums || [] };
       view.querySelectorAll('[data-sec]').forEach((el) => bindCardList(el, lists[el.dataset.sec]));
       if (p.me) { WL.keys = new Set(p.watchlist.map((c) => wlKey(c))); renderNav(); }
     }
@@ -5042,6 +5061,14 @@ body.smkv-in-party:not(.smkv-party-min) #smkv-browse{padding-right:350px}
 @media (max-width:820px){#smkv-party{left:8px;right:8px;width:auto;top:auto;height:52vh}body.smkv-in-party.smkv-watching #smkv-watch,body.smkv-in-party #smkv-browse{padding-right:0}}
 .smkv-splitrow{display:flex;gap:8px;align-items:flex-start;padding:6px 0;cursor:pointer;line-height:1.4}
 .smkv-splitrow input{margin-top:3px}
+.smkv-topmusic{display:grid;gap:6px 22px}
+.smkv-topmusic h4{margin:6px 0 2px;font-weight:600;font-size:13px}
+.smkv-topsongs a{display:flex;align-items:center;gap:10px;padding:6px 4px;border-radius:8px;color:inherit;text-decoration:none}
+.smkv-topsongs a:hover{background:rgba(255,255,255,.05)}
+.smkv-topsongs b{width:18px;text-align:right;color:#8b95a5;font-weight:600}
+.smkv-topsongs img,.smkv-topsongs i{width:40px;height:40px;border-radius:6px;object-fit:cover;flex:none;display:grid;place-items:center;background:#1c2230;font-style:normal}
+.smkv-topsongs a>span{flex:1;min-width:0;display:flex;flex-direction:column}
+.smkv-topsongs a>span>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #smkv-selbar{position:sticky;bottom:12px;z-index:5;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#1a2030;border:1px solid #3b6fd6;border-radius:12px;padding:10px 14px;margin-top:16px;box-shadow:0 6px 24px rgba(0,0,0,.45)}
 #smkv-selbar span{flex:1;min-width:140px}
 #smkv-selbtn.on{background:#2a4a7a!important;border-color:#3b6fd6!important;color:#fff!important}
