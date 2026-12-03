@@ -220,7 +220,8 @@ class CastBridge extends ChangeNotifier {
     if (def < 0) def = 0;
     final idx = math.max(0, math.min(audio ?? def, tracks.isEmpty ? 0 : tracks.length - 1));
     final picked = tracks.isEmpty ? null : {'codec': tracks[idx].codec.toLowerCase(), 'ch': tracks[idx].channels, 'idx': idx};
-    final conv = o.kind != 'music' && (idx != def || host._bad(picked));
+    final all = [for (final t in tracks) (conv: host._badCodec(t.codec), ch: t.channels > 0 ? t.channels : 2)];
+    final conv = o.kind != 'music' && (idx != def || host._bad(picked) || all.any((t) => t.conv));
     final ch = tracks.isEmpty ? 2 : (tracks[idx].channels > 0 ? tracks[idx].channels : 2);
     final atServer = host._settings?.dlnaConvertAt == 'server' || host.ffmpegPath == null;
     final key = 'cast:$path#$idx';
@@ -249,7 +250,10 @@ class CastBridge extends ChangeNotifier {
       convert: conv,
       audioIndex: idx,
       audioChannels: ch,
-      serverConvert: conv && atServer ? (start) => api.tvStreamUrl(path, audio: idx, start: start) : null,
+      audioTracks: all,
+      serverConvert: conv && atServer
+          ? (start) => api.tvStreamUrl(path, audio: idx, start: start, bad: host._settings?.dlnaBadAudio ?? const ['dts', 'truehd'])
+          : null,
     );
     // keep only what some TV still plays
     final id = deviceId(r);

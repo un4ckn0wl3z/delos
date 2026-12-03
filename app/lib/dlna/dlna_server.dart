@@ -39,6 +39,7 @@ class DlnaEntry {
     this.serverConvert,
     this.audioIndex = 0,
     this.audioChannels = 2,
+    this.audioTracks = const [],
     this.headers = const {},
     this.origin = '',
   });
@@ -66,6 +67,10 @@ class DlnaEntry {
 
   /// Audio track to keep when converting, and its channel count.
   final int audioIndex, audioChannels;
+
+  /// Every audio track of the file (when known): converting sends them all, [audioIndex] first,
+  /// those the TV can't play ([conv]) as AC3 and the rest copied, so the TV's audio menu has them all.
+  final List<({bool conv, int ch})> audioTracks;
 
   /// Sent with requests to [url] / an http [poster].
   final Map<String, String> headers;
@@ -523,14 +528,31 @@ class DlnaServer {
   /// What ffmpeg on this machine reads for [e]: the server's URL, or this file via the loopback.
   String inputOf(DlnaEntry e) => e.remote ? e.url : 'http://127.0.0.1:$boundPort/r/${_fnv(e.key)}.${_ext(e.origin.isNotEmpty ? e.origin : e.file)}';
 
-  /// ffmpeg arguments that keep the video (and mkv subtitles) and turn the audio into AC3.
-  static List<String> convertArgs(DlnaEntry e, {required bool subs}) => [
-        '-map', '0:v:0', '-map', '0:a:${e.audioIndex}?',
-        if (subs) ...['-map', '0:s?', '-c:s', 'copy'] else '-sn',
-        '-c:v', 'copy',
-        '-c:a', 'ac3', '-ac', '${e.audioChannels.clamp(1, 6)}', '-b:a', e.audioChannels > 2 ? '640k' : '224k',
-        '-dn', '-avoid_negative_ts', 'make_zero', '-max_muxing_queue_size', '4096',
-      ];
+  /// ffmpeg arguments that keep the video (and mkv subtitles) and turn the audio into AC3: every
+  /// track when they're known (see [DlnaEntry.audioTracks]), else just the one.
+  static List<String> convertArgs(DlnaEntry e, {required bool subs}) {
+    final t = e.audioTracks;
+    final maps = <String>[], codecs = <String>[];
+    if (t.length > 1) {
+      final first = e.audioIndex.clamp(0, t.length - 1);
+      final order = [first, for (var i = 0; i < t.length; i++) if (i != first) i];
+      for (var o = 0; o < order.length; o++) {
+        final a = t[order[o]], ch = (a.ch > 0 ? a.ch : 2).clamp(1, 6);
+        maps.addAll(['-map', '0:a:${order[o]}']);
+        codecs.addAll(a.conv ? ['-c:a:$o', 'ac3', '-ac:a:$o', '$ch', '-b:a:$o', ch > 2 ? '640k' : '224k'] : ['-c:a:$o', 'copy']);
+        codecs.addAll(['-disposition:a:$o', o == 0 ? 'default' : '0']);
+      }
+    } else {
+      maps.addAll(['-map', '0:a:${e.audioIndex}?']);
+      codecs.addAll(['-c:a', 'ac3', '-ac', '${e.audioChannels.clamp(1, 6)}', '-b:a', e.audioChannels > 2 ? '640k' : '224k']);
+    }
+    return [
+      '-map', '0:v:0', ...maps,
+      if (subs) ...['-map', '0:s?', '-c:s', 'copy'] else '-sn',
+      '-c:v', 'copy', ...codecs,
+      '-dn', '-avoid_negative_ts', 'make_zero', '-max_muxing_queue_size', '4096',
+    ];
+  }
 
   /// Whether the source of [e] is Matroska (its subtitles can be copied as they are).
   static bool isMkv(DlnaEntry e) =>

@@ -221,11 +221,17 @@ class DlnaHost extends ChangeNotifier {
     });
   }
 
+  /// The default track (what the TV plays), and every track as [codec, channels] ('all').
   static Map<String, dynamic> _pick(List<Map> streams) {
-    if (streams.isEmpty) return {'codec': '', 'ch': 0, 'idx': 0};
+    if (streams.isEmpty) return {'codec': '', 'ch': 0, 'idx': 0, 'all': const []};
     var i = streams.indexWhere((s) => s['default'] == true);
     if (i < 0) i = 0;
-    return {'codec': '${streams[i]['codec'] ?? ''}'.toLowerCase(), 'ch': streams[i]['channels'] ?? 2, 'idx': i};
+    return {
+      'codec': '${streams[i]['codec'] ?? ''}'.toLowerCase(),
+      'ch': streams[i]['channels'] ?? 2,
+      'idx': i,
+      'all': [for (final s in streams) ['${s['codec'] ?? ''}'.toLowerCase(), (s['channels'] as num?)?.toInt() ?? 2]],
+    };
   }
 
   Future<Map<String, dynamic>?> _probeLocal(String file) async {
@@ -265,11 +271,13 @@ class DlnaHost extends ChangeNotifier {
       for (final it in items) {
         if (it.kind == 'music') continue;
         final sig = '${it.size}';
-        if (_probes['l:${it.id}']?['sig'] != sig) todo.add(('l:${it.id}', it.file, false));
+        // (no 'all': checked before every track was kept)
+        if (_probes['l:${it.id}']?['sig'] != sig || _probes['l:${it.id}']?['all'] == null) todo.add(('l:${it.id}', it.file, false));
       }
       for (final it in _online) {
         if (it.$2.kind == 'music') continue;
-        if (_probes['s:${it.$2.path}']?['sig'] != '${it.$2.size}') todo.add(('s:${it.$2.path}', it.$2.path, true));
+        final pr = _probes['s:${it.$2.path}'];
+        if (pr?['sig'] != '${it.$2.size}' || pr?['all'] == null) todo.add(('s:${it.$2.path}', it.$2.path, true));
       }
       for (var i = 0; i < todo.length && running; i += 2) {
         await Future.wait([
@@ -300,12 +308,31 @@ class DlnaHost extends ChangeNotifier {
     }
   }
 
-  /// The audio needs converting for the TV (and conversion is on).
-  bool _bad(Map<String, dynamic>? p) {
+  /// A codec the TV can't play (and conversion is on).
+  bool _badCodec(String c) {
     final s = _settings;
-    if (s == null || !s.dlnaFixAudio || p == null) return false;
-    final c = '${p['codec']}';
+    if (s == null || !s.dlnaFixAudio) return false;
+    c = c.toLowerCase();
     return s.dlnaBadAudio.any((b) => c == b || (b == 'truehd' && c == 'mlp') || (b == 'dts' && c == 'dca'));
+  }
+
+  /// The audio needs converting for the TV: any of its tracks is one it can't play (a TV hides
+  /// those from its audio menu — a Thai DTS track next to an English AC3 one just wasn't there).
+  bool _bad(Map<String, dynamic>? p) {
+    if (p == null) return false;
+    final all = p['all'];
+    if (all is List && all.isNotEmpty) return all.any((t) => t is List && t.isNotEmpty && _badCodec('${t[0]}'));
+    return _badCodec('${p['codec']}');
+  }
+
+  /// Every track of a checked file for [DlnaEntry.audioTracks]: which to convert, and channels.
+  List<({bool conv, int ch})> _tracks(Map<String, dynamic>? p) {
+    final all = p?['all'];
+    if (all is! List) return const [];
+    return [
+      for (final t in all)
+        if (t is List && t.length >= 2) (conv: _badCodec('${t[0]}'), ch: (t[1] as num?)?.toInt() ?? 2),
+    ];
   }
 
   /// Files that would be converted now (for the settings page).
@@ -460,8 +487,8 @@ class DlnaHost extends ChangeNotifier {
     final out = <DlnaEntry>[...cast.entries.values]; // what was sent to a TV with Play on…
     DlnaEntry withCopy(DlnaEntry e) {
       if (!useCopies || !e.convert) return e;
-      final c = _copies[e.key];
-      if (c == null || c['sig'] != '${e.size}' || !File('${c['file']}').existsSync()) return e;
+      if (!_copyOk(e)) return e;
+      final c = _copies[e.key]!;
       return DlnaEntry(
         key: e.key,
         file: '${c['file']}',
@@ -509,6 +536,7 @@ class DlnaHost extends ChangeNotifier {
         convert: conv,
         audioIndex: (p?['idx'] as num?)?.toInt() ?? 0,
         audioChannels: (p?['ch'] as num?)?.toInt() ?? 2,
+        audioTracks: _tracks(p),
       )));
     }
     final api = _api;
@@ -544,7 +572,8 @@ class DlnaHost extends ChangeNotifier {
           convert: conv,
           audioIndex: idx,
           audioChannels: (p?['ch'] as num?)?.toInt() ?? 2,
-          serverConvert: conv && atServer ? (start) => api.tvStreamUrl(o.path, audio: idx, start: start) : null,
+          audioTracks: _tracks(p),
+          serverConvert: conv && atServer ? (start) => api.tvStreamUrl(o.path, audio: idx, start: start, bad: s.dlnaBadAudio) : null,
         )));
       }
     }
@@ -584,13 +613,21 @@ class DlnaHost extends ChangeNotifier {
     return '${e.show.isNotEmpty ? '${e.show} · ' : ''}$c${e.episodeTitle.isNotEmpty ? ' · ${e.episodeTitle}' : ''}';
   }
 
+  /// [e] has a TV copy that's current: same file, and (2.8.49+) every audio track in it when the
+  /// file has several — older copies kept only one, so they're made again.
+  bool _copyOk(DlnaEntry e) {
+    final c = _copies[e.key];
+    if (c == null || c['sig'] != '${e.size}' || !File('${c['file']}').existsSync()) return false;
+    return e.audioTracks.length <= 1 || c['tracks'] == 'all';
+  }
+
   /// Files whose audio gets converted: (entry, has a TV copy, copy size).
   List<(DlnaEntry, bool, int)> get candidates {
     final out = <(DlnaEntry, bool, int)>[];
     for (final e in _build(useCopies: false)) {
       if (!e.convert) continue;
       final c = _copies[e.key];
-      final ok = c != null && c['sig'] == '${e.size}' && File('${c['file']}').existsSync();
+      final ok = _copyOk(e);
       out.add((e, ok, ok ? (c['size'] as num?)?.toInt() ?? 0 : 0));
     }
     out.sort((a, b) => labelOf(a.$1).toLowerCase().compareTo(labelOf(b.$1).toLowerCase()));
@@ -686,7 +723,7 @@ class DlnaHost extends ChangeNotifier {
         final code = await p.exitCode;
         if (code == 0 && !_copyCancel) {
           await part.rename(out);
-          _copies[key] = {'file': out, 'sig': '${e.size}', 'size': File(out).lengthSync()};
+          _copies[key] = {'file': out, 'sig': '${e.size}', 'size': File(out).lengthSync(), if (e.audioTracks.length > 1) 'tracks': 'all'};
           _saveCopies();
           srv.touch();
         } else {

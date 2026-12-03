@@ -310,7 +310,13 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 	} else {
 		args = append(args, "-map", "0:v:0")
 	}
-	if len(info.Audio) > 0 && audio >= 0 {
+	// aall=1 (TVs, with acodec=ac3): every audio track goes, the picked one first and default; those
+	// in abad (codecs the TV can't play) converted to AC3, the rest copied — so the TV's own audio
+	// menu lists them all, by language
+	allAudio := acodec == "ac3" && r.URL.Query().Get("aall") == "1" && len(info.Audio) > 1
+	if allAudio {
+		args = append(args, tvAudioArgs(info.Audio, audio, strings.Split(r.URL.Query().Get("abad"), ","))...)
+	} else if len(info.Audio) > 0 && audio >= 0 {
 		args = append(args, "-map", fmt.Sprintf("0:a:%d", audio))
 	}
 
@@ -336,7 +342,9 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 		args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", strconv.Itoa(crf),
 			"-profile:v", "high", "-g", "60")
 	}
-	if acodec == "ac3" {
+	if allAudio {
+		// set by tvAudioArgs
+	} else if acodec == "ac3" {
 		ch := 2
 		if audio >= 0 && audio < len(info.Audio) && info.Audio[audio].Channels > 0 {
 			ch = min(info.Audio[audio].Channels, 6)
@@ -548,4 +556,67 @@ func (c *ConnRegistry) List() []Conn {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+// tvAudioArgs maps every audio track of a file for a TV (matroska): [first] first and default,
+// tracks whose codec is in bad converted to AC3 (up to 5.1), the others copied, each with its
+// language and title (the stream drops the file's metadata).
+func tvAudioArgs(tracks []AudioInfo, first int, bad []string) []string {
+	if first < 0 || first >= len(tracks) {
+		first = 0
+	}
+	norm := func(c string) string {
+		c = strings.ToLower(strings.TrimSpace(c))
+		switch c {
+		case "dca":
+			return "dts"
+		case "mlp":
+			return "truehd"
+		}
+		return c
+	}
+	badSet := map[string]bool{}
+	for _, b := range bad {
+		if b = norm(b); b != "" {
+			badSet[b] = true
+		}
+	}
+	if len(badSet) == 0 {
+		badSet = map[string]bool{"dts": true, "truehd": true}
+	}
+	order := []int{first}
+	for i := range tracks {
+		if i != first {
+			order = append(order, i)
+		}
+	}
+	var args []string
+	for _, i := range order {
+		args = append(args, "-map", fmt.Sprintf("0:a:%d", i))
+	}
+	for o, i := range order {
+		t := tracks[i]
+		if badSet[norm(t.Codec)] {
+			ch := 2
+			if t.Channels > 0 {
+				ch = min(t.Channels, 6)
+			}
+			args = append(args, fmt.Sprintf("-c:a:%d", o), "ac3", fmt.Sprintf("-ac:a:%d", o), strconv.Itoa(ch),
+				fmt.Sprintf("-b:a:%d", o), map[bool]string{true: "640k", false: "224k"}[ch > 2])
+		} else {
+			args = append(args, fmt.Sprintf("-c:a:%d", o), "copy")
+		}
+		if t.Language != "" {
+			args = append(args, fmt.Sprintf("-metadata:s:a:%d", o), "language="+t.Language)
+		}
+		if t.Title != "" {
+			args = append(args, fmt.Sprintf("-metadata:s:a:%d", o), "title="+t.Title)
+		}
+		disp := "0"
+		if o == 0 {
+			disp = "default"
+		}
+		args = append(args, fmt.Sprintf("-disposition:a:%d", o), disp)
+	}
+	return args
 }

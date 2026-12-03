@@ -431,9 +431,12 @@ class Api {
   String rawUrl(String path) => _u('raw', {'path': path, 'token': settings.token ?? ''}).toString();
 
   /// For TVs (DLNA via this PC): video as it is, audio → AC3, Matroska with the subtitles, from [start].
-  String tvStreamUrl(String path, {required int audio, required double start}) => _u('stream', {
+  /// A TV's stream (DLNA): video copied, every audio track ([audio] first), those in [bad] as AC3.
+  String tvStreamUrl(String path, {required int audio, required double start, List<String> bad = const ['dts', 'truehd']}) => _u('stream', {
         'path': path,
         'audio': '$audio',
+        'aall': '1',
+        'abad': bad.join(','),
         'start': start.toStringAsFixed(3),
         'v': 'copy',
         'fmt': 'mkv',
