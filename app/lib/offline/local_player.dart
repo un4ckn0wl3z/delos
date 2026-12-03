@@ -195,13 +195,19 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
     }
     if (widget.settings?.stereoDownmix ?? true) await _mpv('audio-channels', 'stereo');
     await _enhance.attach();
+    _savedPos = it.pos;
     final start = widget.startOver ? 0.0 : it.pos;
     await _player.open(Media(it.file, start: start > 5 ? Duration(milliseconds: (start * 1000).round()) : null));
     if (start > 5 && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text('Resumed at ${fmtTime(start)}'),
-        action: SnackBarAction(label: 'Start over', onPressed: () => _player.seek(Duration.zero)),
+        action: SnackBarAction(label: 'Start over', onPressed: () async {
+          await _player.seek(Duration.zero);
+          _savePos(at: 0);
+        }),
       ));
+    } else if (widget.startOver) {
+      _savePos(at: 0);
     }
     NowWatching.set({
       'kind': 'video',
@@ -212,9 +218,25 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
     });
   }
 
-  void _savePos() {
-    final pos = _position, dur = _duration;
-    if (dur <= 0 || pos < 10) return;
+  /// The position saved for this file: Start over must clear it.
+  double _savedPos = 0;
+
+  void _savePos({double? at}) {
+    final pos = at ?? _position, dur = _duration;
+    if (pos < 10) {
+      // Start over ([at] 0): forget the old spot (here and on the server), or it resumes there again
+      if (at == null || _savedPos < 10) return;
+      _savedPos = 0;
+      OfflineStore.instance.setPos(it, 0, dur);
+      final from = it.isServer ? (widget.settings ?? widget.api?.settings)?.serverAt(it.server) : null;
+      if (from != null && from.loggedIn) {
+        final api = widget.api != null && widget.api!.settings.server == from.server ? widget.api! : Api(from);
+        api.saveProgress(it.serverPath, pos: 0, duration: dur).catchError((_) {});
+      }
+      return;
+    }
+    if (dur <= 0) return;
+    _savedPos = pos;
     OfflineStore.instance.setPos(it, pos, dur);
     // keep the server's "continue watching" in step for downloaded files
     // (the server it came from, whichever one is showing now)

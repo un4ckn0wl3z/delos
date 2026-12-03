@@ -353,8 +353,9 @@ export class WasmPlayer extends EventTarget {
           this._nodes.add(node);
           node.onended = () => this._nodes.delete(node);
           this._scheduledUntil = Math.max(this._scheduledUntil, timestamp + buffer.duration);
-          // stay ~1.5 s ahead of the clock (more in a background tab: timers are throttled there)
-          while (gen === this._gen && !this.paused && this._scheduledUntil - this._now() > (document.hidden ? 8 : 1.5)) {
+          // stay ~3 s ahead of the clock (more in a background tab: timers are throttled there) — room
+          // for a heavy decoder (DTS-HD MA, TrueHD in WebAssembly) or a slow read to catch up
+          while (gen === this._gen && !this.paused && this._scheduledUntil - this._now() > (document.hidden ? 8 : 3)) {
             await new Promise((r) => setTimeout(r, 100));
           }
         }

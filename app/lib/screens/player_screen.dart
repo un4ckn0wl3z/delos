@@ -452,6 +452,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
       _transcode = s.quality == 'transcode';
       _maxh = s.maxh;
       var start = (prog['pos'] as num?)?.toDouble() ?? 0;
+      _savedPos = start; // what "continue watching" says now: Start over must clear it
       if (widget.startOver || start < 30 || start > info.duration - 120) start = 0;
       final partyStart = widget.startAt != null;
       if (partyStart) start = widget.startAt!.clamp(0.0, math.max(0.0, info.duration - 1)).toDouble();
@@ -476,11 +477,19 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
       });
       _saveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _saveProgress());
       if (start > 0 && mounted && !partyStart) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        final bar = _resumeBar = ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text('Resumed at ${fmtTime(start)}'),
-          action: SnackBarAction(label: 'Start over', onPressed: () => _seekTo(0)),
-          duration: const Duration(seconds: 5),
+          action: SnackBarAction(label: 'Start over', onPressed: () {
+            _seekTo(0);
+            _saveProgress(at: 0); // forget the old spot now, not 10 s later
+          }),
+          duration: const Duration(seconds: 6),
         ));
+        bar.closed.then((_) {
+          if (identical(_resumeBar, bar)) _resumeBar = null;
+        });
+      } else if (widget.startOver) {
+        _saveProgress(at: 0);
       }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -746,10 +755,24 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
 
   void _saveTracks() => api.saveProgress(path, audio: _audio, sub: _sub ?? -1);
 
-  void _saveProgress() {
+  /// The position "continue watching" has for this file (the server's, then what we saved).
+  double _savedPos = 0;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _resumeBar;
+
+  void _saveProgress({double? at}) {
     if (_info == null) return;
-    final p = _position;
-    if (p < 30) return;
+    final p = at ?? _position;
+    if (p < 30) {
+      // Start over ([at] 0): the old spot must go, or the next open resumes there again. Only
+      // then — right after opening, the position can read 0 before the resume seek lands.
+      if (at != null && _savedPos >= 30) {
+        _savedPos = 0;
+        api.saveProgress(path, pos: 0, duration: _duration, audio: _audio, sub: _sub ?? -1);
+        widget.onProgress?.call(0);
+      }
+      return;
+    }
+    _savedPos = p;
     api.saveProgress(path, pos: p, duration: _duration, audio: _audio, sub: _sub ?? -1);
     widget.onProgress?.call(p > _duration - 120 ? 0 : p);
     NowWatching.activity?['pos'] = p.round();
@@ -803,9 +826,10 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
 
   void _toast(String msg) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 2)));
+    final m = ScaffoldMessenger.of(context);
+    // the "Resumed at… · Start over" bar stays until it times out: a toast mustn't sweep it away
+    if (_resumeBar == null) m.hideCurrentSnackBar();
+    m.showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 2)));
   }
 
   void _onDoubleTap(double width) {

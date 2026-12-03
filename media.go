@@ -70,6 +70,7 @@ type VideoInfo struct {
 type AudioInfo struct {
 	Index    int    `json:"index"` // audio-relative index (0:a:N)
 	Codec    string `json:"codec"`
+	Profile  string `json:"profile,omitempty"` // e.g. "DTS-HD MA" (lossless, heavy to decode), "DTS"
 	Channels int    `json:"channels"`
 	Layout   string `json:"layout"`
 	Language string `json:"language"`
@@ -139,7 +140,7 @@ func (m *Media) Probe(ctx context.Context, path string, st os.FileInfo) (*ProbeI
 				info.Video = &VideoInfo{Codec: s.CodecName, Profile: s.Profile, PixFmt: s.PixFmt, Width: s.Width, Height: s.Height}
 			}
 		case "audio":
-			info.Audio = append(info.Audio, AudioInfo{Index: ai, Codec: s.CodecName, Channels: s.Channels, Layout: s.Layout,
+			info.Audio = append(info.Audio, AudioInfo{Index: ai, Codec: s.CodecName, Profile: s.Profile, Channels: s.Channels, Layout: s.Layout,
 				Language: lang, Title: title, Default: s.Disposition["default"] == 1})
 			ai++
 		case "subtitle":

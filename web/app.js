@@ -3141,7 +3141,8 @@
     function trackLabel(t, i, kind) {
       const parts = [`${i + 1}.`, (t.language || 'und').toUpperCase()];
       if (t.title) parts.push(t.title);
-      if (kind === 'a') parts.push(`· ${t.codec} ${t.layout || (t.channels ? t.channels + 'ch' : '')}`.trim());
+      const codec = t.profile && /^DTS-HD|^DTS:X|^DTS-ES|^DTS 96/.test(t.profile) ? t.profile : t.codec; // "DTS-HD MA", not just "dts"
+      if (kind === 'a') parts.push(`· ${codec} ${t.layout || (t.channels ? t.channels + 'ch' : '')}`.trim());
       else parts.push(`· ${t.codec}${t.text || picKind(t) ? '' : ' (burn-in)'}`);
       if (t.forced) parts.push('[forced]');
       if (t.default) parts.push('★');
@@ -3227,10 +3228,11 @@
       // resume (a party says where instead)
       let start = 0;
       const pos = opts.fromStart ? 0 : ((server && server.pos) || lsGet('pos:' + f.path, 0));
+      if (opts.fromStart && ((server && server.pos) || lsGet('pos:' + f.path, 0))) forgetPos();
       if (opts.start != null) start = opts.start;
       else if (pos > 30 && pos < (info.duration || 0) - 120) {
         start = pos;
-        toast(`Resumed at ${fmtTime(pos)}`, 6000, { label: 'Start over', fn: () => playAt(0, true) });
+        toast(`Resumed at ${fmtTime(pos)}`, 6000, { label: 'Start over', fn: () => { forgetPos(); playAt(0, true); } });
       }
       playAt(start, opts.autoplay !== false);
       if (S.sub && S.sub.ass) loadAss();
@@ -3364,6 +3366,13 @@
       seek.style.setProperty('--p', pct + '%');
     }
 
+    // back at the start (Start over, or seeked there): "continue watching" forgets the old spot
+    function forgetPos() {
+      if (!S.file) return;
+      lsDel('pos:' + S.file.path);
+      setItemPos(S.file.path, 0);
+      pushProgress({ path: S.file.path, pos: 0, duration: (S.info && S.info.duration) || 0 });
+    }
     function savePos(force) {
       if (!S.file || !S.info) return;
       const now = Date.now();
@@ -3379,12 +3388,32 @@
     }
     window.addEventListener('pagehide', () => savePos(true));
 
+    // The in-browser engine keeps stalling mid-play (the device can't decode this audio — e.g. lossless
+    // DTS-HD MA / TrueHD in WebAssembly — or the file reads too slowly): carry on through the server.
+    const ENG = { calm: 0, stalls: [] };
+    function engStall() {
+      const now = performance.now();
+      if (now < ENG.calm || !S.file) return; // starting up / just seeked: normal
+      ENG.stalls = ENG.stalls.filter((x) => now - x < 60000).concat(now);
+      if (ENG.stalls.length < 3) return;
+      ENG.stalls = [];
+      const t = cur(), a = S.info && S.info.audio && S.info.audio[S.audio];
+      S.browserFail = 'too slow on this device';
+      S.engFile = null;
+      toast(`In-browser playback keeps pausing${a ? ` (${(a.profile && a.codec === 'dts' ? a.profile : a.codec).toUpperCase()} ${a.channels || ''}ch audio)` : ''} — continuing through the server`, 7000);
+      playAt(t, true);
+    }
+
     function bindMedia(el) {
       const mine = (fn) => (e) => { if (media === el) fn(e); };
       el.addEventListener('timeupdate', mine(() => { updateTime(); savePos(false); }));
       el.addEventListener('play', mine(() => { ppBtn.textContent = '❚❚'; heartbeat(true); wake(true); }));
       el.addEventListener('pause', mine(() => { ppBtn.textContent = '▶'; savePos(true); showControls(); heartbeat(true); wake(false); }));
-      el.addEventListener('waiting', mine(() => spinner(true)));
+      el.addEventListener('waiting', mine(() => { spinner(true); if (el !== video) engStall(); }));
+      if (el !== video) {
+        el.addEventListener('play', mine(() => { ENG.calm = performance.now() + 5000; }));
+        el.addEventListener('seeked', mine(() => { ENG.calm = performance.now() + 5000; }));
+      }
       el.addEventListener('playing', mine(() => { spinner(false); S.errCount = 0; }));
       el.addEventListener('canplay', mine(() => spinner(false)));
       el.addEventListener('ended', mine(() => { wake(false); onEnded(); }));
@@ -3478,6 +3507,38 @@
     vol.addEventListener('input', () => { setVolume(+vol.value); setMuted(false); });
     $('#smkv-mute').onclick = () => setMuted(!video.muted);
 
+    // ---- Fill screen (crop): each picture surface (<video>, the engine's canvas, the Enhance canvas)
+    // is made bigger than the player — by just enough that its letterboxed picture covers it — and
+    // the player clips the rest. Canvases render at that size, so nothing is stretched.
+    const FILL = { on: !!lsGet('fill', false) };
+    const fillBox = $('#smkv-fill');
+    fillBox.checked = FILL.on;
+    function fillApply() {
+      player.classList.toggle('fill', FILL.on);
+      const st = player.style;
+      const r = player.getBoundingClientRect();
+      let vw = 0, vh = 0;
+      if (media === video && video.videoWidth) { vw = video.videoWidth; vh = video.videoHeight; }
+      else if (S.info && S.info.video) { vw = S.info.video.width; vh = S.info.video.height; }
+      if (!FILL.on || !vw || !vh || !r.width || !r.height) {
+        for (const k of ['--fw', '--fh', '--fx', '--fy']) st.removeProperty(k);
+        return;
+      }
+      const a = vw / vh, p = r.width / r.height, k = Math.max(a / p, p / a);
+      const w = r.width * k, h = r.height * k;
+      st.setProperty('--fw', w + 'px'); st.setProperty('--fh', h + 'px');
+      st.setProperty('--fx', (r.width - w) / 2 + 'px'); st.setProperty('--fy', (r.height - h) / 2 + 'px');
+    }
+    function fillSet(on) {
+      FILL.on = !!on; fillBox.checked = FILL.on; lsSet('fill', FILL.on);
+      fillApply();
+    }
+    fillBox.onchange = () => fillSet(fillBox.checked);
+    new ResizeObserver(fillApply).observe(player);
+    video.addEventListener('loadedmetadata', fillApply);
+    video.addEventListener('playing', fillApply);
+    canvas.addEventListener('smkv-fill', fillApply);
+
     const toggleFs = () => (document.fullscreenElement ? document.exitFullscreen() : player.requestFullscreen()).catch?.(() => {});
     $('#smkv-fs').onclick = toggleFs;
     video.addEventListener('click', togglePlay);
@@ -3553,6 +3614,7 @@
         ArrowUp: () => setVolume(Math.min(1, video.volume + 0.05)),
         ArrowDown: () => setVolume(Math.max(0, video.volume - 0.05)),
         f: toggleFs, m: () => $('#smkv-mute').click(),
+        w: () => { fillSet(!FILL.on); toast(FILL.on ? 'Fill screen (crop)' : 'Whole picture', 1200); },
         z: () => $('#smkv-sd-minus').click(), x: () => $('#smkv-sd-plus').click(),
         '[': () => { $('#smkv-ss-minus').click(); toast('Subtitle size ' + S.subSize + '%', 1000); },
         ']': () => { $('#smkv-ss-plus').click(); toast('Subtitle size ' + S.subSize + '%', 1000); },
@@ -4993,6 +5055,7 @@
         <option value="off">Off</option><option value="light">Anime · light</option><option value="balanced">Anime · balanced</option><option value="quality">Anime · quality</option>
       </select></label>
       <label id="smkv-smol" hidden title="Draws at your screen's refresh, blending the two frames at each change: pans lose the 24 fps judder on a 60 Hz screen. Not new frames; the picture runs a frame behind. Uses the GPU (WebGPU); HDR shows as SDR."><input type="checkbox" id="smkv-smo"> Smooth motion</label>
+      <label title="Crop the picture to fill the screen — no black bars (w)"><input type="checkbox" id="smkv-fill"> Fill screen (crop)</label>
       <label title="Vivid: punchy colour and contrast, crisp, a cool white (like a TV's Vivid) · Cinema: calm, a warm white · Custom: your own">Picture <select id="smkv-pic">
         <option value="standard">Standard</option><option value="vivid">Vivid</option><option value="cinema">Cinema</option><option value="custom">Custom…</option>
       </select></label>
@@ -5003,7 +5066,7 @@
       <button class="smkv-btn2" id="smkv-picreset">Reset</button>
       <span class="smkv-dim2" id="smkv-picnote"></span>
     </div>
-    <div class="smkv-keys">Keys: space play · ←/→ ±10s · j/l ±30s · a audio · c subs · z/x sub delay · [/] sub size · {/} sub position · f fullscreen · m mute · Esc back</div>
+    <div class="smkv-keys">Keys: space play · ←/→ ±10s · j/l ±30s · a audio · c subs · z/x sub delay · [/] sub size · {/} sub position · f fullscreen · w fill screen · m mute · Esc back</div>
   </section>
 </div>
 <div id="smkv-abar">
@@ -5586,6 +5649,7 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 #smkv-player.engine #smkv-canvas{display:block}
 #smkv-enhcv{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;background:#000}
 #smkv-player video,#smkv-canvas{filter:var(--smkv-picf,none)}
+#smkv-player.fill #smkv-video,#smkv-player.fill #smkv-canvas,#smkv-player.fill #smkv-enhcv{position:absolute;inset:auto;left:var(--fx,0);top:var(--fy,0);width:var(--fw,100%);height:var(--fh,100%)}
 .smkv-picc{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;margin-top:12px}
 .smkv-picc label{display:flex;align-items:center;gap:8px}
 .smkv-picc input[type=range]{width:130px}
