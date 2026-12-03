@@ -628,7 +628,7 @@ class DlnaHost extends ChangeNotifier {
       if (!e.convert) continue;
       final c = _copies[e.key];
       final ok = _copyOk(e);
-      out.add((e, ok, ok ? (c['size'] as num?)?.toInt() ?? 0 : 0));
+      out.add((e, ok, ok ? (c?['size'] as num?)?.toInt() ?? 0 : 0));
     }
     out.sort((a, b) => labelOf(a.$1).toLowerCase().compareTo(labelOf(b.$1).toLowerCase()));
     return out;
