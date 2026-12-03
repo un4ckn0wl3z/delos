@@ -13,6 +13,12 @@
   const lsSet = (k, v) => { try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch { /* full / private mode */ } };
   const lsDel = (k) => { try { localStorage.removeItem(LS + k); } catch { /* ignore */ } };
 
+  // installing as an app (PWA): the browser may say it can install before the UI exists — keep
+  // its prompt (and keep it from showing its own mini-infobar: ours comes at a better moment)
+  const PWA = { evt: null, changed: null };
+  addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); PWA.evt = e; if (PWA.changed) PWA.changed(); });
+  addEventListener('appinstalled', () => { PWA.evt = null; lsSet('pwaInstalled', 1); if (PWA.changed) PWA.changed(); });
+
   // ---------------------------------------------------------------- settings
   const DEFAULTS = { engine: 'auto', audioLang: '', subLang: '', maxh: 1080 };
   const getSettings = () => Object.assign({}, DEFAULTS, lsGet('settings', {}));
@@ -281,6 +287,69 @@
       if (m && libType(decodeURIComponent(m[1])) === 'music') return 'music';
       return 'videos';
     }
+    // ---- install as an app: Android browsers hand us a prompt (beforeinstallprompt, kept above);
+    // Safari on iPhone/iPad has none, so it gets the steps; in-app browsers (LINE, Facebook…) can't
+    // install at all. The nudge comes on phones only, after some use, at most once a month.
+    const isStandalone = () => matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone === true;
+    const UA = navigator.userAgent;
+    const isIOS = /iPad|iPhone|iPod/.test(UA) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const inAppBrowser = /FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger|Twitter|TikTok|; wv\)/i.test(UA);
+    const isPhone = () => matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820;
+    /** How this browser installs: 'prompt' | 'ios' | 'ios-other' (Chrome… on iOS: Safari only) | 'inapp' | 'menu' | '' (can't / done). */
+    function installWay() {
+      if (isStandalone() || !window.isSecureContext) return '';
+      if (PWA.evt) return 'prompt';
+      if (!isPhone()) return ''; // desktop browsers show their own install button in the address bar
+      if (inAppBrowser) return 'inapp';
+      if (isIOS) return /CriOS|FxiOS|EdgiOS|OPiOS/.test(UA) ? 'ios-other' : 'ios';
+      return /Firefox/.test(UA) ? 'menu' : ''; // Chrome & co. without a prompt: not installable yet (or already installed)
+    }
+    async function installApp() {
+      hideInstallBar();
+      const way = installWay();
+      if (way === 'prompt') {
+        const e = PWA.evt; PWA.evt = null;
+        try {
+          await e.prompt();
+          const r = await e.userChoice;
+          if (r && r.outcome === 'accepted') lsSet('pwaInstalled', 1);
+          else lsSet('pwaSnooze', Date.now() + 30 * 864e5);
+        } catch { /* the prompt can only be used once */ }
+        renderNav();
+        return;
+      }
+      const steps = {
+        ios: `<ol class="smkv-isteps"><li>Tap <b>Share</b> <span class="smkv-ishare">⎙</span> in Safari's toolbar (bottom of the screen; top on iPad)</li><li>Scroll down, tap <b>Add to Home Screen</b></li><li>Tap <b>Add</b> — Delos is on your home screen, and opens full screen</li></ol>`,
+        'ios-other': `<p>On iPhone and iPad only <b>Safari</b> can install web apps.</p><ol class="smkv-isteps"><li>Open <b>${esc(location.host)}</b> in Safari</li><li>Tap <b>Share</b> <span class="smkv-ishare">⎙</span>, then <b>Add to Home Screen</b></li></ol>`,
+        inapp: `<p>This is a browser inside another app, which can't install apps.</p><ol class="smkv-isteps"><li>Open the menu (<b>⋮</b> or <b>…</b>) and choose <b>Open in browser</b> (Chrome or Safari)</li><li>There, tap <b>Install</b> when Delos offers it — or use the browser's menu: <b>Add to Home screen</b></li></ol>`,
+        menu: `<ol class="smkv-isteps"><li>Open the browser menu (<b>⋮</b>)</li><li>Tap <b>Install</b> or <b>Add to Home screen</b></li></ol>`,
+      }[way];
+      if (!steps) return toast('Installing isn\'t available in this browser');
+      detailModal(`<h2>📲 Install Delos</h2><p class="smkv-dim2">Full screen like an app, on your home screen — no address bar.</p>${steps}
+        <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="smkv-primary" id="smkv-iok">OK</button></div>`,
+        (root, close) => { root.querySelector('#smkv-iok').onclick = close; });
+    }
+    function hideInstallBar() { const b = $('#smkv-inst'); if (b) b.remove(); }
+    /** The nudge: phones, not installed, not snoozed, not while a video plays. */
+    function installNudge() {
+      if (!isPhone() || $('#smkv-inst') || lsGet('pwaInstalled', 0) || Date.now() < +lsGet('pwaSnooze', 0)) return;
+      if (document.body.classList.contains('smkv-watching')) return; // the player is open
+      const way = installWay();
+      if (!way) return;
+      const bar = document.createElement('div');
+      bar.id = 'smkv-inst';
+      bar.innerHTML = `<img src="${esc(new URL('icon-192.png', BASE).href)}" alt="">
+        <div><b>Install Delos</b><span>${way === 'inapp' ? 'Open in Chrome or Safari to install it' : 'Full screen like an app, from your home screen'}</span></div>
+        <button class="smkv-primary" id="smkv-instgo">${way === 'prompt' ? 'Install' : 'How'}</button><button class="smkv-instx" aria-label="Not now">✕</button>`;
+      document.body.appendChild(bar);
+      bar.querySelector('#smkv-instgo').onclick = () => installApp();
+      bar.querySelector('.smkv-instx').onclick = () => { lsSet('pwaSnooze', Date.now() + 30 * 864e5); hideInstallBar(); };
+    }
+    // after some use: the third page, or closing the player
+    let installPages = 0;
+    window.addEventListener('hashchange', () => { if (++installPages === 3) setTimeout(installNudge, 1500); });
+    PWA.changed = () => { if (BR.me) renderNav(); if (isStandalone() || lsGet('pwaInstalled', 0)) hideInstallBar(); };
+
     function renderNav() {
       const cur = location.hash || '#/';
       const music = BR.mode === 'music';
@@ -326,7 +395,9 @@
       if (feat('requests') && BR.me) html += a('#/requests', '🙋 Requests', cur.startsWith('#/requests'), BR.rqOpen || '');
       if (canDownload()) html += a('#/downloads', '⬇ Downloads', cur.startsWith('#/downloads'));
       if (BR.me && BR.me.discordInvite) html += `<a href="${esc(BR.me.discordInvite)}" target="_blank" rel="noopener"${tip('💬 Join our Discord')}>${lbl('💬 Join our Discord')}</a>`;
+      if (installWay()) html += `<a href="#" class="smkv-installnav"${tip('📲 Install app')}>${lbl('📲 Install app')}</a>`;
       $('#smkv-nav').innerHTML = html;
+      const inst = $('#smkv-nav .smkv-installnav'); if (inst) inst.onclick = (e) => { e.preventDefault(); installApp(); };
       $('#smkv-nav').querySelectorAll('details.smkv-ngrp').forEach((d) => d.ontoggle = () => {
         if (matchMedia('(max-width:820px)').matches) return;
         const o = lsGet('navOpen', {}); o[d.dataset.o] = d.open; lsSet('navOpen', o);
@@ -2266,6 +2337,7 @@
 
     function closeVideo() {
       wake(false);
+      setTimeout(installNudge, 1200);
       savePos(true);
       stopServerStream();
       if (wp) { wp.pause(); wp.destroy(); wp = null; S.engFile = null; }
@@ -5069,6 +5141,15 @@ body.smkv-in-party:not(.smkv-party-min) #smkv-browse{padding-right:350px}
 .smkv-topsongs img,.smkv-topsongs i{width:40px;height:40px;border-radius:6px;object-fit:cover;flex:none;display:grid;place-items:center;background:#1c2230;font-style:normal}
 .smkv-topsongs a>span{flex:1;min-width:0;display:flex;flex-direction:column}
 .smkv-topsongs a>span>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#smkv-inst{position:fixed;left:10px;right:10px;bottom:calc(var(--mtabs, 0px) + 12px + env(safe-area-inset-bottom));z-index:38;display:flex;align-items:center;gap:10px;padding:10px 10px 10px 12px;border-radius:14px;background:#1d2430;border:1px solid #2c3546;box-shadow:0 10px 30px rgba(0,0,0,.45);animation:smkv-instin .25s ease-out}
+#smkv-inst img{width:40px;height:40px;border-radius:10px;flex:none}
+#smkv-inst>div{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.3}
+#smkv-inst>div span{font-size:12.5px;color:#8b95a5}
+#smkv-inst .smkv-primary{flex:none;padding:8px 14px}
+.smkv-instx{flex:none;background:none!important;border:0!important;color:#8b95a5;font-size:16px;padding:6px 8px!important}
+@keyframes smkv-instin{from{transform:translateY(20px);opacity:0}}
+.smkv-isteps{padding-left:20px;line-height:1.7}
+.smkv-ishare{display:inline-block;border:1px solid #556;border-radius:4px;padding:0 4px;font-size:12px}
 #smkv-selbar{position:sticky;bottom:12px;z-index:5;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#1a2030;border:1px solid #3b6fd6;border-radius:12px;padding:10px 14px;margin-top:16px;box-shadow:0 6px 24px rgba(0,0,0,.45)}
 #smkv-selbar span{flex:1;min-width:140px}
 #smkv-selbtn.on{background:#2a4a7a!important;border-color:#3b6fd6!important;color:#fff!important}
