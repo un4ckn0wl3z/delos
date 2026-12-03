@@ -209,6 +209,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onChanged: (v) => setState(() => s.smoothMotion = v),
           ),
           ListTile(
+            title: const Text('Picture look'),
+            subtitle: Text(picHint(picModes.contains(s.picture) ? s.picture : 'standard')),
+            trailing: DropdownButton<String>(
+              value: picModes.contains(s.picture) ? s.picture : 'standard',
+              underline: const SizedBox.shrink(),
+              items: [for (final m in picModes) DropdownMenuItem(value: m, child: Text(picLabel(m)))],
+              onChanged: (v) => setState(() => s.picture = v ?? 'standard'),
+            ),
+          ),
+          if (s.picture == 'custom')
+            PictureSliders(
+              value: s.pictureCustom,
+              onChanged: (v) => setState(() => s.pictureCustom = v),
+            ),
+          ListTile(
             title: const Text('Streaming buffer'),
             subtitle: Text(s.bufferMode == 'auto'
                 ? 'Auto — about 2 minutes of the file, kept in memory (more for 4K, less for small files)'

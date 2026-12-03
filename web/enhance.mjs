@@ -8,10 +8,25 @@
 //   (mpv's interpolation with tscale=oversample). 24 fps on a 60 Hz screen loses its 3:2 judder.
 //   It needs the next frame before it's due, so the picture runs one frame (~40 ms) behind.
 //
+// * Picture: brightness, contrast, saturation, sharpness and colour temperature (Standard, Vivid,
+//   Cinema or Custom) — the same formula as the apps' mpv shader (app/lib/enhance.dart).
+//
 // Frames come from the <video> (server stream) or from the in-browser engine's decoded frames and
 // are drawn letterboxed onto a canvas over the picture.
 
 export const supported = () => typeof navigator !== 'undefined' && !!navigator.gpu;
+
+/**
+ * Picture settings → the shader's numbers. p: {b: brightness -50..50, c: contrast -50..50,
+ * s: saturation -100..100, sh: sharpness 0..100, t: temperature -50 (warm)..50 (cool)}.
+ * Keep in step with picShader() in app/lib/enhance.dart.
+ */
+export function picUniform(p) {
+  const t = (p.t || 0) / 50;
+  const gain = t >= 0 ? [1 - 0.10 * t, 1 - 0.02 * t, 1 + 0.08 * t] : [1 - 0.08 * t, 1, 1 + 0.12 * t];
+  return [(p.b || 0) / 250, 1 + (p.c || 0) / 100, 1 + (p.s || 0) / 100, (p.sh || 0) / 100, ...gain];
+}
+export const picIsStandard = (p) => !p || ['b', 'c', 's', 'sh', 't'].every((k) => !p[k]);
 
 // light: restore + 2× (M networks) · balanced: stronger restore (VL) + 2× (M) · quality: VL both, and a
 // second 2× when the screen is much bigger than the video · off: none (smooth motion only)
@@ -32,6 +47,18 @@ function buildChain(A, mode, device, input, native, target) {
   return out;
 }
 
+// the picture adjustment, on a colour and the blur around it (for sharpening)
+// u.a = brightness, contrast, saturation, sharpness · u.b = red, green, blue gain, blend weight
+const PIC = `
+struct U { a: vec4f, b: vec4f };
+fn pic(c: vec3f, blur: vec3f, u: U) -> vec3f {
+  var x = c + u.a.w * (c - blur);
+  x = x * u.b.xyz;
+  x = (x - vec3f(0.5)) * u.a.y + vec3f(0.5 + u.a.x);
+  let l = dot(x, vec3f(0.2126, 0.7152, 0.0722));
+  x = mix(vec3f(l), x, u.a.z);
+  return clamp(x, vec3f(0.0), vec3f(1.0));
+}`;
 const VS = `
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> V {
@@ -41,21 +68,37 @@ struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
   o.uv = vec2f((p[i].x + 1.0) * 0.5, 1.0 - (p[i].y + 1.0) * 0.5);
   return o;
 }`;
-// one texture, as is (to the canvas, or into the frame history)
-const DRAW_WGSL = VS + `
+// one texture, as is (into the frame history)
+const COPY_WGSL = VS + `
 @group(0) @binding(0) var tex: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
 @fragment fn fs(v: V) -> @location(0) vec4f {
   return vec4f(textureSample(tex, smp, v.uv).rgb, 1.0);
 }`;
-// two frames of the history, mixed: a = the one on screen, b = the next, w = b's share
-const BLEND_WGSL = VS + `
+// one texture to the canvas, with the picture adjustment
+const DRAW_WGSL = VS + PIC + `
+@group(0) @binding(0) var tex: texture_2d<f32>;
+@group(0) @binding(1) var smp: sampler;
+@group(0) @binding(2) var<uniform> u: U;
+fn at(p: vec2f) -> vec3f { return textureSample(tex, smp, p).rgb; }
+@fragment fn fs(v: V) -> @location(0) vec4f {
+  let d = 1.0 / vec2f(textureDimensions(tex));
+  let c = at(v.uv);
+  let blur = (at(v.uv + vec2f(d.x, 0.0)) + at(v.uv - vec2f(d.x, 0.0)) + at(v.uv + vec2f(0.0, d.y)) + at(v.uv - vec2f(0.0, d.y))) * 0.25;
+  return vec4f(pic(c, blur, u), 1.0);
+}`;
+// two frames of the history mixed (a = the one on screen, b = the next, u.b.w = b's share), then the picture
+const BLEND_WGSL = VS + PIC + `
 @group(0) @binding(0) var ta: texture_2d<f32>;
 @group(0) @binding(1) var tb: texture_2d<f32>;
 @group(0) @binding(2) var smp: sampler;
-@group(0) @binding(3) var<uniform> w: vec4f;
+@group(0) @binding(3) var<uniform> u: U;
+fn at(p: vec2f) -> vec3f { return mix(textureSample(ta, smp, p).rgb, textureSample(tb, smp, p).rgb, u.b.w); }
 @fragment fn fs(v: V) -> @location(0) vec4f {
-  return vec4f(mix(textureSample(ta, smp, v.uv).rgb, textureSample(tb, smp, v.uv).rgb, w.x), 1.0);
+  let d = 1.0 / vec2f(textureDimensions(ta));
+  let c = at(v.uv);
+  let blur = (at(v.uv + vec2f(d.x, 0.0)) + at(v.uv - vec2f(d.x, 0.0)) + at(v.uv + vec2f(0.0, d.y)) + at(v.uv - vec2f(0.0, d.y))) * 0.25;
+  return vec4f(pic(c, blur, u), 1.0);
 }`;
 const HIST = 4; // frames kept for smooth motion
 
@@ -66,6 +109,7 @@ export class Enhancer {
     this.base = base;
     this.mode = 'off'; // Anime4K level
     this.smooth = false;
+    this.pic = null; // picture settings (null / all 0: as it is)
     this._key = '';
     this.busy = false; // a frame is still on the GPU: new ones are skipped, never queued
     this.ms = 0; // how long a frame takes on the GPU (smoothed)
@@ -75,7 +119,7 @@ export class Enhancer {
     this._interval = 1000 / 24; // the video's frame interval, measured from frames' times
   }
 
-  get active() { return this.mode !== 'off' || this.smooth; }
+  get active() { return this.mode !== 'off' || this.smooth || !picIsStandard(this.pic); }
 
   async init() {
     if (this.device) return;
@@ -99,10 +143,10 @@ export class Enhancer {
       });
     };
     this.drawPipe = pipe(DRAW_WGSL, this.format);
-    this.histPipe = pipe(DRAW_WGSL, 'rgba16float');
+    this.histPipe = pipe(COPY_WGSL, 'rgba16float');
     this.blendPipe = pipe(BLEND_WGSL, this.format);
     this.sampler = d.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-    this._w = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this._u = d.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   }
 
   setMode(mode) {
@@ -113,6 +157,17 @@ export class Enhancer {
   setSmooth(on) {
     this.smooth = !!on;
     this._key = '';
+  }
+
+  /** Picture settings ({b, c, s, sh, t}); takes effect from the next draw. */
+  setPicture(p) {
+    this.pic = picIsStandard(p) ? null : { ...p };
+    this._shown = '';
+  }
+
+  _writeU(w) {
+    const v = picUniform(this.pic || {});
+    this.device.queue.writeBuffer(this._u, 0, new Float32Array([v[0], v[1], v[2], v[3], v[4], v[5], v[6], w || 0]));
   }
 
   _fit() {
@@ -140,11 +195,12 @@ export class Enhancer {
     });
     this.chain = buildChain(this.A, this.mode, d, this._in, { width: vw, height: vh }, { width: bw, height: bh });
     const out = this.chain.length ? this.chain.at(-1).getOutputTexture() : this._in;
-    const bind = (pipeline, tex) => d.createBindGroup({
+    const bind = (pipeline, tex, withU) => d.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: this.sampler }],
+      entries: [{ binding: 0, resource: tex.createView() }, { binding: 1, resource: this.sampler },
+        ...(withU ? [{ binding: 2, resource: { buffer: this._u } }] : [])],
     });
-    this._bind = bind(this.drawPipe, out); // straight to the canvas
+    this._bind = bind(this.drawPipe, out, true); // straight to the canvas
     this._hist = [];
     this._frames = [];
     this._shown = '';
@@ -155,7 +211,7 @@ export class Enhancer {
           usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
         }));
       }
-      this._histBind = bind(this.histPipe, out); // the processed frame, into a history slot
+      this._histBind = bind(this.histPipe, out, false); // the processed frame, into a history slot
     }
   }
 
@@ -208,6 +264,7 @@ export class Enhancer {
       if (last && t <= last.t) this._frames = []; // a seek, or a new file: times start over
       this._frames.push({ i: slot, t });
     } else {
+      this._writeU(0);
       const pass = enc.beginRenderPass({
         colorAttachments: [{ view: this.ctx.getCurrentTexture().createView(), clearValue: [0, 0, 0, 1], loadOp: 'clear', storeOp: 'store' }],
       });
@@ -256,18 +313,18 @@ export class Enhancer {
     if (b && b.t < hi) w = Math.min(1, Math.max(0, (hi - b.t) / P));
     // frames before `a` aren't needed any more
     if (k > 0) f.splice(0, k);
-    const shown = `${a.i}|${b && w > 0 ? b.i : -1}|${w.toFixed(3)}`;
+    const shown = `${a.i}|${b && w > 0 ? b.i : -1}|${w.toFixed(3)}|${JSON.stringify(this.pic)}`;
     if (shown === this._shown) return true; // the same picture as the last refresh (paused, or between changes)
     this._shown = shown;
     const { bx, by, bw, bh } = this._box(vw, vh);
-    d.queue.writeBuffer(this._w, 0, new Float32Array([w, 0, 0, 0]));
+    this._writeU(w);
     const bind = d.createBindGroup({
       layout: this.blendPipe.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: this._hist[a.i].createView() },
         { binding: 1, resource: this._hist[b && w > 0 ? b.i : a.i].createView() },
         { binding: 2, resource: this.sampler },
-        { binding: 3, resource: { buffer: this._w } },
+        { binding: 3, resource: { buffer: this._u } },
       ],
     });
     const enc = d.createCommandEncoder();

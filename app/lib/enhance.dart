@@ -19,6 +19,9 @@ import 'settings.dart';
 ///   App; on other cards it's an ordinary scale).
 /// * Smooth motion — mpv's interpolation: frames are blended to the screen's refresh rate, so pans
 ///   don't judder. It makes no new frames (that's frame generation, which this isn't).
+/// * Picture — brightness, contrast, colour, sharpness and colour temperature (Standard, Vivid,
+///   Cinema or Custom): a small shader on mpv's output, the same formula as the web player
+///   (web/enhance.mjs picUniform).
 
 /// The modes this device can offer, in menu order.
 List<String> enhanceModes() => ['off', 'light', 'balanced', 'quality', if (Platform.isWindows) 'vsr'];
@@ -60,6 +63,91 @@ Future<String> _shaderDir(List<String> names) async {
   return dir.path;
 }
 
+// ---------------------------------------------------------------- picture
+
+/// The picture adjustments, in menu order: key, label, lowest, highest.
+const picKnobs = <(String, String, int, int)>[
+  ('b', 'Brightness', -50, 50),
+  ('c', 'Contrast', -50, 50),
+  ('s', 'Colour', -100, 100),
+  ('sh', 'Sharpness', 0, 100),
+  ('t', 'Temperature', -50, 50),
+];
+
+/// The looks. Keep in step with PIC_PRESETS in web/app.js.
+const picPresets = <String, Map<String, int>>{
+  'standard': {'b': 0, 'c': 0, 's': 0, 'sh': 0, 't': 0},
+  'vivid': {'b': 4, 'c': 15, 's': 35, 'sh': 50, 't': 25}, // like a TV's Vivid: punchy, crisp, a cool white
+  'cinema': {'b': -2, 'c': 5, 's': 0, 'sh': 0, 't': -20}, // calm, a warm white
+};
+const picModes = ['standard', 'vivid', 'cinema', 'custom'];
+
+String picLabel(String m) => switch (m) {
+      'vivid' => 'Vivid',
+      'cinema' => 'Cinema',
+      'custom' => 'Custom',
+      _ => 'Standard',
+    };
+
+String picHint(String m) => switch (m) {
+      'vivid' => 'Punchy colour and contrast, crisp, a cool white — like a TV\'s Vivid mode.',
+      'cinema' => 'Calm, with a warm white.',
+      'custom' => 'Your own brightness, contrast, colour, sharpness and temperature.',
+      _ => 'The picture as it is.',
+    };
+
+bool picPlain(Map<String, int> p) => picKnobs.every((k) => (p[k.$1] ?? 0) == 0);
+
+/// Settings → the shader's numbers: brightness, contrast, saturation, sharpness, red/green/blue gain.
+/// The same as picUniform in web/enhance.mjs.
+@visibleForTesting
+List<double> picUniform(Map<String, int> p) {
+  final t = (p['t'] ?? 0) / 50;
+  final gain = t >= 0 ? [1 - 0.10 * t, 1 - 0.02 * t, 1 + 0.08 * t] : [1 - 0.08 * t, 1.0, 1 + 0.12 * t];
+  return [(p['b'] ?? 0) / 250, 1 + (p['c'] ?? 0) / 100, 1 + (p['s'] ?? 0) / 100, (p['sh'] ?? 0) / 100, ...gain];
+}
+
+/// The mpv user shader for a look (on the final picture, in the screen's colours).
+@visibleForTesting
+String picShader(Map<String, int> p) {
+  final u = picUniform(p).map((v) => v.toStringAsFixed(5)).toList();
+  return '''//!HOOK OUTPUT
+//!BIND HOOKED
+//!DESC Delos picture
+vec4 hook() {
+    vec4 o = HOOKED_texOff(vec2(0.0, 0.0));
+    vec3 c = o.rgb;
+    vec3 blur = (HOOKED_texOff(vec2(1.0, 0.0)).rgb + HOOKED_texOff(vec2(-1.0, 0.0)).rgb +
+                 HOOKED_texOff(vec2(0.0, 1.0)).rgb + HOOKED_texOff(vec2(0.0, -1.0)).rgb) * 0.25;
+    vec3 x = c + ${u[3]} * (c - blur);
+    x = x * vec3(${u[4]}, ${u[5]}, ${u[6]});
+    x = (x - vec3(0.5)) * ${u[1]} + vec3(0.5 + ${u[0]});
+    float l = dot(x, vec3(0.2126, 0.7152, 0.0722));
+    x = mix(vec3(l), x, ${u[2]});
+    return vec4(clamp(x, 0.0, 1.0), o.a);
+}
+''';
+}
+
+/// Writes the shader for [p] (one file per look; older ones removed) and returns its path.
+Future<String> _picFile(Map<String, int> p) async {
+  final dir = Directory('${(await getApplicationSupportDirectory()).path}${Platform.pathSeparator}picture');
+  if (!dir.existsSync()) dir.createSync(recursive: true);
+  final name = 'delos-picture_${[for (final k in picKnobs) p[k.$1] ?? 0].join('_')}.glsl';
+  final f = File('${dir.path}${Platform.pathSeparator}$name');
+  if (!f.existsSync()) {
+    for (final old in dir.listSync()) {
+      if (old is File && old.path.endsWith('.glsl')) {
+        try {
+          old.deleteSync();
+        } catch (_) {}
+      }
+    }
+    await f.writeAsString(picShader(p), flush: true);
+  }
+  return f.path;
+}
+
 /// How much RTX VSR should scale a picture [videoH] tall to fill a screen [screenH] tall.
 @visibleForTesting
 double vsrScale(int videoH, double screenH) {
@@ -86,6 +174,18 @@ class Enhancer {
 
   bool get smooth => settings?.smoothMotion ?? false;
 
+  String get picMode {
+    final m = settings?.picture ?? 'standard';
+    return picModes.contains(m) ? m : 'standard';
+  }
+
+  /// The look in effect now.
+  Map<String, int> get pic {
+    final m = picMode;
+    if (m != 'custom') return picPresets[m]!;
+    return {...picPresets['standard']!, ...?settings?.pictureCustom};
+  }
+
   /// Start following the player; applies the settings now.
   Future<void> attach() async {
     _sub ??= player.stream.height.listen((h) {
@@ -96,9 +196,11 @@ class Enhancer {
     await apply();
   }
 
-  Future<void> set({String? mode, bool? smooth}) async {
+  Future<void> set({String? mode, bool? smooth, String? picture, Map<String, int>? custom}) async {
     if (mode != null) settings?.enhance = mode;
     if (smooth != null) settings?.smoothMotion = smooth;
+    if (picture != null) settings?.picture = picture;
+    if (custom != null) settings?.pictureCustom = custom;
     await apply();
   }
 
@@ -119,19 +221,27 @@ class Enhancer {
     if (p is! NativePlayer) return;
     final m = mode;
 
-    // Anime4K
+    // Anime4K, then the picture look
+    final shaders = <String>[];
     final chain = anime4kChains[m];
     if (chain != null) {
       try {
         final dir = await _shaderDir(chain);
-        final sep = Platform.isWindows ? ';' : ':'; // mpv's path-list separator
-        await _mpv('glsl-shaders', chain.map((n) => '$dir${Platform.pathSeparator}Anime4K_$n.glsl').join(sep));
+        shaders.addAll(chain.map((n) => '$dir${Platform.pathSeparator}Anime4K_$n.glsl'));
       } catch (e) {
         debugPrint('enhance: shaders: $e');
       }
-    } else {
-      await _mpv('glsl-shaders', '');
     }
+    final look = pic;
+    if (!picPlain(look)) {
+      try {
+        shaders.add(await _picFile(look));
+      } catch (e) {
+        debugPrint('enhance: picture: $e');
+      }
+    }
+    final sep = Platform.isWindows ? ';' : ':'; // mpv's path-list separator
+    await _mpv('glsl-shaders', shaders.join(sep));
 
     // RTX Video Super Resolution (d3d11vpp needs D3D11 frames: hardware decoding through d3d11va)
     if (m == 'vsr' && Platform.isWindows) {
@@ -210,5 +320,86 @@ List<Widget> enhanceTiles(BuildContext context, Enhancer e, StateSetter setSheet
         setSheet(() {});
       },
     ),
+    const Padding(
+      padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Text('Look', style: TextStyle(fontWeight: FontWeight.w600)),
+    ),
+    Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final m in picModes)
+          ChoiceChip(
+            label: Text(picLabel(m)),
+            selected: e.picMode == m,
+            onSelected: (_) async {
+              await e.set(picture: m);
+              setSheet(() {});
+            },
+          ),
+      ]),
+    ),
+    Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+      child: Text(picHint(e.picMode), style: const TextStyle(fontSize: 12.5, color: Color(0xFF8B95A5))),
+    ),
+    if (e.picMode == 'custom')
+      PictureSliders(
+        value: e.pic,
+        onChanged: (v) => e.set(custom: v),
+      ),
   ];
+}
+
+/// Sliders for the Custom look. [onChanged] fires when a slider is let go.
+class PictureSliders extends StatefulWidget {
+  const PictureSliders({super.key, required this.value, required this.onChanged});
+  final Map<String, int> value;
+  final ValueChanged<Map<String, int>> onChanged;
+
+  @override
+  State<PictureSliders> createState() => _PictureSlidersState();
+}
+
+class _PictureSlidersState extends State<PictureSliders> {
+  late Map<String, int> _v = {...picPresets['standard']!, ...widget.value};
+
+  void _done() => widget.onChanged({..._v});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+      child: Column(children: [
+        for (final (k, name, lo, hi) in picKnobs)
+          Row(children: [
+            SizedBox(width: 96, child: Text(name, style: const TextStyle(fontSize: 13))),
+            Expanded(
+              child: Slider(
+                value: (_v[k] ?? 0).clamp(lo, hi).toDouble(),
+                min: lo.toDouble(),
+                max: hi.toDouble(),
+                divisions: hi - lo,
+                onChanged: (x) => setState(() => _v[k] = x.round()),
+                onChangeEnd: (_) => _done(),
+              ),
+            ),
+            SizedBox(
+              width: 40,
+              child: Text((_v[k] ?? 0) > 0 ? '+${_v[k]}' : '${_v[k] ?? 0}',
+                  textAlign: TextAlign.right, style: const TextStyle(fontSize: 12.5, color: Color(0xFF8B95A5))),
+            ),
+          ]),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () {
+              setState(() => _v = {...picPresets['standard']!});
+              _done();
+            },
+            child: const Text('Reset'),
+          ),
+        ),
+      ]),
+    );
+  }
 }

@@ -166,6 +166,20 @@ class Settings {
   /// Blend frames to the screen's refresh rate (mpv interpolation) — smoother pans, no new frames.
   bool get smoothMotion => _p.getBool('smoothMotion') ?? false;
   set smoothMotion(bool v) => _p.setBool('smoothMotion', v);
+  /// Picture look: standard · vivid · cinema · custom (see picPresets in enhance.dart).
+  String get picture => _p.getString('picture') ?? 'standard';
+  set picture(String v) => _p.setString('picture', v);
+  /// The Custom look: {b, c, s, sh, t}.
+  Map<String, int> get pictureCustom {
+    try {
+      final m = jsonDecode(_p.getString('pictureCustom') ?? '{}') as Map;
+      return {for (final e in m.entries) '${e.key}': (e.value as num).round()};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  set pictureCustom(Map<String, int> v) => _p.setString('pictureCustom', jsonEncode(v));
 
   // ---------------------------------------------------------------- offline
   /// Use the app without a server (offline library only).

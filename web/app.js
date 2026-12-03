@@ -3889,13 +3889,60 @@
         try { enhDraw(vf, vf.displayWidth, vf.displayHeight); } finally { vf.close(); }
       }
     }
+    // ---- Picture: brightness, contrast, colour, sharpness, temperature — on the GPU canvas (the same
+    // formula as the apps); without WebGPU a CSS filter does the first three
+    const PIC_PRESETS = {
+      standard: { b: 0, c: 0, s: 0, sh: 0, t: 0 },
+      vivid: { b: 4, c: 15, s: 35, sh: 50, t: 25 }, // like a TV's Vivid: punchy colour and contrast, crisp, a cool white
+      cinema: { b: -2, c: 5, s: 0, sh: 0, t: -20 }, // calm, a warm white
+    };
+    const picSel = $('#smkv-pic'), picBox = $('#smkv-picc');
+    let picSaved = lsGet('picture', null) || { preset: 'standard', custom: { ...PIC_PRESETS.standard } };
+    if (!PIC_PRESETS[picSaved.preset] && picSaved.preset !== 'custom') picSaved.preset = 'standard';
+    picSel.value = picSaved.preset;
+    const picNow = () => picSaved.preset === 'custom' ? { ...PIC_PRESETS.standard, ...picSaved.custom } : PIC_PRESETS[picSaved.preset];
+    const picPlain = (p) => ['b', 'c', 's', 'sh', 't'].every((k) => !p[k]);
+    let gpuFailed = false; // WebGPU is there but gave no adapter / failed: the CSS filter instead
+    const gpuOk = () => !gpuFailed && !!(window.isSecureContext && navigator.gpu);
+    function picCss() { // no WebGPU (or it failed): brightness, contrast and colour as a CSS filter
+      const p = picNow();
+      const f = !enhOn && !picPlain(p) ? `brightness(${(1 + p.b / 125).toFixed(3)}) contrast(${(1 + p.c / 100).toFixed(3)}) saturate(${(1 + p.s / 100).toFixed(3)})` : '';
+      player.style.setProperty('--smkv-picf', f || 'none');
+      $('#smkv-picnote').textContent = !gpuOk() && (p.sh || p.t) ? "Sharpness and temperature need WebGPU, which this browser doesn't have." : '';
+    }
+    function picShow() {
+      picBox.hidden = picSaved.preset !== 'custom';
+      const p = picNow();
+      picBox.querySelectorAll('input[type=range]').forEach((i) => { i.value = p[i.dataset.k]; });
+      picBox.querySelectorAll('output').forEach((o) => { const v = p[o.dataset.o]; o.textContent = v > 0 ? '+' + v : String(v); });
+    }
+    let picRaf = 0;
+    function picApply() {
+      lsSet('picture', picSaved);
+      picShow();
+      if (picRaf) return;
+      picRaf = requestAnimationFrame(async () => {
+        picRaf = 0;
+        const want = !picPlain(picNow());
+        if (gpuOk() && (want || enhOn)) await enhApply(); else picCss();
+      });
+    }
+    picSel.onchange = () => { picSaved.preset = picSel.value; picApply(); };
+    picBox.querySelectorAll('input[type=range]').forEach((i) => i.oninput = () => {
+      picSaved.custom = { ...picNow(), [i.dataset.k]: +i.value };
+      picApply();
+    });
+    $('#smkv-picreset').onclick = () => { picSaved.custom = { ...PIC_PRESETS.standard }; picApply(); };
+    picShow();
+
     async function enhApply() {
-      const mode = enhSel.value, smooth = enhSmo.checked;
+      const mode = enhSel.value, smooth = enhSmo.checked, pic = picNow();
       lsSet('enhance', mode); lsSet('smooth', smooth);
-      if (mode === 'off' && !smooth) {
+      if (mode === 'off' && !smooth && picPlain(pic)) {
         enhOn = false; cancelVfc(); enhEngine();
         player.classList.remove('enh');
-        if (enh) { enh.setSmooth(false); enh.destroy(); }
+        if (enh) { enh.setSmooth(false); enh.setPicture(null); enh.destroy(); }
+        picCss();
         return;
       }
       try {
@@ -3905,21 +3952,30 @@
           enh.onIdle = () => { if (enhOn) enhNow(); }; // frames were skipped: show the newest
         }
         await enh.init();
+        const was = enhOn && enh.mode === mode && enh.smooth === smooth; // only the picture changed: no restart
         enh.setMode(mode);
         enh.setSmooth(smooth);
+        enh.setPicture(pic);
+        picCss();
+        if (was) { enhNow(); return; }
         enhOn = true; enhN = 0; enhSlow = 0; enhWarned = false;
+        picCss();
         player.classList.remove('enh'); // until the first frame is drawn the new way
         enhFromVideo(); enhEngine(); enhNow();
       } catch (e) {
+        const onlyPic = mode === 'off' && !smooth;
         enhOn = false; player.classList.remove('enh'); enhSel.value = 'off'; enhSmo.checked = false;
         lsSet('enhance', 'off'); lsSet('smooth', false);
-        toast('Enhance: ' + ((e && e.message) || e), 5000);
+        gpuFailed = true;
+        picCss();
+        if (!onlyPic) toast('Enhance: ' + ((e && e.message) || e), 5000);
       }
     }
     enhSel.onchange = () => enhApply();
     enhSmo.onchange = () => enhApply();
     // kept on from last time: start the GPU side once the page has settled
-    if (enhSel.value !== 'off' || enhSmo.checked) (window.requestIdleCallback || setTimeout)(() => enhApply());
+    if (enhSel.value !== 'off' || enhSmo.checked || (gpuOk() && !picPlain(picNow()))) (window.requestIdleCallback || setTimeout)(() => enhApply());
+    else picCss();
     new ResizeObserver(() => {
       if (!enhOn || !enh) return;
       enhDraw(null, enhLast[0], enhLast[1]);
@@ -4937,6 +4993,15 @@
         <option value="off">Off</option><option value="light">Anime · light</option><option value="balanced">Anime · balanced</option><option value="quality">Anime · quality</option>
       </select></label>
       <label id="smkv-smol" hidden title="Draws at your screen's refresh, blending the two frames at each change: pans lose the 24 fps judder on a 60 Hz screen. Not new frames; the picture runs a frame behind. Uses the GPU (WebGPU); HDR shows as SDR."><input type="checkbox" id="smkv-smo"> Smooth motion</label>
+      <label title="Vivid: punchy colour and contrast, crisp, a cool white (like a TV's Vivid) · Cinema: calm, a warm white · Custom: your own">Picture <select id="smkv-pic">
+        <option value="standard">Standard</option><option value="vivid">Vivid</option><option value="cinema">Cinema</option><option value="custom">Custom…</option>
+      </select></label>
+    </div>
+    <div class="smkv-picc" id="smkv-picc" hidden>
+      ${[['b', 'Brightness', -50, 50], ['c', 'Contrast', -50, 50], ['s', 'Colour', -100, 100], ['sh', 'Sharpness', 0, 100], ['t', 'Temperature', -50, 50]]
+        .map(([k, n, lo, hi]) => `<label>${n} <input type="range" data-k="${k}" min="${lo}" max="${hi}" step="1"><output data-o="${k}"></output></label>`).join('')}
+      <button class="smkv-btn2" id="smkv-picreset">Reset</button>
+      <span class="smkv-dim2" id="smkv-picnote"></span>
     </div>
     <div class="smkv-keys">Keys: space play · ←/→ ±10s · j/l ±30s · a audio · c subs · z/x sub delay · [/] sub size · {/} sub position · f fullscreen · m mute · Esc back</div>
   </section>
@@ -5520,6 +5585,11 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 @media (max-width:820px){#smkv-annbar,#smkv-secbar{margin:10px 12px 0}#smkv-secbar{flex-wrap:wrap}}
 #smkv-player.engine #smkv-canvas{display:block}
 #smkv-enhcv{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;background:#000}
+#smkv-player video,#smkv-canvas{filter:var(--smkv-picf,none)}
+.smkv-picc{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;margin-top:12px}
+.smkv-picc label{display:flex;align-items:center;gap:8px}
+.smkv-picc input[type=range]{width:130px}
+.smkv-picc output{min-width:30px;text-align:right;font-variant-numeric:tabular-nums;color:#8b95a5}
 #smkv-player.enh #smkv-enhcv{display:block}
 #smkv-player.engine #smkv-video{visibility:hidden}
 #smkv-player:not(.ctl) #smkv-canvas{cursor:none}
