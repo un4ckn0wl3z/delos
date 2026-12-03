@@ -986,6 +986,62 @@
       return sorted[0];
     }
 
+    // ---- undoing joins: a series made of several (folders TMDB matched to the same show, or files
+    // grouped by hand) can be taken apart again, and parts kept apart can join again
+    function splitParts(d, key, eps, sh) {
+      const auto = new Map(); // own show key → its files (mergeShows put them under `key`)
+      for (const e of eps) if (e.mergedFrom) (auto.get(e.mergedFrom) || auto.set(e.mergedFrom, []).get(e.mergedFrom)).push(e);
+      const hand = eps.filter((e) => ((d.edits || {})[e.path] || {}).showTitle);
+      const noMerge = d.noMerge || [];
+      const apart = sh.tmdbId ? Object.entries(d.shows || {}).filter(([k, m]) => k !== key && m.tmdbId === sh.tmdbId && noMerge.includes(k)).map(([k]) => k) : [];
+      const selfApart = noMerge.includes(key);
+      return { auto, hand, apart, selfApart, any: auto.size > 0 || hand.length > 0 || apart.length > 0 || selfApart };
+    }
+    function splitDialog(lib, d, key, eps, sh) {
+      const p = splitParts(d, key, eps, sh);
+      const where = (list) => esc([...new Set(list.map((e) => e.dir || '/'))].join(', '));
+      const info = (list) => `${list.length} file${list.length > 1 ? 's' : ''} · ${[...new Set(list.map((e) => e.season))].sort((a, b) => a - b).map((s) => s ? 'S' + s : 'no season').join(' ')}`;
+      const filesOf = (k) => d.items.filter((it) => it.show === k);
+      const row = (name, value, html) => `<label class="smkv-splitrow"><input type="checkbox" name="${name}" value="${esc(value)}"> <span>${html}</span></label>`;
+      const own = eps.filter((e) => !e.mergedFrom);
+      detailModal(`<h2>Split / join — ${esc(sh.title || key)}</h2>
+        <form id="smkv-spf">
+          ${p.auto.size ? `<div class="smkv-dim2" style="margin:10px 0 4px">Joined automatically (TMDB matched these to the same series). Stays: <b>${where(own)}</b> (${info(own)})</div>
+            ${[...p.auto].map(([k, list]) => row('split', k, `Split off <b>${where(list)}</b> — ${info(list)}`)).join('')}` : ''}
+          ${p.hand.length ? `<div class="smkv-dim2" style="margin:12px 0 4px">Grouped by hand (“Group as series” / ✎)</div>
+            ${row('hand', '1', `Reset these ${p.hand.length} files to automatic — <b>${where(p.hand)}</b>`)}` : ''}
+          ${p.apart.length || p.selfApart ? `<div class="smkv-dim2" style="margin:12px 0 4px">Kept apart (split before)</div>
+            ${p.apart.map((k) => row('join', k, `Join <b>${esc((d.shows[k] || {}).title || k)}</b> into this — ${where(filesOf(k))} (${info(filesOf(k))})`)).join('')}
+            ${p.selfApart ? row('join', key, 'Let this series join others matched to the same TMDB series again') : ''}` : ''}
+        </form>
+        <div class="smkv-dim2" style="margin-top:10px">Split parts stay apart on later scans, until you join them again here.</div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button class="smkv-btn2" id="smkv-spno">Cancel</button><button class="smkv-primary" id="smkv-spok">Apply</button></div>`,
+        (root, close) => {
+          root.querySelector('#smkv-spno').onclick = close;
+          root.querySelector('#smkv-spok').onclick = async () => {
+            const f = root.querySelector('#smkv-spf');
+            const picked = (n) => [...f.querySelectorAll(`input[name=${n}]:checked`)].map((i) => i.value);
+            const split = picked('split'), join = picked('join'), hand = picked('hand').length > 0;
+            if (!split.length && !join.length && !hand) return toast('Tick what to split or join');
+            const ok = root.querySelector('#smkv-spok'); ok.disabled = true;
+            try {
+              if (split.length) await apiPost('meta/merge', { lib, keys: split, apart: true });
+              if (join.length) await apiPost('meta/merge', { lib, keys: join, apart: false });
+              if (hand) {
+                for (const e of p.hand) {
+                  const left = Object.assign({}, (d.edits || {})[e.path] || {});
+                  delete left.showTitle; delete left.season; delete left.episode;
+                  await apiPost('meta/edit', { lib: e.path.split('/')[0], key: e.path, fields: Object.keys(left).length ? left : null });
+                }
+              }
+              close();
+              location.hash = `#/lib/${encodeURIComponent(lib)}`; // this series may not exist as it was
+              reloadAfterEdit(lib, 'Done — rescanning…');
+            } catch (x) { toast(x.message, 5000); ok.disabled = false; }
+          };
+        });
+    }
+
     async function showView(lib, key) {
       const d = await libData(lib);
       const eps = d.items.filter((it) => it.show === key).sort(epSort);
@@ -1009,7 +1065,7 @@
               ${sh.overview ? `<p class="smkv-ov">${esc(sh.overview)}</p>` : ''}
               <div class="smkv-raw">${esc(tmdbTag(sh.tmdbId || 0))} · series key “${esc(key)}” · parsed title “${esc(eps[0]?.title || '')}”</div>
               <div class="smkv-showbtns">${next ? `<button class="smkv-primary" id="smkv-next">▶ ${next.pos ? 'Resume' : 'Play'} S${next.season}E${next.episode}${next.episodeTitle ? ' · ' + esc(next.episodeTitle) : ''}</button>` : ''}<span class="smkv-trlslot"></span></div>
-              ${canEditLib(lib) ? `<div class="smkv-admin-row">${sh.tmdbId ? 'TMDB #' + sh.tmdbId : 'Not matched'} · <a href="#" class="smkv-fix">✎ Edit show / fix match…</a></div>` : ''}
+              ${canEditLib(lib) ? `<div class="smkv-admin-row">${sh.tmdbId ? 'TMDB #' + sh.tmdbId : 'Not matched'} · <a href="#" class="smkv-fix">✎ Edit show / fix match…</a>${splitParts(d, key, eps, sh).any ? ' · <a href="#" class="smkv-split">⇆ Split / join…</a>' : ''}</div>` : ''}
             </div>
           </div>
           ${castRow(sh.cast)}
@@ -1033,6 +1089,8 @@
         if (n) n.onclick = () => playVideo(next.path);
         trailerButton(view.querySelector('.smkv-trlslot'), { lib, show: key }, sh.title);
         wlButton(view.querySelector('.smkv-wlslot'), { lib, show: key });
+        const spl = view.querySelector('.smkv-split');
+        if (spl) spl.onclick = (ev) => { ev.preventDefault(); splitDialog(lib, d, key, eps, sh); };
         const fix = view.querySelector('.smkv-fix');
         if (fix) fix.onclick = (ev) => {
           ev.preventDefault();
@@ -4982,6 +5040,8 @@ body.smkv-in-party:not(.smkv-party-min).smkv-watching #smkv-watch{padding-right:
 body.smkv-in-party:not(.smkv-party-min) #smkv-browse{padding-right:350px}
 .smkv-pcl .smkv-pav{display:flex!important;flex-direction:row!important;flex-wrap:wrap;gap:3px}
 @media (max-width:820px){#smkv-party{left:8px;right:8px;width:auto;top:auto;height:52vh}body.smkv-in-party.smkv-watching #smkv-watch,body.smkv-in-party #smkv-browse{padding-right:0}}
+.smkv-splitrow{display:flex;gap:8px;align-items:flex-start;padding:6px 0;cursor:pointer;line-height:1.4}
+.smkv-splitrow input{margin-top:3px}
 #smkv-selbar{position:sticky;bottom:12px;z-index:5;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#1a2030;border:1px solid #3b6fd6;border-radius:12px;padding:10px 14px;margin-top:16px;box-shadow:0 6px 24px rgba(0,0,0,.45)}
 #smkv-selbar span{flex:1;min-width:140px}
 #smkv-selbtn.on{background:#2a4a7a!important;border-color:#3b6fd6!important;color:#fff!important}

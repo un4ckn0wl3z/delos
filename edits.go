@@ -278,6 +278,7 @@ func (s *Server) editRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/meta/search", s.auth(s.handleMetaSearch))
 	mux.HandleFunc("POST /api/meta/match", s.auth(s.handleAdminMatch))
 	mux.HandleFunc("POST /api/meta/edit", s.auth(s.handleMetaEdit))
+	mux.HandleFunc("POST /api/meta/merge", s.auth(s.handleMetaMerge))
 	mux.HandleFunc("POST /api/admin/users/{name}/editor", s.adminOnly(s.handleAdminEditor))
 }
 
@@ -376,4 +377,57 @@ func (s *Server) handleAdminEditor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// handleMetaMerge: {lib, keys, apart} — keep the show keys apart from the shows TMDB matched to
+// the same series (a wrong match joined two series), or let them be merged again. Rescans.
+func (s *Server) handleMetaMerge(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Lib   string   `json:"lib"`
+		Keys  []string `json:"keys"`
+		Apart bool     `json:"apart"`
+	}
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	lib, ok := s.libs.Get(b.Lib)
+	if !ok || !s.canAccess(r, lib.ID) {
+		httpErr(w, 404, "no such library")
+		return
+	}
+	if !s.canEditLib(r, lib) {
+		httpErr(w, 403, "you are not allowed to edit metadata here")
+		return
+	}
+	if lib.Type == LibMusic || len(b.Keys) == 0 {
+		httpErr(w, 400, "no series to split or merge")
+		return
+	}
+	s.index.SetNoMerge(lib, b.Keys, b.Apart)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// SetNoMerge keeps show keys apart (apart) or lets them merge again, then rescans the library.
+func (ix *Indexer) SetNoMerge(lib Library, keys []string, apart bool) {
+	ix.mu.Lock()
+	li := ix.libs[lib.ID]
+	if li == nil {
+		ix.mu.Unlock()
+		return
+	}
+	if li.NoMerge == nil {
+		li.NoMerge = map[string]bool{}
+	}
+	for _, k := range keys {
+		if k = strings.TrimSpace(k); k == "" {
+			continue
+		}
+		if apart {
+			li.NoMerge[k] = true
+		} else {
+			delete(li.NoMerge, k)
+		}
+	}
+	ix.mu.Unlock()
+	ix.Queue(lib.ID, false)
 }

@@ -29,6 +29,21 @@ func TestMergeShows(t *testing.T) {
 	if len(li.Shows) != 2 || li.Shows["cyberpunk edgerunners"] == nil || li.Shows["cyberpunk edgerunners 2"] != nil {
 		t.Errorf("shows after merge: %v", li.Shows)
 	}
+	if it := li.Items["b/S02E01.mkv"]; it.MergedFrom != "cyberpunk edgerunners 2" || li.Items["a/S01E01.mkv"].MergedFrom != "" {
+		t.Errorf("mergedFrom: %q / %q", it.MergedFrom, li.Items["a/S01E01.mkv"].MergedFrom)
+	}
+
+	// split by hand: kept apart, even though TMDB matched it to the same series
+	li3 := &LibIndex{
+		Items:   map[string]*Item{"a": {Show: "x", Season: 1}, "b": {Show: "y", Season: 2}},
+		Shows:   map[string]*ShowMeta{"x": {Key: "x", TMDBID: 7}, "y": {Key: "y", TMDBID: 7}},
+		NoMerge: map[string]bool{"y": true},
+	}
+	mergeShows(li3)
+	if li3.Items["b"].Show != "y" || li3.Shows["y"] == nil {
+		t.Errorf("kept-apart show merged: %v", li3.Items["b"])
+	}
+
 	// unmatched shows (no TMDB id) never merge
 	li2 := &LibIndex{
 		Items: map[string]*Item{"x": {Show: "a"}, "y": {Show: "b"}},

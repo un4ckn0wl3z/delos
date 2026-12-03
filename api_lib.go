@@ -104,6 +104,7 @@ func (s *Server) handleLib(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.canEditLib(r, lib) {
 		resp["edits"] = snap.Edits // so editors can change one field without dropping others
+		resp["noMerge"] = snap.NoMerge
 	}
 	writeJSONTagged(w, r, resp)
 }

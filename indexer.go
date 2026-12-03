@@ -27,7 +27,8 @@ type Item struct {
 	Title           string `json:"title,omitempty"`
 	Year            int    `json:"year,omitempty"`
 	MovieID         int    `json:"movieId,omitempty"`
-	Show            string `json:"show,omitempty"` // key into Shows
+	Show            string `json:"show,omitempty"`       // key into Shows
+	MergedFrom      string `json:"mergedFrom,omitempty"` // its own show key, when mergeShows put it under another (same TMDB show)
 	Season          int    `json:"season,omitempty"`
 	Episode         int    `json:"episode,omitempty"`
 	EpisodeEnd      int    `json:"episodeEnd,omitempty"` // "S01E07-E08" in one file
@@ -57,7 +58,8 @@ type LibIndex struct {
 	ShowMatch  map[string]int                 `json:"showMatch,omitempty"`
 	Manual     map[string]int                 `json:"manual,omitempty"` // item path or "show:<key>" → TMDB id
 	CoverMiss  map[string]int64               `json:"coverMiss,omitempty"`
-	Edits      map[string]map[string]string   `json:"edits,omitempty"` // manual corrections, see edits.go
+	Edits      map[string]map[string]string   `json:"edits,omitempty"`   // manual corrections, see edits.go
+	NoMerge    map[string]bool                `json:"noMerge,omitempty"` // show keys kept apart from shows matched to the same TMDB series
 	Scanned    int64                          `json:"scanned"`
 }
 
@@ -76,6 +78,9 @@ func (li *LibIndex) init() {
 	}
 	if li.Shows == nil {
 		li.Shows = map[string]*ShowMeta{}
+	}
+	if li.NoMerge == nil {
+		li.NoMerge = map[string]bool{}
 	}
 	if li.Seasons == nil {
 		li.Seasons = map[string]map[int]EpisodeMeta{}
@@ -261,6 +266,7 @@ type LibSnapshot struct {
 	Shows   map[string]*ShowMeta
 	Seasons map[string]map[int]EpisodeMeta // "<tmdb id>/<season>" → episodes (to show the missing ones)
 	Edits   map[string]map[string]string
+	NoMerge []string // show keys kept apart (see mergeShows)
 	Scanned int64
 }
 
@@ -291,6 +297,11 @@ func (ix *Indexer) Snapshot(lib string) LibSnapshot {
 	}
 	for k, v := range li.Seasons {
 		snap.Seasons[k] = v // never modified in place: a scan replaces the whole map
+	}
+	for k, v := range li.NoMerge {
+		if v {
+			snap.NoMerge = append(snap.NoMerge, k)
+		}
 	}
 	return snap
 }
@@ -496,7 +507,7 @@ func parseItem(typ string, it *Item) {
 		dirs = strings.Split(it.Dir, "/")
 		parent = dirs[len(dirs)-1]
 	}
-	it.Show, it.Season, it.Episode, it.EpisodeEnd = "", 0, 0, 0
+	it.Show, it.Season, it.Episode, it.EpisodeEnd, it.MergedFrom = "", 0, 0, 0, ""
 	switch typ {
 	case LibMovies, LibVideos:
 		// "Show.S01E02…" is an episode wherever it is; anything else stays a movie / a plain file
@@ -839,7 +850,7 @@ func (ix *Indexer) covers(lib Library, li *LibIndex) {
 func mergeShows(li *LibIndex) {
 	byID := map[int][]string{}
 	for k, sm := range li.Shows {
-		if sm != nil && sm.TMDBID > 0 {
+		if sm != nil && sm.TMDBID > 0 && !li.NoMerge[k] { // split by hand: stays its own
 			byID[sm.TMDBID] = append(byID[sm.TMDBID], k)
 		}
 	}
@@ -870,7 +881,7 @@ func mergeShows(li *LibIndex) {
 		for _, k := range keys[1:] {
 			for _, it := range li.Items {
 				if it.Show == k {
-					it.Show = to
+					it.Show, it.MergedFrom = to, k
 				}
 			}
 			delete(li.Shows, k)
