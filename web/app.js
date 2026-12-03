@@ -2153,7 +2153,29 @@
       await openFile(f, opts);
     }
 
+    // ---- keep the screen on while a video plays. A playing <video> usually does that by itself,
+    // but the in-browser engine draws on a canvas with Web Audio, so a phone dimmed and locked
+    // mid-film. The lock goes when the tab is hidden: take it again on coming back.
+    let wakeLock = null, wantWake = false;
+    async function wake(on) {
+      wantWake = on;
+      if (!navigator.wakeLock) return;
+      if (on) {
+        if (wakeLock || document.visibilityState !== 'visible') return;
+        try {
+          const l = await navigator.wakeLock.request('screen');
+          l.addEventListener('release', () => { if (wakeLock === l) wakeLock = null; });
+          if (wantWake && !wakeLock) wakeLock = l; else l.release().catch(() => {});
+        } catch { /* low battery, not allowed, not https: the screen may sleep */ }
+      } else if (wakeLock) {
+        const l = wakeLock; wakeLock = null;
+        l.release().catch(() => {});
+      }
+    }
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wantWake) wake(true); });
+
     function closeVideo() {
+      wake(false);
       savePos(true);
       stopServerStream();
       if (wp) { wp.pause(); wp.destroy(); wp = null; S.engFile = null; }
@@ -3198,12 +3220,12 @@
     function bindMedia(el) {
       const mine = (fn) => (e) => { if (media === el) fn(e); };
       el.addEventListener('timeupdate', mine(() => { updateTime(); savePos(false); }));
-      el.addEventListener('play', mine(() => { ppBtn.textContent = '❚❚'; heartbeat(true); }));
-      el.addEventListener('pause', mine(() => { ppBtn.textContent = '▶'; savePos(true); showControls(); heartbeat(true); }));
+      el.addEventListener('play', mine(() => { ppBtn.textContent = '❚❚'; heartbeat(true); wake(true); }));
+      el.addEventListener('pause', mine(() => { ppBtn.textContent = '▶'; savePos(true); showControls(); heartbeat(true); wake(false); }));
       el.addEventListener('waiting', mine(() => spinner(true)));
       el.addEventListener('playing', mine(() => { spinner(false); S.errCount = 0; }));
       el.addEventListener('canplay', mine(() => spinner(false)));
-      el.addEventListener('ended', mine(onEnded));
+      el.addEventListener('ended', mine(() => { wake(false); onEnded(); }));
       if (el !== video) el.addEventListener('error', mine((e) => { // engine failed mid-play → server
         const t = cur();
         S.browserFail = (e && e.detail) || 'decode error';
