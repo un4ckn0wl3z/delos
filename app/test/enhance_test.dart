@@ -39,7 +39,7 @@ void main() {
       expect(v[i], closeTo(want[i], 1e-9), reason: 'value $i');
     }
     final warm = picUniform({'t': -50});
-    for (final (i, w) in [(4, 1.08), (5, 1.0), (6, 1.12)]) {
+    for (final (i, w) in [(4, 1.08), (5, 1.0), (6, 0.88)]) { // warm: more red, less blue
       expect(warm[i], closeTo(w, 1e-9));
     }
     final sh = picShader(picPresets['vivid']!);
