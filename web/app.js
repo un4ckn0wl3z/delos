@@ -535,6 +535,51 @@
     }
     window.addEventListener('hashchange', () => { searchQ = ''; route(); });
 
+    // ---- pull to refresh (touch): an installed app has no reload button, and the phone layout's
+    // scrolling box has the browser's own pull turned off. Pull down at the top → data again.
+    (function pullToRefresh() {
+      const box = $('#smkv-browse');
+      if (!box || !matchMedia('(pointer: coarse)').matches) return;
+      const ind = document.createElement('div');
+      ind.id = 'smkv-ptr'; ind.innerHTML = '<span>↻</span>';
+      document.body.appendChild(ind);
+      const top = () => (getComputedStyle(box).overflowY === 'auto' ? box.scrollTop : (document.scrollingElement || document.documentElement).scrollTop);
+      const blocked = () => document.body.classList.contains('smkv-watching') || document.body.classList.contains('smkv-drawer') || document.querySelector('#smkv-detail.show');
+      let y0 = null, x0 = 0, d = 0, busy = false;
+      const show = (px, ready) => {
+        ind.style.transform = `translate(-50%, ${px - 50}px)`;
+        ind.style.opacity = Math.min(1, px / 60);
+        ind.firstChild.style.transform = `rotate(${px * 4}deg)`;
+        ind.classList.toggle('ready', ready);
+      };
+      const reset = () => { y0 = null; d = 0; ind.classList.add('back'); show(0, false); setTimeout(() => ind.classList.remove('back'), 250); };
+      box.addEventListener('touchstart', (e) => {
+        if (busy || e.touches.length !== 1 || top() > 0 || blocked()) { y0 = null; return; }
+        y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; d = 0;
+      }, { passive: true });
+      box.addEventListener('touchmove', (e) => {
+        if (y0 == null) return;
+        const t = e.touches[0], dy = t.clientY - y0;
+        if (dy <= 0 || top() > 0 || Math.abs(t.clientX - x0) > dy) { if (d) reset(); else y0 = null; return; } // scrolling, or a sideways swipe (rows)
+        d = Math.min(110, dy * 0.5);
+        show(d, d >= 70);
+      }, { passive: true });
+      box.addEventListener('touchend', async () => {
+        if (y0 == null) return;
+        if (d < 70) return reset();
+        y0 = null; busy = true;
+        ind.classList.add('spin'); show(70, true);
+        try {
+          await loadLibs();
+          BR.data = {};
+          WL.loaded = null;
+          await route();
+        } catch {}
+        ind.classList.remove('spin'); busy = false; reset();
+      });
+      box.addEventListener('touchcancel', () => { if (y0 != null) reset(); });
+    })();
+
     // ------------------------------------------------------------ browse: shared bits
     const progressBar = (it) => it.pos && it.duration ? `<div class="smkv-pbar"><i style="width:${Math.min(100, it.pos / it.duration * 100).toFixed(1)}%"></i></div>` : '';
     // the original file name(s) behind a title — shown when "📄 File names" is on, to check what TMDB / tags matched
@@ -545,7 +590,7 @@
     const tmdbTag = (id) => id > 0 ? `TMDB #${id}` : 'not matched on TMDB';
     function posterCard(o) {
       return `<div class="smkv-card" data-k="${esc(o.key)}">
-        <div class="smkv-poster${o.square ? ' sq' : ''}${o.wide ? ' wide' : ''}">${o.img ? `<img loading="lazy" src="${esc(o.img)}" alt="">` : `<span>${esc(o.title)}</span>`}${o.badge ? `<em>${esc(o.badge)}</em>` : ''}${o.bar || ''}</div>
+        <div class="smkv-poster${o.square ? ' sq' : ''}${o.wide ? ' wide' : ''}">${o.img ? `<img loading="lazy" src="${esc(o.img)}" alt="">` : `<span>${esc(o.title)}</span>`}${o.badge ? `<em>${esc(o.badge)}</em>` : ''}${o.bar || ''}${o.x ? `<button class="smkv-cx" title="${esc(o.x)}" aria-label="${esc(o.x)}">✕</button>` : ''}</div>
         <div class="smkv-ct">${esc(o.title)}</div><div class="smkv-cs">${esc(o.sub || '')}</div>${o.raw || ''}</div>`;
     }
     function bindCards(root, fn) {
@@ -578,11 +623,12 @@
       }
       cont.sort((a, b) => (b.it.watched || 0) - (a.it.watched || 0));
       if (cont.length) {
-        html += `<h3 class="smkv-h">Continue watching</h3><div class="smkv-row">${cont.slice(0, 20).map(({ it, x }) => {
+        html += `<h3 class="smkv-h">Continue watching <a href="#" id="smkv-contclr" class="smkv-hx">Clear all</a></h3><div class="smkv-row" id="smkv-cont">${cont.slice(0, 20).map(({ it, x }) => {
           const m = it.movieId && x.d.movies ? x.d.movies[it.movieId] : null;
           const sh = it.show && x.d.shows ? x.d.shows[it.show] : null;
           return posterCard({ key: 'p:' + it.path, title: m ? m.title : sh ? sh.title : (it.title || it.name),
-            sub: sh ? `S${it.season}E${it.episode} · ${fmtTime(it.pos)}` : fmtTime(it.pos), img: (sh && it.still) || (m && m.backdrop) || (sh && sh.backdrop) || '', bar: progressBar(it), wide: true });
+            sub: sh ? `S${it.season}E${it.episode} · ${fmtTime(it.pos)}` : fmtTime(it.pos), img: (sh && it.still) || (m && m.backdrop) || (sh && sh.backdrop) || '', bar: progressBar(it), wide: true,
+            x: 'Remove from Continue watching' });
         }).join('')}</div>`;
       }
       for (const x of all.filter(Boolean)) {
@@ -611,6 +657,26 @@
         if (cards) html += `<h3 class="smkv-h">Recently added · <a href="#/lib/${encodeURIComponent(x.l.id)}">${esc(x.l.name)}</a>${x.l.owner ? `<small class="smkv-own">${x.l.owner === BR.me.user ? 'your library' : 'from ' + esc(x.l.owner)}</small>` : ''}</h3><div class="smkv-row">${cards}</div>`;
       }
       view.innerHTML = html || `<div class="smkv-dim">${videoLibs.length ? 'Nothing here yet.' : 'No libraries yet — an admin can add them in the dashboard.'}</div>`;
+      // ✕ on a card / Clear all: drop from Continue watching (the position goes; Undo puts it back)
+      const contItems = new Map(cont.map(({ it }) => ['p:' + it.path, it]));
+      function dropCont(keys) {
+        const was = keys.map((k) => contItems.get(k)).filter(Boolean).map((it) => ({ it, pos: it.pos, ls: lsGet('pos:' + it.path, 0) }));
+        const put = (it, pos) => { setItemPos(it.path, pos); pushProgress({ path: it.path, pos, duration: it.duration || 0 }); };
+        for (const { it } of was) { put(it, 0); lsDel('pos:' + it.path); }
+        const gone = new Set(keys);
+        view.querySelectorAll('#smkv-cont .smkv-card').forEach((c) => { if (gone.has(c.dataset.k)) c.remove(); });
+        const row = view.querySelector('#smkv-cont');
+        if (row && !row.querySelector('.smkv-card')) {
+          const h = view.querySelector('#smkv-contclr'); if (h && h.closest('h3')) h.closest('h3').remove();
+          row.remove();
+        }
+        toast(was.length > 1 ? `Cleared Continue watching (${was.length})` : 'Removed from Continue watching', 6000, {
+          label: 'Undo', fn: () => { for (const w of was) { put(w.it, w.pos); if (w.ls) lsSet('pos:' + w.it.path, w.ls); } if (!location.hash || location.hash === '#/') route(); },
+        });
+      }
+      view.querySelectorAll('#smkv-cont .smkv-cx').forEach((b) => b.onclick = (e) => { e.stopPropagation(); dropCont([b.closest('.smkv-card').dataset.k]); });
+      const clr = view.querySelector('#smkv-contclr');
+      if (clr) clr.onclick = (e) => { e.preventDefault(); dropCont([...view.querySelectorAll('#smkv-cont .smkv-card')].map((c) => c.dataset.k)); };
       bindCards(view, (k) => {
         const [kind, lib, ...rest] = k.split(':');
         const id = rest.join(':');
@@ -5498,6 +5564,16 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 .smkv-grid.sq{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
 .smkv-row{display:grid;grid-auto-flow:column;grid-auto-columns:150px;gap:14px;overflow-x:auto;padding-bottom:8px}
 .smkv-row,.smkv-cast{scrollbar-width:none;scroll-behavior:smooth;scroll-snap-type:x proximity;overscroll-behavior-x:contain}
+.smkv-cx{position:absolute;top:6px;right:6px;width:28px;height:28px;border-radius:50%;border:0;background:rgba(0,0,0,.62);color:#fff;font-size:13px;line-height:28px;padding:0;cursor:pointer;opacity:0;transition:opacity .15s}
+.smkv-card:hover .smkv-cx,.smkv-cx:focus-visible{opacity:1}
+@media (pointer:coarse){.smkv-cx{opacity:.85}}
+.smkv-hx{font-size:13px;font-weight:400;color:#8b95a5;margin-left:10px;text-decoration:none}
+.smkv-hx:hover{color:#fff}
+#smkv-ptr{position:fixed;left:50%;top:calc(var(--mtop,0px) + 8px);z-index:45;width:40px;height:40px;border-radius:50%;background:#1d232c;color:#c9cfd8;display:grid;place-items:center;font-size:22px;box-shadow:0 4px 14px rgba(0,0,0,.45);opacity:0;transform:translate(-50%,-50px);pointer-events:none}
+#smkv-ptr.ready{color:#fff;background:#2b6cb0}
+#smkv-ptr.back{transition:transform .25s,opacity .25s}
+#smkv-ptr.spin span{animation:smkv-ptrspin .8s linear infinite}
+@keyframes smkv-ptrspin{to{transform:rotate(360deg)}}
 .smkv-row::-webkit-scrollbar,.smkv-cast::-webkit-scrollbar{display:none}
 .smkv-row>*,.smkv-cast>*{scroll-snap-align:start}
 .smkv-rowwrap{position:relative;min-width:0}
