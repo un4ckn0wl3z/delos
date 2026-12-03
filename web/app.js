@@ -3826,12 +3826,21 @@
     // ---- Enhance: Anime4K on WebGPU (web/enhance.mjs), drawn on #smkv-enhcv over the picture and
     // under the subtitles. Frames come from the <video> (requestVideoFrameCallback) or from the
     // in-browser engine as it draws them. Kept per browser; off when there's no WebGPU.
-    const enhCv = $('#smkv-enhcv'), enhSel = $('#smkv-enhsel');
-    let enh = null, enhOn = false, enhVfc = 0, enhN = 0, enhSlow = 0, enhWarned = false, enhLast = [0, 0];
-    if (window.isSecureContext && navigator.gpu) $('#smkv-enhl').hidden = false;
+    // Smooth motion (the same canvas): frames go into a short history and every screen refresh
+    // draws what's due — two frames mixed at a change (see enhance.mjs).
+    const enhCv = $('#smkv-enhcv'), enhSel = $('#smkv-enhsel'), enhSmo = $('#smkv-smo');
+    let enh = null, enhOn = false, enhVfc = 0, enhN = 0, enhSlow = 0, enhWarned = false, enhLast = [0, 0], enhRaf = 0;
+    if (window.isSecureContext && navigator.gpu) { $('#smkv-enhl').hidden = false; $('#smkv-smol').hidden = false; }
     enhSel.value = (navigator.gpu && lsGet('enhance', 'off')) || 'off';
     if (!enhSel.value) enhSel.value = 'off';
-    function enhDraw(src, w, h) {
+    enhSmo.checked = !!(navigator.gpu && lsGet('smooth', false));
+    function enhLoop(now) {
+      enhRaf = 0;
+      if (!enhOn || !enh || !enh.smooth || !document.body.classList.contains('smkv-watching')) return; // starts again with the next frame
+      try { if (enh.tick(now, enhLast[0], enhLast[1])) player.classList.add('enh'); } catch (e) { console.warn('smooth motion:', e); }
+      enhRaf = requestAnimationFrame(enhLoop);
+    }
+    function enhDraw(src, w, h, at) {
       if (!enhOn || !enh) return;
       if (!enh.device) { // the GPU went away (driver reset, tab in the background too long…)
         enhOn = false; player.classList.remove('enh');
@@ -3840,10 +3849,11 @@
         return;
       }
       let ok = false;
-      try { ok = enh.frame(src, w, h); } catch (e) { console.warn('enhance:', e); }
+      try { ok = enh.frame(src, w, h, at); } catch (e) { console.warn('enhance:', e); }
       if (!ok || ok === 'busy') return; // busy: the GPU is still on the last one; onIdle draws the newest
       if (src) enhLast = [w, h];
-      player.classList.add('enh');
+      if (enh.smooth) { if (!enhRaf) enhRaf = requestAnimationFrame(enhLoop); } // the loop shows it when it's due
+      else player.classList.add('enh');
       if (src && ++enhN % 48 === 0 && !enhWarned) {
         // about 2 s at 24 fps, three times running: this GPU can't keep up at this level
         enhSlow = enh.ms > 45 ? enhSlow + 1 : 0;
@@ -3857,7 +3867,7 @@
       cancelVfc();
       if (!enhOn || !video.requestVideoFrameCallback) return;
       const cb = (_now, meta) => {
-        if (media === video) enhDraw(video, meta.width || video.videoWidth, meta.height || video.videoHeight);
+        if (media === video) enhDraw(video, meta.width || video.videoWidth, meta.height || video.videoHeight, meta.expectedDisplayTime);
         enhVfc = video.requestVideoFrameCallback(cb);
       };
       enhVfc = video.requestVideoFrameCallback(cb);
@@ -3868,7 +3878,7 @@
       wp.onFrame = enhOn ? (s) => {
         if (media !== wp) return;
         const vf = s.toVideoFrame();
-        try { enhDraw(vf, vf.displayWidth, vf.displayHeight); } finally { vf.close(); }
+        try { enhDraw(vf, vf.displayWidth, vf.displayHeight, performance.now()); } finally { vf.close(); }
       } : null;
     }
     /** The frame on screen right now, into the enhancer (on turning it on, or a new mode). */
@@ -3880,12 +3890,12 @@
       }
     }
     async function enhApply() {
-      const mode = enhSel.value;
-      lsSet('enhance', mode);
-      if (mode === 'off') {
+      const mode = enhSel.value, smooth = enhSmo.checked;
+      lsSet('enhance', mode); lsSet('smooth', smooth);
+      if (mode === 'off' && !smooth) {
         enhOn = false; cancelVfc(); enhEngine();
         player.classList.remove('enh');
-        if (enh) enh.destroy();
+        if (enh) { enh.setSmooth(false); enh.destroy(); }
         return;
       }
       try {
@@ -3896,17 +3906,25 @@
         }
         await enh.init();
         enh.setMode(mode);
+        enh.setSmooth(smooth);
         enhOn = true; enhN = 0; enhSlow = 0; enhWarned = false;
+        player.classList.remove('enh'); // until the first frame is drawn the new way
         enhFromVideo(); enhEngine(); enhNow();
       } catch (e) {
-        enhOn = false; player.classList.remove('enh'); enhSel.value = 'off'; lsSet('enhance', 'off');
+        enhOn = false; player.classList.remove('enh'); enhSel.value = 'off'; enhSmo.checked = false;
+        lsSet('enhance', 'off'); lsSet('smooth', false);
         toast('Enhance: ' + ((e && e.message) || e), 5000);
       }
     }
     enhSel.onchange = () => enhApply();
+    enhSmo.onchange = () => enhApply();
     // kept on from last time: start the GPU side once the page has settled
-    if (enhSel.value !== 'off') (window.requestIdleCallback || setTimeout)(() => enhApply());
-    new ResizeObserver(() => { if (enhOn) enhDraw(null, enhLast[0], enhLast[1]); }).observe(enhCv);
+    if (enhSel.value !== 'off' || enhSmo.checked) (window.requestIdleCallback || setTimeout)(() => enhApply());
+    new ResizeObserver(() => {
+      if (!enhOn || !enh) return;
+      enhDraw(null, enhLast[0], enhLast[1]);
+      if (enh.smooth && enh.mode !== 'off') enhNow(); // the networks were rebuilt for the new size: feed them the frame
+    }).observe(enhCv);
     const pgsCv = $('#smkv-pgs'), pgsCtx = pgsCv.getContext('2d');
     let pgsKey = '';
     function syncPgs() {
@@ -4918,6 +4936,7 @@
       <label id="smkv-enhl" hidden title="Anime4K on your GPU (WebGPU): cleans up and sharpens drawn animation, in this browser">Enhance <select id="smkv-enhsel">
         <option value="off">Off</option><option value="light">Anime · light</option><option value="balanced">Anime · balanced</option><option value="quality">Anime · quality</option>
       </select></label>
+      <label id="smkv-smol" hidden title="Draws at your screen's refresh, blending the two frames at each change: pans lose the 24 fps judder on a 60 Hz screen. Not new frames; the picture runs a frame behind. Uses the GPU (WebGPU); HDR shows as SDR."><input type="checkbox" id="smkv-smo"> Smooth motion</label>
     </div>
     <div class="smkv-keys">Keys: space play · ←/→ ±10s · j/l ±30s · a audio · c subs · z/x sub delay · [/] sub size · {/} sub position · f fullscreen · m mute · Esc back</div>
   </section>
