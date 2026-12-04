@@ -1,6 +1,9 @@
 import 'dart:typed_data';
 
+import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:streammkv/pgs.dart';
+import 'package:streammkv/pgs_view.dart';
 import 'package:streammkv/vobsub.dart';
 
 // A real SPU, as ffmpeg's dvdsub encoder writes it: a 300×60 box of colour 1 at 810,900,
@@ -26,5 +29,19 @@ void main() {
     expect(decodeSpu(Uint8List.fromList([1, 2]), _palette), isNull);
     expect(decodeSpu(Uint8List.fromList([0, 8, 0, 4, 0, 0, 0, 4, 0xff]), _palette), isNull); // no picture area
     decodeSpu(Uint8List.sublistView(_spu, 0, 100), _palette); // truncated: must not throw
+  });
+
+  test('DVD subtitles: a 720×576 canvas is shown 16:9, not square-pixelled', () {
+    // a 2.39:1 film on a 1280×720 screen; the caption at y 500–540 of the DVD frame
+    final pic = Rect.fromCenter(center: const Offset(640, 360), width: 1280, height: 1280 / 2.4);
+    PgsEvent ev(bool dvd) => PgsEvent(0, 720, 576, [PgsPiece.decoded(160, 500, 400, 40, Uint8List(400 * 40 * 4))], dvd: dvd);
+    final r = picSubRects(ev(true), pic, const Size(1920, 800), 1, 0).single;
+    expect(r.top, closeTo(625, 0.5)); // in the black bar under the picture, as on a DVD player
+    expect(r.height, closeTo(50, 0.5));
+    expect(r.width, closeTo(711.1, 0.5));
+    expect(r.bottom, lessThan(720));
+    // square pixels (PGS) keep the old maths: ~1.4× taller and lower
+    final p = picSubRects(ev(false), pic, const Size(1920, 800), 1, 0).single;
+    expect(p.height, closeTo(71.1, 0.5));
   });
 }

@@ -77,10 +77,12 @@ class PgsPiece {
 
 /// A caption: shown from [start] until [end] (ms; null = until the next one).
 class PgsEvent {
-  PgsEvent(this.start, this.width, this.height, this.pieces);
+  PgsEvent(this.start, this.width, this.height, this.pieces, {this.dvd = false});
   final int start;
   int? end;
   final int width, height; // the canvas, usually the video's size
+  /// A DVD's (VobSub) canvas: 720×576/480 shown 16:9 (or 4:3) — its pixels aren't square.
+  final bool dvd;
   final List<PgsPiece> pieces;
 }
 

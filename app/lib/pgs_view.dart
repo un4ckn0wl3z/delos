@@ -50,10 +50,13 @@ class PgsTrack {
 
   final int sub;
   final PicFetch _fetch;
-  static const _win = 300; // seconds per request
-  static const _back = 20; // each request starts this much earlier, for captions spanning the edge
+  // The server cuts each stretch out of the file, reading everything in it (video too), so on a
+  // high-bitrate remux a long one is slow: a minute at a time, what's on screen first.
+  static const _win = 60; // seconds per request
+  static const _back = 10; // each request starts this much earlier, for captions spanning the edge
   final _events = <PgsEvent>[];
-  final _loaded = <int>{};
+  final _loaded = <int>{}, _done = <int>{};
+  bool _ahead = false;
   final changed = ValueNotifier<int>(0);
   bool _disposed = false;
 
@@ -61,8 +64,12 @@ class PgsTrack {
   void need(double t) {
     if (t < 0) t = 0;
     final i = t ~/ _win;
-    _load(i);
-    if (t - i * _win > _win - 90) _load(i + 1); // the next stretch before it's needed
+    _load(i); // what's on screen: straight away
+    if (_ahead || !_done.contains(i)) return; // then the next two, one at a time
+    final j = [i + 1, i + 2].where((n) => !_loaded.contains(n)).firstOrNull;
+    if (j == null) return;
+    _ahead = true;
+    _load(j).whenComplete(() => _ahead = false);
   }
 
   Future<void> _load(int i) async {
@@ -72,6 +79,7 @@ class PgsTrack {
       final evs = await _fetch(from, (i * _win + _win - from).toDouble());
       if (_disposed) return;
       _merge(evs);
+      _done.add(i);
     } catch (e) {
       debugPrint('picture subtitles #$sub @${i * _win}s: $e');
       Timer(const Duration(seconds: 15), () => _loaded.remove(i)); // try again later
@@ -229,6 +237,23 @@ class _PgsOverlayState extends State<PgsOverlay> {
   }
 }
 
+/// Where [e]'s pieces go on screen, for a picture at [pic]. The subtitle canvas spans the picture's
+/// width, centred on it (a cropped 1920×800 encode with a 1920×1080 canvas puts captions in the
+/// black bars, as players do). A DVD canvas is shown 16:9 (4:3 for a 4:3 film), not at its
+/// 720×576 pixel shape — else every caption is ~1.4× too tall and too low.
+@visibleForTesting
+List<Rect> picSubRects(PgsEvent e, Rect pic, Size video, double scale, double raise) {
+  final sx = pic.width / e.width;
+  final ar = video.height > 0 ? video.width / video.height : 16 / 9;
+  final sy = e.dvd ? pic.width / (ar > 1.5 ? 16 / 9 : 4 / 3) / e.height : sx;
+  final h0 = e.height * sy;
+  final fx = sx * scale, fy = sy * scale;
+  final left = pic.center.dx - e.width * fx / 2;
+  final bottom = pic.center.dy + h0 / 2 - raise / 100 * pic.height; // scaled about the bottom edge
+  final top = bottom - e.height * fy;
+  return [for (final p in e.pieces) Rect.fromLTWH(left + p.x * fx, top + p.y * fy, p.w * fx, p.h * fy)];
+}
+
 class _PgsPainter extends CustomPainter {
   _PgsPainter(this.e, this.images, this.video, this.fit, this.scale, this.raise);
   final PgsEvent e;
@@ -243,17 +268,7 @@ class _PgsPainter extends CustomPainter {
     // the picture's place on screen, as the Video widget lays it out
     final fitted = applyBoxFit(fit, video, size).destination;
     final pic = Alignment.center.inscribe(fitted, Offset.zero & size);
-    // the subtitle canvas spans the picture's width, centred on it (a cropped 1920×800
-    // encode with a 1920×1080 canvas puts captions in the black bars, as players do)
-    final s0 = pic.width / e.width;
-    final h0 = e.height * s0;
-    final f = s0 * scale;
-    final left = pic.center.dx - e.width * f / 2;
-    final bottom = pic.center.dy + h0 / 2 - raise / 100 * pic.height; // scaled about the bottom edge
-    final top = bottom - e.height * f;
-    final rects = [
-      for (final p in e.pieces) Rect.fromLTWH(left + p.x * f, top + p.y * f, p.w * f, p.h * f),
-    ];
+    final rects = picSubRects(e, pic, video, scale, raise);
     // keep the caption on screen
     var dy = 0.0;
     final low = rects.map((r) => r.bottom).reduce(math.max), high = rects.map((r) => r.top).reduce(math.min);
@@ -277,7 +292,7 @@ List<PgsEvent> spuEvents(List<(int, Uint8List)> packets, List<int> palette, int 
   for (final (at, data) in packets) {
     final s = decodeSpu(data, palette);
     if (s == null) continue;
-    evs.add(PgsEvent(at + s.start, w > 0 ? w : s.x + s.w, h > 0 ? h : s.y + s.h, [PgsPiece.decoded(s.x, s.y, s.w, s.h, s.rgba)])
+    evs.add(PgsEvent(at + s.start, w > 0 ? w : s.x + s.w, h > 0 ? h : s.y + s.h, [PgsPiece.decoded(s.x, s.y, s.w, s.h, s.rgba)], dvd: true)
       ..end = s.stop == null ? null : at + s.stop!);
   }
   evs.sort((a, b) => a.start.compareTo(b.start));
