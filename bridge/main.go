@@ -1,0 +1,293 @@
+// Delos Bridge: lets the Delos web app (in a browser tab or installed as an app) show
+// "Watching …" / "Listening to …" on the user's Discord profile.
+//
+// A web page can't reach Discord's local IPC socket, so this small program does it: it listens
+// on http://127.0.0.1:26481, the web app posts what it is playing, and the bridge passes it on
+// to the Discord client on the same computer — the same way the Delos desktop app does.
+//
+// Only sites the user has paired (on the bridge's own page) can set the presence.
+//
+//	delos-bridge              run (Windows: the first run installs it and starts it with Windows)
+//	delos-bridge -install     start with the computer (and, on Windows, install a copy)
+//	delos-bridge -uninstall   stop starting with the computer, stop the running one
+//	delos-bridge -quit        stop the running one
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+var version = "dev"
+
+const defaultPort = 26481
+
+func main() {
+	port := flag.Int("port", envInt("DELOS_BRIDGE_PORT", defaultPort), "port on 127.0.0.1")
+	background := flag.Bool("background", false, "started at login: stay quiet")
+	install := flag.Bool("install", false, "start with the computer")
+	uninstall := flag.Bool("uninstall", false, "stop starting with the computer, and stop the running bridge")
+	quit := flag.Bool("quit", false, "stop the running bridge")
+	showVersion := flag.Bool("version", false, "print the version")
+	flag.Parse()
+
+	if *showVersion {
+		fmt.Println("delos-bridge", version)
+		return
+	}
+	dir := configDir()
+	os.MkdirAll(dir, 0o700)
+	setupLog(dir, *background)
+
+	switch {
+	case *quit:
+		if stopRunning(*port) {
+			notify("Delos Bridge", "Delos Bridge stopped.")
+		} else {
+			notify("Delos Bridge", "Delos Bridge isn't running.")
+		}
+		return
+	case *uninstall:
+		stopRunning(*port)
+		err := setAutostart(false)
+		removeInstalled()
+		if err != nil {
+			notify("Delos Bridge", "Couldn't remove it from startup: "+err.Error())
+		} else {
+			notify("Delos Bridge", "Delos Bridge stopped and won't start with the computer any more.")
+		}
+		return
+	case *install || selfInstallNeeded(*background):
+		if err := installAndStart(*port); err != nil {
+			notify("Delos Bridge", "Couldn't install Delos Bridge: "+err.Error())
+			os.Exit(1)
+		}
+		return
+	}
+
+	st, err := openStore(filepath.Join(dir, "config.json"))
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(*port))
+	if err != nil {
+		if bridgeRunning(*port) {
+			if !*background {
+				notify("Delos Bridge", fmt.Sprintf("Delos Bridge is already running.\n\nIts page: http://127.0.0.1:%d", *port))
+			}
+			return
+		}
+		notify("Delos Bridge", fmt.Sprintf("Port %d is in use by another program.", *port))
+		os.Exit(1)
+	}
+
+	pres := NewPresence()
+	srv := newServer(*port, st, pres)
+	if err := os.WriteFile(filepath.Join(dir, "control-token"), []byte(srv.ctlToken), 0o600); err != nil {
+		log.Printf("control token: %v", err)
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() { pres.run(stop); close(done) }()
+
+	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 20 * time.Second}
+	go hs.Serve(ln)
+	log.Printf("delos-bridge %s on http://127.0.0.1:%d (%d paired)", version, *port, len(st.List()))
+	if !*background && !isWindowsGUI {
+		fmt.Printf("Delos Bridge %s is running — open http://127.0.0.1:%d to see paired sites. Ctrl+C to stop.\n", version, *port)
+	}
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	select {
+	case <-sig:
+	case <-srv.quit:
+	}
+	log.Printf("stopping")
+	hs.Close()
+	close(stop)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
+	os.Remove(filepath.Join(dir, "control-token"))
+}
+
+func envInt(k string, d int) int {
+	if v, err := strconv.Atoi(os.Getenv(k)); err == nil && v > 0 && v < 65536 {
+		return v
+	}
+	return d
+}
+
+func configDir() string {
+	d, err := os.UserConfigDir()
+	if err != nil {
+		d = os.TempDir()
+	}
+	return filepath.Join(d, "delos-bridge")
+}
+
+// setupLog: bridge.log in the config folder (started over when it gets big), and the terminal.
+func setupLog(dir string, quiet bool) {
+	p := filepath.Join(dir, "bridge.log")
+	if fi, err := os.Stat(p); err == nil && fi.Size() > 1<<20 {
+		os.Remove(p)
+	}
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	if quiet || isWindowsGUI {
+		log.SetOutput(f)
+	} else {
+		log.SetOutput(io.MultiWriter(os.Stderr, f))
+	}
+}
+
+// bridgeRunning: is a Delos Bridge (not something else) listening on the port?
+func bridgeRunning(port int) bool {
+	c := http.Client{Timeout: 2 * time.Second}
+	r, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/v1/status", port))
+	if err != nil {
+		return false
+	}
+	defer r.Body.Close()
+	var v struct{ App string }
+	json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&v)
+	return v.App == "delos-bridge"
+}
+
+// stopRunning asks the running bridge to quit (with the token only this user's files have)
+// and waits for it to let go of the port.
+func stopRunning(port int) bool {
+	tok, err := os.ReadFile(filepath.Join(configDir(), "control-token"))
+	if err != nil || !bridgeRunning(port) {
+		return false
+	}
+	req, _ := http.NewRequest("POST", fmt.Sprintf("http://127.0.0.1:%d/control/quit", port), nil)
+	req.Header.Set("X-Bridge-Token", strings.TrimSpace(string(tok)))
+	c := http.Client{Timeout: 3 * time.Second}
+	r, err := c.Do(req)
+	if err != nil {
+		return false
+	}
+	r.Body.Close()
+	for i := 0; i < 50; i++ {
+		ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err == nil {
+			ln.Close()
+			time.Sleep(300 * time.Millisecond) // let the old process exit and release its exe
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return r.StatusCode == 204
+}
+
+// installAndStart: (Windows) copy this program to its own folder; start with the computer; start now.
+func installAndStart(port int) error {
+	stopRunning(port) // an upgrade: the old one holds the port (and, on Windows, its exe)
+	exe, err := installSelf()
+	if err != nil {
+		return err
+	}
+	if err := setAutostart(true); err != nil {
+		return err
+	}
+	cmd := exec.Command(exe, "-background", "-port", strconv.Itoa(port))
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	cmd.Process.Release()
+	for i := 0; i < 30 && !bridgeRunning(port); i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	notify("Delos Bridge", fmt.Sprintf("Delos Bridge %s is running and starts with the computer.\n\n"+
+		"Next: in Delos (web), open Chats → 🎮 Discord status and connect this computer.\n\n"+
+		"Paired sites and settings: http://127.0.0.1:%d", version, port))
+	return nil
+}
+
+// ---------------------------------------------------------------- paired sites
+
+type Store struct {
+	mu      sync.Mutex
+	path    string
+	origins map[string]bool
+}
+
+func openStore(path string) (*Store, error) {
+	s := &Store{path: path, origins: map[string]bool{}}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var c struct {
+		Origins []string `json:"origins"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, err
+	}
+	for _, o := range c.Origins {
+		if n, ok := normOrigin(o); ok {
+			s.origins[n] = true
+		}
+	}
+	return s, nil
+}
+
+func (s *Store) Has(o string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.origins[o]
+}
+
+func (s *Store) List() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return sortedOrigins(s.origins)
+}
+
+func (s *Store) Set(o string, on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if on {
+		s.origins[o] = true
+	} else {
+		delete(s.origins, o)
+	}
+	b, _ := json.MarshalIndent(map[string]any{"origins": sortedOrigins(s.origins)}, "", "  ")
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}

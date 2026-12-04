@@ -43,7 +43,7 @@
 | 👤 | **Profiles & watchlists** — anyone's page shows what they're watching, what they've watched and what they want to watch. |
 | 📱 | **Remote control** — your phone drives Delos on the PC / TV, over the internet — and any DLNA TV at home through the desktop app (**Play on… → TV**). |
 | 📺 | **DLNA for TVs** from the desktop app, with on-the-fly audio conversion and TV copies. |
-| 🎮 | **Discord** — the desktop app shows *Watching …* / *Listening to …* with the poster on your Discord profile (Settings → Discord); admins can add a *Join our Discord* button for everyone. |
+| 🎮 | **Discord** — the desktop app shows *Watching …* / *Listening to …* with the poster on your Discord profile (Settings → Discord), and the web app does too with the small [Delos Bridge](#-use-it-in-a-browser); admins can add a *Join our Discord* button for everyone. |
 | 🛡️ | **Multi-user** with roles, per-library access, limits, announcements and a full admin dashboard. |
 
 ## 📸 Screenshots
@@ -753,6 +753,17 @@ Fold the sidebar to a rail of icons with the ◧ button at its top or `Ctrl+B` (
 #### Remembered per file
 
 For each file, the server remembers your playback position and the audio/subtitle tracks you picked. The browser and the Android app share this, so you can stop on one and continue on the other.
+
+#### Discord status in the browser (Delos Bridge)
+
+The desktop app shows *Watching …* / *Listening to …* on your Discord profile by itself. A web page can't reach the Discord app, so in the browser (or the installed web app) it goes through **Delos Bridge** — a small program (about 9 MB, no window) that runs on the same computer as Discord and listens only on `127.0.0.1:26481`.
+
+1. Download `delos-bridge-…` for your system from the [latest release](https://github.com/un4ckn0wl3z/delos/releases/latest).
+   - **Windows:** run it once. It copies itself to `%LOCALAPPDATA%\Programs\Delos Bridge`, starts with Windows and keeps running. Running a newer download the same way upgrades it.
+   - **macOS / Linux:** `chmod +x delos-bridge-*` (macOS also `xattr -d com.apple.quarantine delos-bridge-*`), then `./delos-bridge-… -install` — it starts at login (LaunchAgent / XDG autostart) and now.
+2. In Delos: **Chats → 🎮 Discord status** → turn it on → **Connect**. The bridge opens its own page asking *Let https://your-server set your Discord status?* → **Allow**. Chrome / Edge may also ask to let the site reach devices on your network — allow it (that's the bridge).
+
+Only sites you allowed can set the status. The bridge's page, `http://127.0.0.1:26481`, shows Discord's state and the allowed sites (Remove), and turns starting with the computer on or off or stops the bridge. `delos-bridge -uninstall` stops it and takes it out of startup. The Application ID and buttons are the server's (**/admin → Discord**), the same as the desktop app; setting it to `off` turns this off too. It needs the site on **https** (or `localhost`): browsers don't let a plain-http page reach the bridge.
 
 </details>
 

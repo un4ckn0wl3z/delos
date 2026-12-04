@@ -2500,9 +2500,134 @@
     }
     async function heartbeat(force) {
       const a = myActivity(), key = a ? a.kind + a.path + a.title + a.playing : '';
+      discordSend(a);
       if (!force && key === SO.lastAct && heartbeat.at && Date.now() - heartbeat.at < 30000) return;
       SO.lastAct = key; heartbeat.at = Date.now();
       try { await apiPost('presence', { activity: a }); } catch (_) {}
+    }
+    // ------------------------------------------------------------ Discord status (through Delos Bridge)
+    // A web page can't reach the Discord client, so a small program on this computer (Delos Bridge,
+    // bridge/ in the repo) passes what we play on to it — the same presence the desktop app shows.
+    // It listens on 127.0.0.1; each Delos site is allowed once on the bridge's own page.
+    const DB = { url: 'http://127.0.0.1:26481', on: !!lsGet('discordBridge', false), tab: Math.random().toString(36).slice(2, 12),
+      st: null, key: '', start: 0, sentNull: false, draw: null, poll: 0 };
+    const DB_LOGO = 'https://raw.githubusercontent.com/un4ckn0wl3z/delos/main/app/assets/icon.png';
+    const discordCfg = () => (BR.me && BR.me.discord) || {};
+    const discordAppId = () => { const id = discordCfg().appId || (BR.me && BR.me.discordAppId) || ''; return id === 'off' ? '' : (id || '1576887610863919255'); };
+    const discordPossible = () => !!discordAppId() && !/Android|iPhone|iPad|iPod|Web0S|webOS|Tizen/i.test(navigator.userAgent);
+    const discordRepo = () => { const g = discordCfg().getUrl || ''; return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?$/.test(g) ? g.replace(/\/$/, '') : 'https://github.com/un4ckn0wl3z/delos'; };
+    async function bridgeCall(path, body, keepalive) {
+      // text/plain: a "simple" request, so no CORS preflight before each update
+      const r = await fetch(DB.url + '/v1/' + path, body === undefined ? { cache: 'no-store' }
+        : { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'text/plain' }, cache: 'no-store', keepalive: !!keepalive });
+      const st = await r.json();
+      if (st.app !== 'delos-bridge') throw new Error('not a bridge');
+      return st;
+    }
+    function bridgeStatus(st) { DB.st = st; if (DB.draw) DB.draw(); }
+    const dText = (s, fb) => { s = String(s || '').trim(); if (s.length < 2) s = fb.length >= 2 ? fb : s + '  '; return s.length > 128 ? s.slice(0, 127) + '…' : s; };
+    function discordButtons(a) {
+      const d = discordCfg(), out = [];
+      let web = d.url || BASE; if (!web.endsWith('/')) web += '/';
+      const add = (label, url) => { if (out.length < 2 && url && url.length <= 512 && /^https?:\/\//.test(url) && !out.some((b) => b.url === url)) out.push({ label, url }); };
+      for (const b of d.buttons || []) {
+        if (b === 'open') add(a.path ? (a.kind === 'music' ? 'Listen on Delos' : 'Watch on Delos') : 'Visit Delos', a.path ? web + '#/open/' + encodeURIComponent(a.path) : web);
+        else if (b === 'web') add('Visit Delos', web);
+        else if (b === 'get') add('Get Delos', discordRepo());
+        else if (b === 'join' && d.invite) add('Join our Discord', d.invite);
+      }
+      return out;
+    }
+    // the activity, like the desktop app's (app/lib/discord.dart)
+    function discordActivity(a) {
+      const music = a.kind === 'music', playing = a.playing !== false;
+      const key = [a.kind, a.path, a.title, a.sub, playing].join('|');
+      const start = playing ? Date.now() - (a.pos || 0) * 1000 : 0;
+      if (key !== DB.key || Math.abs(start - DB.start) > 10000) { DB.key = key; DB.start = start; } // keep it steady, except after a seek
+      const title = dText(a.title, music ? 'Music' : 'A film');
+      const poster = String(a.image || '').startsWith('https://') ? a.image : ''; // covers on the server need a login
+      const state = [a.sub, playing ? '' : 'Paused'].filter(Boolean).join(' · ');
+      const o = { type: music ? 2 : 3, status_display_type: 2, details: title };
+      if (state) o.state = dText(state, '');
+      if (playing && DB.start > 0) o.timestamps = a.dur > 0 ? { start: DB.start, end: DB.start + a.dur * 1000 } : { start: DB.start };
+      o.assets = poster ? { large_image: poster, large_text: dText(title, 'Delos'), small_image: DB_LOGO, small_text: 'Delos' } : { large_image: DB_LOGO, large_text: 'Delos' };
+      const b = discordButtons(a); if (b.length) o.buttons = b;
+      return o;
+    }
+    // called on every heartbeat (every 15 s, and on play / pause): the bridge forgets a tab after 90 s of silence
+    async function discordSend(a, keepalive) {
+      if (!DB.on || !discordPossible() || (DB.st && DB.st.paired === false)) return;
+      if (!a && DB.sentNull && !keepalive) return;
+      DB.sentNull = !a;
+      try { bridgeStatus(await bridgeCall('activity', { clientId: discordAppId(), tab: DB.tab, activity: a ? discordActivity(a) : null }, keepalive)); }
+      catch (_) { bridgeStatus({ down: true }); DB.sentNull = false; }
+    }
+    addEventListener('pagehide', () => { if (DB.on && DB.st && DB.st.paired) discordSend(null, true); });
+
+    async function discordDialog() {
+      toggleChat(false); // the drawer would cover the dialog
+      const ua = navigator.userAgent, rel = discordRepo() + '/releases/latest/download/';
+      const dl = /Windows/.test(ua) ? [['Windows', 'delos-bridge-windows-amd64.exe']]
+        : /Mac OS X/.test(ua) ? [['Mac (Apple silicon)', 'delos-bridge-macos-arm64'], ['Mac (Intel)', 'delos-bridge-macos-amd64']]
+          : [['Linux (x64)', 'delos-bridge-linux-amd64'], ['Linux (ARM64)', 'delos-bridge-linux-arm64']];
+      const dlHtml = dl.map(([n, f]) => `<a class="smkv-btnlink" style="display:inline-block;margin:2px 4px 2px 0" href="${esc(rel + f)}">⬇ Delos Bridge for ${esc(n)}</a>`).join(' ')
+        + ` <a style="color:#7cc4ff;font-size:13px" href="${esc(discordRepo() + '/releases/latest')}" target="_blank" rel="noopener">other systems</a>`;
+      const help = /Windows/.test(ua) ? 'Run it once: it installs itself, starts with Windows and stays out of the way (no window).'
+        : /Mac OS X/.test(ua) ? 'In Terminal: <code>chmod +x delos-bridge-macos-*; xattr -d com.apple.quarantine delos-bridge-macos-*; ./delos-bridge-macos-* -install</code>'
+          : 'In a terminal: <code>chmod +x delos-bridge-linux-*; ./delos-bridge-linux-* -install</code>';
+      let lnaDenied = false;
+      for (const name of ['loopback-network', 'local-network-access']) {
+        try { if ((await navigator.permissions.query({ name })).state === 'denied') lnaDenied = true; } catch (_) { /* not in this browser */ }
+      }
+      const close = detailModal(`<h2 style="margin:24px 0 8px">🎮 Discord status</h2>
+        <p class="smkv-dim2" style="margin:0 0 14px">Show <i>Watching …</i> / <i>Listening to …</i> on your Discord profile while you use Delos in this browser.
+          It needs the Discord app running on this computer and <b>Delos Bridge</b>, a small program that passes it on (a web page can't reach Discord by itself).</p>
+        <label class="smkv-check" style="font-size:14px;color:#d7dce4"><input type="checkbox" id="smkv-dbon" ${DB.on ? 'checked' : ''}> Show what I play on Discord (this browser)</label>
+        <div id="smkv-dbst" style="margin:14px 0 4px;line-height:1.7"></div>`, (root) => {
+        const box = root.querySelector('#smkv-dbst');
+        DB.draw = () => {
+          if (!box.isConnected) { DB.draw = null; clearInterval(DB.poll); return; }
+          const st = DB.st;
+          if (!DB.on) { box.innerHTML = '<span class="smkv-dim2">Off.</span>'; return; }
+          if (!st) { box.innerHTML = '<span class="smkv-dim2">Looking for Delos Bridge…</span>'; return; }
+          if (st.down) {
+            box.innerHTML = `<div>Delos Bridge isn't running on this computer.</div><div style="margin:6px 0">${dlHtml}</div><div class="smkv-dim2">${help}</div>
+              ${lnaDenied ? '<div style="color:#f0c674;margin-top:6px">Your browser blocks this site from reaching programs on this computer — allow <b>Local network access</b> for it in the site settings (🔒 next to the address).</div>'
+                : '<div class="smkv-dim2" style="margin-top:6px">If the browser asks to let this site reach devices on your network, allow it — that\'s how it talks to the bridge.</div>'}`;
+            return;
+          }
+          if (!st.paired) {
+            box.innerHTML = `<div>Delos Bridge ${esc(st.version || '')} found — allow this site once:</div>
+              <div style="margin:8px 0"><button class="smkv-primary" id="smkv-dbpair">🔗 Connect ${esc(location.host)}</button></div>`;
+            box.querySelector('#smkv-dbpair').onclick = () => {
+              window.open(DB.url + '/pair?origin=' + encodeURIComponent(location.origin), 'delos-bridge', 'width=560,height=520');
+              clearInterval(DB.poll);
+              let n = 0;
+              DB.poll = setInterval(async () => {
+                if (++n > 90 || !DB.draw) { clearInterval(DB.poll); return; }
+                try { const s = await bridgeCall('status'); if (s.paired) { clearInterval(DB.poll); DB.st = s; DB.sentNull = false; toast('🎮 Connected to Discord'); discordSend(myActivity()); } }
+                catch (_) { /* keep waiting */ }
+              }, 1500);
+            };
+            return;
+          }
+          const d = { connected: `✅ Connected${st.user ? ` — showing on <b>${esc(st.user)}</b>'s profile` : ''}`, connecting: 'Connecting to Discord…',
+            notRunning: '⚠️ Discord isn\'t running on this computer (or isn\'t signed in).', idle: '✅ Ready — it shows up when you play something.' }[st.discord] || esc(st.discord || '');
+          box.innerHTML = `<div>${d}</div><div class="smkv-dim2">Delos Bridge ${esc(st.version || '')} · <a style="color:#7cc4ff" href="${DB.url}/" target="_blank" rel="noopener">bridge settings</a></div>`;
+        };
+        DB.draw();
+        root.querySelector('#smkv-dbon').onchange = async (e) => {
+          DB.on = e.target.checked; lsSet('discordBridge', DB.on);
+          if (!DB.on) { // take it off the profile now
+            if (DB.st && DB.st.paired) bridgeCall('activity', { clientId: discordAppId(), tab: DB.tab, activity: null }).catch(() => {});
+            DB.st = null; DB.draw(); return;
+          }
+          DB.st = null; DB.sentNull = false; DB.draw();
+          try { bridgeStatus(await bridgeCall('status')); if (DB.st.paired) discordSend(myActivity()); } catch (_) { bridgeStatus({ down: true }); }
+        };
+        if (DB.on) bridgeCall('status').then(bridgeStatus, () => bridgeStatus({ down: true }));
+      });
+      return close;
     }
     const actImg = (img) => img.startsWith('cover:') ? coverUrl(img.slice(6)) : img;
     function actLine(a) {
@@ -2657,7 +2782,7 @@
         <div class="smkv-me">${avatarHtml(BR.me.user, 40)}<div style="flex:1;min-width:0"><b>${esc(BR.me.user)}</b>${adminBadge(BR.me.user)}<div class="smkv-roles">${(BR.me.roles || []).map((r) => `<span class="smkv-role ${r.id === 'guest' ? 'guest' : ''}">${r.id === 'guest' ? '' : '🏷 '}${esc(r.name)}</span>`).join('')}</div>
           <div><button class="smkv-link" id="smkv-avset">Change picture</button>${BR.me.avatar ? ' · <button class="smkv-link" id="smkv-avdel">Remove</button>' : ''}</div></div></div>
         <label class="smkv-check smkv-priv" title="Others still see that you are online; your profile shows only your name"><input type="checkbox" id="smkv-hideact" ${SO.hide ? 'checked' : ''}> Hide what I'm watching from others</label>
-        <a class="smkv-link" href="#/u/${encodeURIComponent(BR.me.user)}" style="display:inline-block;margin:0 0 8px 2px">👤 My profile</a>
+        <div style="margin:0 0 8px 2px"><a class="smkv-link" href="#/u/${encodeURIComponent(BR.me.user)}">👤 My profile</a>${discordPossible() ? ' · <button class="smkv-link" id="smkv-discord" title="Show what you play on your Discord profile">🎮 Discord status</button>' : ''}</div>
         <div class="smkv-convs">${SO.convs.length ? SO.convs.map((v) => `<div class="smkv-conv" data-id="${esc(v.id)}">
           ${v.kind === 'group' ? '<div class="smkv-av">👥</div>' : avatarHtml(v.title, 36, (SO.people.find((x) => x.name === v.title) || {}).online || false)}
           <div class="smkv-cm"><b>${esc(v.title)}${v.kind === 'group' ? '' : adminBadge(v.title)}</b><span class="smkv-dim2">${v.last ? esc((v.last.sys ? '' : v.last.from + ': ') + msgPreview(v.last)) : 'No messages yet'}</span></div>
@@ -2666,6 +2791,7 @@
       c.querySelector('#smkv-newgroup').onclick = () => groupDialog();
       c.querySelector('#smkv-avset').onclick = changeAvatar;
       const avdel = c.querySelector('#smkv-avdel'); if (avdel) avdel.onclick = removeAvatar;
+      const dsb = c.querySelector('#smkv-discord'); if (dsb) dsb.onclick = discordDialog;
       c.querySelector('#smkv-hideact').onchange = async (e) => {
         try { await apiPost('me/privacy', { hideActivity: e.target.checked }); SO.hide = e.target.checked; toast(SO.hide ? "Others won't see what you play" : "Others can see what you play"); }
         catch (x) { toast(x.message); }

@@ -51,7 +51,17 @@ jobs:
               -ldflags="-s -w -X main.version=${{ needs.meta.outputs.version }}" \
               -o dist/streammkv-linux-$arch .
           done
-          (cd dist && sha256sum streammkv-linux-* > SHA256SUMS && cat SHA256SUMS)
+          # Delos Bridge: Discord status for the web app (bridge/) — small, no dependencies
+          go test ./bridge
+          for t in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+            os=${t%/*}; arch=${t#*/}; name=$os; ext=; flags=
+            [ $os = darwin ] && name=macos
+            [ $os = windows ] && ext=.exe && flags=-H=windowsgui
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags="-s -w $flags -X main.version=${{ needs.meta.outputs.version }}" \
+              -o dist/delos-bridge-$name-$arch$ext ./bridge
+          done
+          (cd dist && sha256sum streammkv-linux-* delos-bridge-* > SHA256SUMS && cat SHA256SUMS)
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -67,6 +77,7 @@ jobs:
           - **Windows / Linux:** unzip \`streammkv-windows-x64.zip\` / \`streammkv-linux-x64.tar.gz\` and run Delos (Linux needs \`libmpv2\`, e.g. \`sudo apt install libmpv2\`).
           - **macOS:** unzip \`streammkv-macos.zip\`, move Delos.app to Applications, then run \`xattr -dr com.apple.quarantine /Applications/Delos.app\` once (the app is not notarized).
           - **Web app:** open the server in a browser — it updates with the server.
+          - **Discord status for the web app:** \`delos-bridge-*\` (Windows: run it once — it installs itself and starts with Windows; macOS / Linux: \`./delos-bridge-… -install\`), then in Delos open Chats → 🎮 Discord status.
           NOTES
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber

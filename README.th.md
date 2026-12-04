@@ -43,7 +43,7 @@
 | 👤 | **โปรไฟล์ และ watchlist** หน้าของแต่ละคนบอกว่ากำลังดูอะไร ดูอะไรไปแล้ว และอยากดูอะไร |
 | 📱 | **รีโมต** ใช้มือถือคุม Delos บน PC / ทีวี ผ่านอินเทอร์เน็ตได้ |
 | 📺 | **DLNA ให้ทีวี** จากแอปบน PC แปลงเสียงให้ทีวีได้ทั้งแบบสดและแปลงเก็บไว้ สั่งเล่นและใช้รีโมตจากมือถือได้ (**Play on… → ทีวี**) |
-| 🎮 | **Discord** — แอปบน PC โชว์ *Watching …* / *Listening to …* พร้อมโปสเตอร์บนโปรไฟล์ Discord ของคุณ (Settings → Discord) และ admin เพิ่มปุ่ม *Join our Discord* ให้ทุกคนได้ |
+| 🎮 | **Discord** — แอปบน PC โชว์ *Watching …* / *Listening to …* พร้อมโปสเตอร์บนโปรไฟล์ Discord ของคุณ (Settings → Discord) เว็บก็ได้ผ่านโปรแกรมเล็กๆ [Delos Bridge](#-ใช้ใน-browser) และ admin เพิ่มปุ่ม *Join our Discord* ให้ทุกคนได้ |
 | 🛡️ | **หลาย user** มี role, กำหนด library ที่แต่ละคนเห็น, โควต้า, ประกาศ และหน้า admin ครบ |
 
 ## 📸 ภาพตัวอย่าง
@@ -742,6 +742,17 @@ location /streammkv/ {
 #### จำไว้ทุกไฟล์
 
 server จำตำแหน่งที่ดูถึงและแทร็กเสียง/ซับที่เลือกของแต่ละไฟล์ browser และแอปใช้ข้อมูลเดียวกัน หยุดที่เครื่องหนึ่งแล้วดูต่อที่อีกเครื่องได้
+
+#### สถานะ Discord ใน browser (Delos Bridge)
+
+แอปบน PC โชว์ *Watching …* / *Listening to …* บนโปรไฟล์ Discord ได้เอง แต่หน้าเว็บคุยกับแอป Discord ตรงๆ ไม่ได้ ใน browser (หรือเว็บที่ติดตั้งเป็นแอป) จึงต้องผ่าน **Delos Bridge** — โปรแกรมเล็กๆ (ราว 9 MB ไม่มีหน้าต่าง) ที่รันบนเครื่องเดียวกับ Discord และฟังแค่ `127.0.0.1:26481`
+
+1. โหลด `delos-bridge-…` ของระบบคุณจาก [release ล่าสุด](https://github.com/un4ckn0wl3z/delos/releases/latest)
+   - **Windows:** เปิดครั้งเดียว มันจะ copy ตัวเองไปที่ `%LOCALAPPDATA%\Programs\Delos Bridge` เปิดพร้อม Windows และรันค้างไว้ เปิดไฟล์เวอร์ชันใหม่แบบเดียวกันคืออัปเกรด
+   - **macOS / Linux:** `chmod +x delos-bridge-*` (macOS เพิ่ม `xattr -d com.apple.quarantine delos-bridge-*`) แล้ว `./delos-bridge-… -install` — เปิดตอน login (LaunchAgent / XDG autostart) และเปิดเลยตอนนี้
+2. ใน Delos: **Chats → 🎮 Discord status** → เปิด → **Connect** bridge จะเปิดหน้าของมันเองถามว่า *Let https://server-ของคุณ set your Discord status?* → **Allow** Chrome / Edge อาจถามให้อนุญาตเว็บเข้าถึงอุปกรณ์ในเครือข่ายด้วย — กดอนุญาต (นั่นคือ bridge)
+
+เฉพาะเว็บที่อนุญาตแล้วเท่านั้นที่ตั้งสถานะได้ หน้าของ bridge `http://127.0.0.1:26481` แสดงสถานะ Discord และเว็บที่อนุญาต (Remove) เปิด/ปิดการเปิดพร้อมเครื่อง และหยุด bridge ได้ `delos-bridge -uninstall` หยุดและเอาออกจาก startup Application ID และปุ่มใช้ของ server (**/admin → Discord**) เหมือนแอป PC ตั้งเป็น `off` ก็ปิดอันนี้ด้วย ต้องเปิดเว็บผ่าน **https** (หรือ `localhost`): browser ไม่ให้หน้า http ธรรมดาเข้าถึง bridge
 
 </details>
 
