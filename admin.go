@@ -26,6 +26,7 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/update", s.adminOnly(s.handleUpdateStatus))
 	mux.HandleFunc("POST /api/admin/update/check", s.adminOnly(s.handleUpdateCheck))
 	mux.HandleFunc("POST /api/admin/update/install", s.adminOnly(s.handleUpdateInstall))
+	mux.HandleFunc("POST /api/admin/restart", s.adminOnly(s.handleRestart))
 	mux.HandleFunc("POST /api/admin/settings", s.adminOnly(s.handleSettings))
 	mux.HandleFunc("GET /api/admin/settings", s.adminOnly(s.handleSettingsGet))
 	mux.HandleFunc("POST /api/admin/metadata/test", s.adminOnly(s.handleMetadataTest))
@@ -284,6 +285,7 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"version":   version,
 		"started":   s.started.Unix(),
+		"restart":   restartSupported(), // the Restart button works here
 		"libraries": len(s.libs.List()),
 		"scan":      s.index.Status(),
 		"ffmpeg":    s.ffmpegVersion(),

@@ -129,6 +129,7 @@
   <span class="ver" id="ver"></span>
   <span class="sp"></span>
   <span class="dim" id="who"></span>
+  <button id="btn-restart" hidden title="Start the server again (the same program and settings)">↻ Restart</button>
   <button id="btn-pw">Change password</button>
   <button id="btn-out">Log out</button>
 </header>
@@ -441,6 +442,25 @@
       boot();
     } catch (x) { err.textContent = x.message; }
   };
+  $('#btn-restart').onclick = async () => {
+    const o = await api('admin/overview').catch(() => lastOv) || {};
+    const n = (o.watching || []).filter((w) => w.playing).length;
+    confirmBox(`Restart the server?${n ? ` ${n} ${n === 1 ? 'person is' : 'people are'} watching — playback pauses for a few seconds, then carries on.` : ' Streams pause for a few seconds.'}`, 'Restart', async () => {
+      const r = await api('admin/restart', { method: 'POST' });
+      const b = $('#btn-restart');
+      b.disabled = true; b.textContent = '↻ Restarting…';
+      const t0 = Date.now();
+      const poll = async () => {
+        try {
+          const m = await api('admin/overview');
+          if (m.started !== r.started) { b.disabled = false; b.textContent = '↻ Restart'; toast('Server restarted'); renderOverview(m); return; }
+        } catch (e) {}
+        if (Date.now() - t0 > 60000) { b.disabled = false; b.textContent = '↻ Restart'; toast('The server did not come back — check its log'); return; }
+        setTimeout(poll, 1000);
+      };
+      setTimeout(poll, 1200);
+    }, false);
+  };
   $('#btn-out').onclick = async () => { await api('logout', { method: 'POST' }).catch(() => {}); location.reload(); };
   $('#btn-pw').onclick = () => modal(`<h3>Change password</h3>
       <input type="password" id="o" placeholder="Current password" autocomplete="current-password">
@@ -543,6 +563,7 @@
   let lastOv = null;
   function renderOverview(o) {
     lastOv = o;
+    $('#btn-restart').hidden = !o.restart;
     const lib = o.library || {}, d = o.disk || {};
     const used = d.total ? (1 - d.free / d.total) : 0;
     $('#ver').textContent = 'v' + o.version;
