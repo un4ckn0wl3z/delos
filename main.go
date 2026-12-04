@@ -226,9 +226,7 @@ func main() {
 	s.staticRoutes(mux)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
-	mux.HandleFunc("GET /api/me", s.auth(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"user": userOf(r), "admin": isAdmin(r), "roles": s.users.RoleNames(userOf(r)), "editor": s.canEdit(r), "downloader": s.users.IsDownloader(userOf(r)), "offline": s.users.IsOffline(userOf(r)), "playSave": s.users.CanPlaySave(userOf(r)), "avatar": s.avatars.Version(userOf(r)), "version": version, "https": s.tls.Enabled(), "chatMaxMB": s.settings.Get().ChatMaxMB, "features": s.features(), "discordAppId": s.settings.Get().DiscordAppID, "discord": s.discordConfig(), "discordInvite": s.discordInvite()})
-	}))
+	mux.HandleFunc("GET /api/me", s.auth(s.handleMe))
 	mux.HandleFunc("POST /api/me/password", s.auth(s.handleOwnPassword))
 	mux.HandleFunc("GET /admin", s.handleAdminPage)
 	s.adminRoutes(mux)
@@ -346,10 +344,14 @@ type ctxKey int
 const (
 	ctxUser ctxKey = iota
 	ctxAdmin
+	ctxGuest
 )
 
 func userOf(r *http.Request) string { v, _ := r.Context().Value(ctxUser).(string); return v }
 func isAdmin(r *http.Request) bool  { v, _ := r.Context().Value(ctxAdmin).(bool); return v }
+
+// isGuest: not signed in, using the open-house account (guest.go).
+func isGuest(r *http.Request) bool { v, _ := r.Context().Value(ctxGuest).(bool); return v }
 
 func (s *Server) makeToken(user string, gen int) (string, time.Time) {
 	exp := time.Now().Add(s.cfg.TokenTTL)
@@ -403,6 +405,15 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 		if !ok {
+			// open house: not signed in → the guest account, for browsing and watching only
+			if g := s.guestAccount(); g != "" {
+				if !guestAllowed(r) {
+					httpErr(w, http.StatusForbidden, "sign in to use this — you're visiting as a guest")
+					return
+				}
+				h(w, r.WithContext(guestContext(r.Context(), g)))
+				return
+			}
 			httpErr(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -454,6 +465,18 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	clearSession(w, r)
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	me := map[string]any{"user": userOf(r), "admin": isAdmin(r), "roles": s.users.RoleNames(userOf(r)), "editor": s.canEdit(r), "downloader": s.users.IsDownloader(userOf(r)), "offline": s.users.IsOffline(userOf(r)), "playSave": s.users.CanPlaySave(userOf(r)), "avatar": s.avatars.Version(userOf(r)), "version": version, "https": s.tls.Enabled(), "chatMaxMB": s.settings.Get().ChatMaxMB, "features": s.features(), "discordAppId": s.settings.Get().DiscordAppID, "discord": s.discordConfig(), "discordInvite": s.discordInvite()}
+	if isGuest(r) {
+		// a guest only browses and watches: no editing, downloads, saving files or requests
+		feats := s.features()
+		feats["requests"] = false
+		me["guest"], me["guestUntil"] = true, s.settings.Get().GuestUntil
+		me["roles"], me["editor"], me["downloader"], me["offline"], me["playSave"], me["features"] = []string{}, false, false, false, false, feats
+	}
+	writeJSON(w, 200, me)
 }
 
 // ---------- files ----------

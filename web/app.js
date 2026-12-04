@@ -68,7 +68,7 @@
         <div class="msg"></div>
         <div class="row">
           <button type="button" data-act="refresh" title="Rescan the server's libraries">⟳ Reload libraries</button>
-          <button type="button" data-act="logout">Log out</button>
+          <button type="button" data-act="logout">${document.body.classList.contains('smkv-guest') ? 'Sign in' : 'Log out'}</button>
           <span style="flex:1"></span>
           <button type="button" data-act="cancel">Cancel</button>
           <button type="submit" class="primary">Save</button>
@@ -186,6 +186,9 @@
         document.getElementById('smkv-boot')?.remove();
         f.elements.username.value = lsGet('lastUser', '');
         f.elements.password.value = '';
+        const stay = box.querySelector('.smkv-lstay');
+        stay.hidden = !guest();
+        stay.onclick = () => box.classList.remove('show');
         box.classList.add('show');
         f.elements[f.elements.username.value ? 'password' : 'username'].focus();
         f.onsubmit = async (e) => {
@@ -279,6 +282,9 @@
     // Music (all music libraries merged + its own player).
     BR.mode = lsGet('mode', 'videos');
     const canDownload = () => !!(BR.me && (BR.me.admin || BR.me.downloader));
+    // open house: not signed in, browsing and watching as the admin's guest account
+    const guest = () => !!(BR.me && BR.me.guest);
+    const signIn = () => showLoginForm().then(() => location.reload());
     const feat = (k) => !BR.me || !BR.me.features || BR.me.features[k] !== false; // older servers: everything on
     function modeOf(h) {
       if (/^#\/(downloads|ranking|party|u\/|watchlist)/.test(h)) return BR.mode;
@@ -385,13 +391,13 @@
           + a('#/music/artists', '🎤 Artists', t === 'artists' || cur.startsWith('#/artist/'))
           + a('#/music/genres', '🏷 Genres', t === 'genres')
           + a('#/music/songs', '🎵 Songs', t === 'songs', musicCount)
-          + a('#/music/playlists', '📃 Playlists', t === 'playlists' || cur.startsWith('#/playlist/'))
+          + (guest() ? '' : a('#/music/playlists', '📃 Playlists', t === 'playlists' || cur.startsWith('#/playlist/')))
           + a('#/music/now', `▶ Now playing${A.cur ? '' : ''}`, t === 'now', A.queue.length || '');
         const ml = BR.libs.filter((l) => l.type === 'music');
         if (ml.length > 1 || ml.some((l) => l.owner)) html += '<div class="smkv-navh">Libraries</div>' + libGroups(ml);
       }
-      html += `<div class="smkv-navsep"></div>` + a('#/party', '🎉 Party', cur.startsWith('#/party')) + a('#/ranking', '🏆 Ranking', cur.startsWith('#/ranking'));
-      if (BR.me) html += a('#/watchlist', '⭐ Watchlist', cur.startsWith('#/watchlist'), WL.keys.size || '') + a('#/u/' + encodeURIComponent(BR.me.user), '👤 My profile', cur === '#/u/' + encodeURIComponent(BR.me.user));
+      if (!guest()) html += `<div class="smkv-navsep"></div>` + a('#/party', '🎉 Party', cur.startsWith('#/party')) + a('#/ranking', '🏆 Ranking', cur.startsWith('#/ranking'));
+      if (BR.me && !guest()) html += a('#/watchlist', '⭐ Watchlist', cur.startsWith('#/watchlist'), WL.keys.size || '') + a('#/u/' + encodeURIComponent(BR.me.user), '👤 My profile', cur === '#/u/' + encodeURIComponent(BR.me.user));
       if (feat('requests') && BR.me) html += a('#/requests', '🙋 Requests', cur.startsWith('#/requests'), BR.rqOpen || '');
       if (canDownload()) html += a('#/downloads', '⬇ Downloads', cur.startsWith('#/downloads'));
       if (BR.me && BR.me.discordInvite) html += `<a href="${esc(BR.me.discordInvite)}" target="_blank" rel="noopener"${tip('💬 Join our Discord')}>${lbl('💬 Join our Discord')}</a>`;
@@ -1668,7 +1674,7 @@
       return WL.loaded;
     }
     async function wlButton(slot, q) {
-      if (!slot || q.lib === '_legacy') return;
+      if (!slot || q.lib === '_legacy' || guest()) return;
       await wlLoad();
       if (!slot.isConnected) return;
       const draw = () => {
@@ -2659,6 +2665,12 @@
       const el = $('#smkv-whoami');
       if (!el || !BR.me || !BR.me.user) return;
       el.hidden = false;
+      if (guest()) {
+        el.innerHTML = `<span class="smkv-pav" style="width:24px;height:24px;display:grid;place-items:center;font-size:16px">🎪</span><b>Guest</b><span class="smkv-roles">· Sign in</span>`;
+        el.title = 'Open house: anyone can watch without signing in. Sign in for chat, watchlist, playlists and more.';
+        el.onclick = signIn;
+        return;
+      }
       el.innerHTML = `${avatarHtml(BR.me.user, 24)}<b>${esc(BR.me.user)}</b><span class="smkv-roles">${myRoles()}</span>`;
       el.title = `Signed in as ${BR.me.user}`;
       el.onclick = () => toggleChat(true);
@@ -3299,6 +3311,7 @@
     });
     $('#smkv-settings').onclick = () => openSettings((n) => { S.maxh = n.maxh || S.maxh; selH.value = String(S.maxh); });
     $('#smkv-logout').onclick = async () => {
+      if (guest()) return signIn();
       await fetch(new URL('api/logout', BASE), { method: 'POST', credentials: 'same-origin' });
       location.reload();
     };
@@ -5170,8 +5183,11 @@
       try {
         BR.me = await api('me');
         $('#smkv-admin').hidden = !BR.me.admin;
-        rqCount();
-        wlLoad();
+        document.body.classList.toggle('smkv-guest', guest());
+        if (guest()) {
+          const till = BR.me.guestUntil ? ` until ${new Date(BR.me.guestUntil * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : '';
+          toast(`🎪 Open house${till} — enjoy! Sign in for chat, watchlist and more.`, 7000, { label: 'Sign in', fn: signIn });
+        } else { rqCount(); wlLoad(); }
         $('#smkv-side header b').title = `Signed in as ${BR.me.user} · server ${BR.me.version || '?'}`;
         const ver = $('#smkv-ver'), v = BR.me.version || '';
         ver.textContent = v ? (/^\d/.test(v) ? 'v' + v : v) : '';
@@ -5182,8 +5198,7 @@
       await loadLibs();
       route();
       aRestore();
-      startSocial();
-      partyResume();
+      if (!guest()) { startSocial(); partyResume(); }
     })();
   }
 
@@ -5296,6 +5311,7 @@
   <input name="username" placeholder="Username" autocomplete="username">
   <input name="password" type="password" placeholder="Password" autocomplete="current-password">
   <button type="submit">Sign in</button>
+  <button type="button" class="smkv-lstay" hidden>Keep watching as a guest</button>
   <div class="msg"></div>
 </form></div>`;
 
@@ -5938,6 +5954,9 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 .smkv-aright{display:flex;gap:6px;align-items:center}
 #smkv-login{position:fixed;inset:0;background:rgba(5,6,8,.85);display:none;place-items:center;z-index:50}
 #smkv-login.show{display:grid}
+#smkv-login button.smkv-lstay{background:transparent;border-color:#2a313c;color:#aab3c0}
+body.smkv-guest #smkv-mchat,body.smkv-guest #smkv-people,body.smkv-guest #smkv-vparty,body.smkv-guest #smkv-aparty,
+body.smkv-guest #smkv-mtabs a[data-t=watchlist],body.smkv-guest #smkv-mtabs a[data-t=party]{display:none!important}
 #smkv-login form{background:#151920;border:1px solid #2a313c;border-radius:10px;padding:22px;width:min(340px,90vw);display:flex;flex-direction:column;gap:10px}
 #smkv-login h2{margin:0 0 4px;font-size:17px;color:#fff}
 #smkv-login input[name]{padding:9px 10px;background:#0b0d11;border:1px solid #2a313c;border-radius:6px;color:#fff;font:inherit}

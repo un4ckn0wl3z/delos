@@ -316,6 +316,11 @@ type ServerSettings struct {
 	FTPPassive  string `json:"ftpPassive,omitempty"`
 	FTPPublicIP string `json:"ftpPublicIp,omitempty"`
 	FTPPlain    bool   `json:"ftpPlain,omitempty"`
+	// Open house (guest.go): visitors who aren't signed in use the web app as GuestUser
+	// (never an admin), until GuestUntil (unix seconds, 0 = until switched off).
+	GuestOn    bool   `json:"guestOn,omitempty"`
+	GuestUser  string `json:"guestUser,omitempty"`
+	GuestUntil int64  `json:"guestUntil,omitempty"`
 }
 
 type SettingsStore struct {
@@ -415,6 +420,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		FTPPassive      *string   `json:"ftpPassive"`
 		FTPPublicIP     *string   `json:"ftpPublicIp"`
 		FTPPlain        *bool     `json:"ftpPlain"`
+		GuestOn         *bool     `json:"guestOn"`
+		GuestUser       *string   `json:"guestUser"`
+		GuestUntil      *int64    `json:"guestUntil"`
 	}
 	if !decodeJSON(w, r, &b) {
 		return
@@ -582,6 +590,36 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if b.FTPPlain != nil {
 		cur.FTPPlain = *b.FTPPlain
 	}
+	if b.GuestUser != nil {
+		v := strings.TrimSpace(*b.GuestUser)
+		if v != "" && !s.users.Exists(v) {
+			httpErr(w, 400, "no account named "+v)
+			return
+		}
+		if v != "" && s.users.IsAdmin(v) {
+			httpErr(w, 400, "guests can't use an admin account — pick or add an ordinary one")
+			return
+		}
+		cur.GuestUser = v
+	}
+	if b.GuestUntil != nil {
+		if *b.GuestUntil < 0 {
+			httpErr(w, 400, "bad end time")
+			return
+		}
+		if *b.GuestUntil > 0 && *b.GuestUntil <= time.Now().Unix() {
+			httpErr(w, 400, "the end time has already passed")
+			return
+		}
+		cur.GuestUntil = *b.GuestUntil
+	}
+	if b.GuestOn != nil {
+		cur.GuestOn = *b.GuestOn
+	}
+	if cur.GuestOn && cur.GuestUser == "" {
+		httpErr(w, 400, "pick the account guests use first")
+		return
+	}
 	if b.UserLibRoot != nil {
 		v := strings.TrimSpace(*b.UserLibRoot)
 		if v != "" {
@@ -617,7 +655,7 @@ func (s *Server) adminSettings() map[string]any {
 		"seed":     map[string]any{"ratio": cur.SeedRatio, "hours": cur.SeedHours, "action": cmp.Or(cur.SeedAction, "stop")},
 		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff},
 		"chat":     map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
-		"discord": s.discordConfig(), "ftp": s.ftp.Status()}
+		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus()}
 }
 
 // discordConfig: what the desktop app needs for Rich Presence (also in /api/me).

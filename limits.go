@@ -132,7 +132,7 @@ func (s *Server) acquireStream(ctx context.Context, class, user, path string, co
 func (s *Server) startStream(w http.ResponseWriter, r *http.Request, class string) (release func(), ok bool) {
 	path := r.URL.Query().Get("path")
 	counts := !audioExts[strings.ToLower(filepath.Ext(path))] // music doesn't count per user
-	release, err := s.acquireStream(r.Context(), class, userOf(r), path, counts)
+	release, err := s.acquireStream(r.Context(), class, limitKey(r), path, counts)
 	if err != nil {
 		if le, isLimit := err.(*limitError); isLimit {
 			httpErr(w, le.code, le.msg)
@@ -177,7 +177,7 @@ func (s *Server) handleStreamCheck(w http.ResponseWriter, r *http.Request) {
 	case "transcode":
 		class = ClassTranscode
 	}
-	if le := s.wouldBlock(class, userOf(r), path); le != nil {
+	if le := s.wouldBlock(class, limitKey(r), path); le != nil {
 		httpErr(w, le.code, le.msg)
 		return
 	}

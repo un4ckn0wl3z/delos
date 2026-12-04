@@ -67,6 +67,7 @@
   .update .msg{flex:1;min-width:240px}
   .update.avail{background:#1b2a1f}
   .toggle{display:flex;align-items:center;gap:8px;color:var(--dim);cursor:pointer}
+  input[type=datetime-local]{background:#0b0d11;border:1px solid #2c3440;border-radius:7px;color:#fff;padding:6px 8px;font:inherit;color-scheme:dark}
   select{background:#0b0d11;border:1px solid #2c3440;border-radius:7px;color:#fff;padding:7px 8px;font:inherit}
   .badge.t-movies{background:#3a2a4a;color:#d6b4ff}.badge.t-tv{background:#1e3352;color:#9cc8ff}
   .badge.ts-seeding{background:#23402a;color:#8fe0a0}.badge.ts-downloading{background:#1e3352;color:#9cc8ff}
@@ -253,6 +254,18 @@
     </form>
     <div class="empty" id="meta-note" style="padding-top:0"></div>
     <div id="meta-test" style="padding:0 16px 12px;font-size:13px;line-height:1.7"></div>
+  </section>
+
+  <section data-tab="settings">
+    <h2>🎪 Open house<span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px">anyone can watch on the web without signing in — for a festival or a movie night</span><span class="sp"></span><span id="guest-state" class="badge" hidden></span></h2>
+    <form class="add" id="guest-form" style="border-top:none;font-size:13px;flex-wrap:wrap;gap:10px 18px">
+      <label title="Visitors who aren't signed in use the web app as the account below"><input type="checkbox" name="on"> On</label>
+      <label class="dim" title="Guests see what this account may see (its libraries and roles). Use an ordinary account made for this — admins can't be picked.">Watch as <select name="user"><option value="">— pick an account —</option></select></label>
+      <label class="dim" title="Open house switches itself off at this time. Leave empty to keep it on until you switch it off.">Until <input type="datetime-local" name="until"></label>
+      <span class="sp" style="flex:1"></span>
+      <button class="primary">Save</button>
+    </form>
+    <div class="empty dim" style="padding-top:0;font-size:12px">Guests can browse and play; chat, requests, watchlist, playlists, parties, downloads and saving files still need a sign-in. Signed-in people aren't affected. The apps still ask to sign in.</div>
   </section>
 
   <section data-tab="settings">
@@ -728,6 +741,7 @@
 
   function renderUsers(d) {
     lastUsers = d;
+    fillGuestUsers();
     $('#n-users').textContent = d.users.length;
     const pu = page('users', d.users, () => renderUsers(lastUsers));
     $('#users').innerHTML = `<table><tr><th>User</th><th class="h-m">Last seen</th><th class="h-m">Watching</th><th class="h-m">Created</th><th></th></tr>${
@@ -1012,6 +1026,7 @@
 
   // metadata settings
   function renderMeta(st) {
+    if (st.guest) renderGuest(st.guest);
     if (st.features) {
       const ff = $('#feat-form'), fe = st.features;
       if (document.activeElement.form !== ff) {
@@ -1502,6 +1517,37 @@
       document.activeElement.blur(); toast('Saved');
     } catch (x) { toast(x.message); }
   };
+  // open house: guests watch without signing in (guest.go)
+  const localDT = (ts) => { if (!ts) return ''; const d = new Date(ts * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+  function renderGuest(g) {
+    const f = $('#guest-form'), st = $('#guest-state');
+    st.hidden = !g.on;
+    st.textContent = g.active ? (g.until ? `on until ${new Date(g.until * 1000).toLocaleString()}` : 'on') : `off — ${g.reason || 'not active'}`;
+    st.className = 'badge ' + (g.active ? 'ts-seeding' : 'guest');
+    if (document.activeElement.form === f) return;
+    f.on.checked = g.on;
+    f.user.dataset.v = g.user || '';
+    fillGuestUsers();
+    f.until.value = g.active || !g.on ? localDT(g.until) : '';
+  }
+  function fillGuestUsers() {
+    const sel = $('#guest-form').user, v = sel.dataset.v || '';
+    const users = ((lastUsers && lastUsers.users) || []).filter((u) => !u.admin).map((u) => u.name);
+    if (v && !users.includes(v)) users.unshift(v);
+    sel.innerHTML = '<option value="">— pick an account —</option>' + users.map((n) => `<option${n === v ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  }
+  $('#guest-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (f.on.checked && !f.user.value) return toast('Pick the account guests watch as (add an ordinary account for it in Users)');
+    const until = f.until.value ? Math.floor(new Date(f.until.value).getTime() / 1000) : 0;
+    if (f.on.checked && until && until <= Date.now() / 1000) return toast('That end time has already passed');
+    try {
+      const st = await api('admin/settings', { method: 'POST', body: { guestUser: f.user.value, guestUntil: until, guestOn: f.on.checked } });
+      document.activeElement.blur(); renderMeta(st);
+      toast(f.on.checked ? '🎪 Open house is on — anyone with the link can watch' : 'Open house is off');
+    } catch (x) { toast(x.message); }
+  };
   // ranking data: its size, and clearing what's older than a while (or all of it)
   let rankLoaded = false;
   async function loadRank() {
@@ -1812,6 +1858,7 @@
 
   async function boot() {
     try { me = await api('me', { noLogin: true }); } catch (e) { return showLogin(); }
+    if (me.guest) return showLogin(); // open house: visiting as a guest, not signed in
     $('#who').textContent = me.user;
     $('#ver').textContent = 'v' + me.version;
     if (!me.admin) { $('#self').hidden = false; $('#self-name').textContent = me.user; return; }
