@@ -520,6 +520,9 @@ type Conn struct {
 	Remote string `json:"remote"`
 	Agent  string `json:"agent"`
 	Since  int64  `json:"since"`
+	Rate   uint64 `json:"rate,omitempty"` // bytes/s of its connection (traffic.go), filled in for the admin
+	Sent   uint64 `json:"sent,omitempty"`
+	addr   string // r.RemoteAddr, to find its connection
 }
 
 type ConnRegistry struct {
@@ -539,7 +542,7 @@ func (c *ConnRegistry) Add(user string, r *http.Request, path, kind string) func
 	c.mu.Lock()
 	c.next++
 	id := c.next
-	c.conns[id] = &Conn{ID: id, User: user, Path: path, Kind: kind, Remote: remote, Agent: r.UserAgent(), Since: time.Now().Unix()}
+	c.conns[id] = &Conn{ID: id, User: user, Path: path, Kind: kind, Remote: remote, Agent: r.UserAgent(), Since: time.Now().Unix(), addr: r.RemoteAddr}
 	c.mu.Unlock()
 	return func() {
 		c.mu.Lock()

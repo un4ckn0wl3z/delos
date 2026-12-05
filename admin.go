@@ -294,10 +294,20 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		"disk":      disk,
 		"memory":    ms.Sys,
 		"users":     s.users.Count(),
-		"conns":     s.conns.List(),
+		"conns":     s.connsWithTraffic(),
+		"traffic":   s.traffic.Snapshot(),
 		"watching":  s.watchingNow(),
 		"recent":    s.progress.Recent(7 * 24 * time.Hour),
 	})
+}
+
+// connsWithTraffic: the open streams, each with the speed of its connection.
+func (s *Server) connsWithTraffic() []Conn {
+	cs := s.conns.List()
+	for i := range cs {
+		cs[i].Rate, cs[i].Sent, _ = s.traffic.Of(cs[i].addr)
+	}
+	return cs
 }
 
 // watchingNow: the live player status of everyone online, plus anyone whose app saved a

@@ -54,6 +54,7 @@ type Server struct {
 	progress    *ProgressStore
 	users       *UserStore
 	conns       *ConnRegistry
+	traffic     *Traffic // bytes in and out, speeds (traffic.go)
 	limiter     *StreamLimiter
 	settings    *SettingsStore
 	updater     *Updater
@@ -194,7 +195,7 @@ func main() {
 		log.Fatal(err)
 	}
 	s := &Server{cfg: cfg, media: NewMedia(&cfg), progress: NewProgressStore(cfg.DataDir, legacy),
-		users: users, conns: NewConnRegistry(), limiter: NewStreamLimiter(), started: time.Now(), settings: NewSettingsStore(cfg.DataDir), libs: libs}
+		users: users, conns: NewConnRegistry(), traffic: NewTraffic(), limiter: NewStreamLimiter(), started: time.Now(), settings: NewSettingsStore(cfg.DataDir), libs: libs}
 	s.tools = NewTools(s) // first: puts <data>/bin on PATH before anything runs ffmpeg or yt-dlp
 	if migrated {
 		s.progress.PrefixKeys("main/") // paths are now "<library>/<relative path>"
@@ -278,6 +279,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	ln = s.traffic.Listen(ln) // what goes in and out: admin → Overview
 	if !s.tls.Enabled() {
 		log.Fatal(srv.Serve(ln))
 	}
