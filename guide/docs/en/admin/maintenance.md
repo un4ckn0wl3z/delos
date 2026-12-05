@@ -15,7 +15,7 @@ Every release is on the [releases page](https://github.com/un4ckn0wl3z/delos/rel
 
 ## Where things live
 
-Everything Delos keeps is in the **data folder** (`-data`, by default `~/.cache/streammkv`; `/data` in Docker):
+Everything Delos keeps is in the **data folder** (`-data` — by default `~/.cache/streammkv` on Linux, `%AppData%\Delos` on Windows, `~/Library/Application Support/Delos` on macOS, `/data` in Docker):
 
 | File / folder | What |
 |---|---|

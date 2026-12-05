@@ -22,7 +22,7 @@ flowchart LR
 
 | | |
 |---|---|
-| **คอมที่เปิดทิ้งไว้ตลอด** | Seedbox, VPS หรือ server ที่บ้าน ส่วนใหญ่ใช้ Linux (x64 หรือ arm64) ส่วน Docker ใช้ได้ทุกที่ |
+| **คอมที่เปิดทิ้งไว้ตลอด** | Seedbox, VPS, server ที่บ้าน หรือคอมของคุณเอง — Linux, Windows หรือ macOS (x64 หรือ ARM) ส่วน Docker ใช้ได้ทุกที่ |
 | **สื่อของคุณ** | โฟลเดอร์หนัง ซีรีส์ เพลง หรือวิดีโออื่นๆ บนเครื่องนั้น |
 | **ffmpeg** | มีมาใน Docker image และตัวติดตั้งจะโหลดให้ หรือให้ Delos ติดตั้ง/อัปเดตให้ก็ได้ ([Tools](../admin/settings.md#tools)) |
 | **ไม่บังคับ** | [TMDB](https://www.themoviedb.org/settings/api) API key ฟรี (โปสเตอร์และข้อมูล), rtorrent (โหลด torrent), โดเมนบน Cloudflare (ใบรับรอง HTTPS ที่เบราว์เซอร์เชื่อถือ) |

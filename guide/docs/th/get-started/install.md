@@ -2,6 +2,16 @@
 
 เลือกวิธีที่เหมาะกับเครื่องของคุณ ทุกวิธีได้ Delos ตัวเดียวกัน
 
+| Platform | ไฟล์ server |
+|---|---|
+| Linux x64 / ARM64 (seedbox, VPS, Raspberry Pi, NAS) | `streammkv-linux-amd64` / `streammkv-linux-arm64` หรือ Docker image |
+| Windows 10/11 (x64 / ARM) | `delos-server-windows-amd64.exe` / `delos-server-windows-arm64.exe` |
+| macOS 11+ (Apple Silicon / Intel) | `delos-server-macos-arm64` / `delos-server-macos-amd64` |
+| อะไรก็ได้ที่มี Docker | `ghcr.io/un4ckn0wl3z/delos` (linux/amd64, linux/arm64) |
+
+!!! note "Torrent บน Windows และ macOS"
+    rtorrent เป็นโปรแกรมของ Linux บน Windows และ macOS การโหลด http และ YouTube ใช้ได้ตามปกติ ส่วน torrent ให้ชี้ Delos ไปที่ rtorrent บนเครื่องอื่น (*Downloads → rtorrent*)
+
 === "🐳 Docker"
 
     Image นี้มี server, ffmpeg และ rtorrent ในตัว รองรับ `linux/amd64` และ `linux/arm64`
@@ -56,6 +66,33 @@
     - **Linux / macOS:** โหลด [`deploy.sh`](https://github.com/un4ckn0wl3z/delos/blob/main/deploy/deploy.sh) แล้วรัน `bash deploy.sh`
 
     ตอนจบจะพิมพ์ address, username และ password ให้ รันซ้ำเมื่อไหร่ก็ได้เพื่ออัปเกรด
+
+=== "🪟 Windows"
+
+    1. โหลด `delos-server-windows-amd64.exe` (หรือ `-arm64.exe` สำหรับ Windows on ARM) จาก [release ล่าสุด](https://github.com/un4ckn0wl3z/delos/releases/latest) Windows อาจเตือนว่าไม่รู้จักผู้พัฒนา: กด *More info → Run anyway*
+    2. วางไว้ในโฟลเดอร์ของมันเองแล้วเปิด อนุญาตเมื่อ Windows Firewall ถาม
+    3. หน้าต่างจะแสดง **password ของ admin คนแรก** — login ที่ `http://localhost:8090/admin` โฟลเดอร์ **Videos** ของคุณจะเป็น library แรก
+    4. **⚙ Settings → Tools → ffmpeg → Install** โหลด ffmpeg ให้
+
+    ข้อมูลเก็บที่ `%AppData%\Delos` ใส่ตัวเลือกต่อท้ายชื่อไฟล์ได้ เช่น `delos-server-windows-amd64.exe -root D:\Movies -listen :8090`
+
+    **เปิดพร้อม Windows:** Task Scheduler → *Create Task* → *Run whether user is logged on or not* ตั้ง trigger เป็น *At startup* และ action เป็นไฟล์ `.exe` (พร้อมตัวเลือก) การอัปเดตและ **↻ Restart** ใช้จากหน้า admin ได้
+
+=== "🍎 macOS"
+
+    1. โหลด `delos-server-macos-arm64` (Apple Silicon) หรือ `delos-server-macos-amd64` (Intel) จาก [release ล่าสุด](https://github.com/un4ckn0wl3z/delos/releases/latest)
+    2. ใน Terminal:
+
+        ```bash
+        brew install ffmpeg                       # Delos ต้องใช้ ffmpeg
+        chmod +x delos-server-macos-arm64
+        xattr -d com.apple.quarantine delos-server-macos-arm64   # ยังไม่ได้ notarize
+        ./delos-server-macos-arm64
+        ```
+
+    3. จะพิมพ์ **password ของ admin คนแรก** ออกมา — login ที่ `http://localhost:8090/admin` โฟลเดอร์ **Movies** ของคุณจะเป็น library แรก
+
+    ข้อมูลเก็บที่ `~/Library/Application Support/Delos` **เปิดตอน login:** ใช้ LaunchAgent เช่น `~/Library/LaunchAgents/dev.delos.server.plist` ที่ตั้ง `ProgramArguments` เป็นไฟล์ server และ `RunAtLoad` / `KeepAlive` เป็น true แล้วรัน `launchctl load ~/Library/LaunchAgents/dev.delos.server.plist` การอัปเดตและ **↻ Restart** ใช้จากหน้า admin ได้
 
 === "🛠️ ติดตั้งเอง"
 

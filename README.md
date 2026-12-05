@@ -207,6 +207,8 @@ curl -fsSL https://raw.githubusercontent.com/un4ckn0wl3z/delos/main/deploy/insta
 
 Or run the deploy script from your PC: [`deploy/deploy.cmd`](deploy/deploy.cmd) (Windows) / [`deploy/deploy.sh`](deploy/deploy.sh) (Linux / macOS).
 
+**🪟 Windows / 🍎 macOS** — run `delos-server-windows-amd64.exe` (or `-arm64.exe`) / `delos-server-macos-arm64` (or `-amd64`) from [Releases](https://github.com/un4ckn0wl3z/delos/releases/latest); it prints the first admin's password. See the [guide](https://un4ckn0wl3z.github.io/delos/get-started/install/).
+
 **📲 Apps** — [download from Releases](https://github.com/un4ckn0wl3z/delos/releases/latest):
 
 | Platform | File | Notes |

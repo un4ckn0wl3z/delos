@@ -4,14 +4,14 @@ Set them as command-line flags or environment variables (on a seedbox install th
 
 | Flag | Environment | Default | |
 |---|---|---|---|
-| `-root` | `STREAMMKV_ROOT` | `.` | folder of the first library (later ones are added in the dashboard) |
+| `-root` | `STREAMMKV_ROOT` | Linux `.` · Windows *Videos* · macOS *Movies* | folder of the first library (later ones are added in the dashboard) |
 | `-listen` | `STREAMMKV_LISTEN` | `:8090` | address and port |
-| `-user` / `-pass` | `STREAMMKV_USER` / `STREAMMKV_PASS` | — | the first admin (only while no users exist) |
+| `-user` / `-pass` | `STREAMMKV_USER` / `STREAMMKV_PASS` | `admin` / made up and printed | the first admin (only while no users exist) |
 | `-secret` | `STREAMMKV_SECRET` | random, saved in `<data>/secret.key` | key that signs sign-in tokens |
 | `-ffmpeg` / `-ffprobe` | `STREAMMKV_FFMPEG` / `STREAMMKV_FFPROBE` | from PATH (or Delos's copy) | |
 | `-ext` | `STREAMMKV_EXT` | `.mkv,.mp4,.m4v,.avi,.webm,.mov,.ts,…` | video file extensions |
-| `-cache` | `STREAMMKV_CACHE` | `~/.cache/streammkv` | subtitle and preview cache |
-| `-data` | `STREAMMKV_DATA` | same as the cache | users, settings, progress, libraries, … |
+| `-cache` | `STREAMMKV_CACHE` | Linux `~/.cache/streammkv` · others: the user cache folder `/Delos` | subtitle and preview cache |
+| `-data` | `STREAMMKV_DATA` | Linux: same as the cache · Windows `%AppData%\Delos` · macOS `~/Library/Application Support/Delos` | users, settings, progress, libraries, … |
 | `-max-streams` | `STREAMMKV_MAX_STREAMS` | `3` | starting value of the *Transcodes* limit |
 | `-tls` | `STREAMMKV_TLS` | `on` | https on the same port (`off` to disable) |
 | `-tls-cert` / `-tls-key` | `STREAMMKV_TLS_CERT` / `STREAMMKV_TLS_KEY` | — | your own certificate (reloaded when the file changes) |

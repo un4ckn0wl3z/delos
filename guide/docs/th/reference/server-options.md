@@ -4,14 +4,14 @@
 
 | Flag | Environment | ค่าเริ่มต้น | |
 |---|---|---|---|
-| `-root` | `STREAMMKV_ROOT` | `.` | โฟลเดอร์ของ library แรก (library อื่นเพิ่มในหน้า admin) |
+| `-root` | `STREAMMKV_ROOT` | Linux `.` · Windows *Videos* · macOS *Movies* | โฟลเดอร์ของ library แรก (library อื่นเพิ่มในหน้า admin) |
 | `-listen` | `STREAMMKV_LISTEN` | `:8090` | address และ port |
-| `-user` / `-pass` | `STREAMMKV_USER` / `STREAMMKV_PASS` | — | admin คนแรก (ใช้เฉพาะตอนที่ยังไม่มี user) |
+| `-user` / `-pass` | `STREAMMKV_USER` / `STREAMMKV_PASS` | `admin` / สุ่มแล้วพิมพ์ออกมา | admin คนแรก (ใช้เฉพาะตอนที่ยังไม่มี user) |
 | `-secret` | `STREAMMKV_SECRET` | สุ่ม เก็บไว้ใน `<data>/secret.key` | key ที่ใช้ sign token การ login |
 | `-ffmpeg` / `-ffprobe` | `STREAMMKV_FFMPEG` / `STREAMMKV_FFPROBE` | จาก PATH (หรือ copy ของ Delos) | |
 | `-ext` | `STREAMMKV_EXT` | `.mkv,.mp4,.m4v,.avi,.webm,.mov,.ts,…` | นามสกุลไฟล์วิดีโอ |
-| `-cache` | `STREAMMKV_CACHE` | `~/.cache/streammkv` | แคช subtitle และภาพตัวอย่าง |
-| `-data` | `STREAMMKV_DATA` | เหมือนกับ cache | user การตั้งค่า ตำแหน่งที่ดู library … |
+| `-cache` | `STREAMMKV_CACHE` | Linux `~/.cache/streammkv` · อื่นๆ: โฟลเดอร์แคชของ user `/Delos` | แคช subtitle และภาพตัวอย่าง |
+| `-data` | `STREAMMKV_DATA` | Linux: เหมือนกับ cache · Windows `%AppData%\Delos` · macOS `~/Library/Application Support/Delos` | user การตั้งค่า ตำแหน่งที่ดู library … |
 | `-max-streams` | `STREAMMKV_MAX_STREAMS` | `3` | ค่าเริ่มต้นของลิมิต *Transcodes* |
 | `-tls` | `STREAMMKV_TLS` | `on` | https บน port เดียวกัน (`off` เพื่อปิด) |
 | `-tls-cert` / `-tls-key` | `STREAMMKV_TLS_CERT` / `STREAMMKV_TLS_KEY` | — | ใบรับรองของคุณเอง (โหลดใหม่เมื่อไฟล์เปลี่ยน) |

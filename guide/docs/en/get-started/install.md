@@ -2,6 +2,16 @@
 
 Pick the way that fits your machine. All of them give you the same Delos.
 
+| Platform | Server file |
+|---|---|
+| Linux x64 / ARM64 (seedbox, VPS, Raspberry Pi, NAS) | `streammkv-linux-amd64` / `streammkv-linux-arm64`, or the Docker image |
+| Windows 10/11 (x64 / ARM) | `delos-server-windows-amd64.exe` / `delos-server-windows-arm64.exe` |
+| macOS 11+ (Apple Silicon / Intel) | `delos-server-macos-arm64` / `delos-server-macos-amd64` |
+| Anything with Docker | `ghcr.io/un4ckn0wl3z/delos` (linux/amd64, linux/arm64) |
+
+!!! note "Torrents on Windows and macOS"
+    rtorrent is a Linux program. On Windows and macOS, http and YouTube downloads work as usual; for torrents, point Delos at an rtorrent on another machine (*Downloads → rtorrent*).
+
 === "🐳 Docker"
 
     The image has the server, ffmpeg and a built-in rtorrent, for `linux/amd64` and `linux/arm64`.
@@ -56,6 +66,33 @@ Pick the way that fits your machine. All of them give you the same Delos.
     - **Linux / macOS:** download [`deploy.sh`](https://github.com/un4ckn0wl3z/delos/blob/main/deploy/deploy.sh) and run `bash deploy.sh`.
 
     At the end it prints the address, user name and password. Run it again any time to upgrade.
+
+=== "🪟 Windows"
+
+    1. Download `delos-server-windows-amd64.exe` (or `-arm64.exe` for Windows on ARM) from the [latest release](https://github.com/un4ckn0wl3z/delos/releases/latest). Windows may warn that it's from an unknown publisher: *More info → Run anyway*.
+    2. Put it in a folder of its own and run it. Allow it on your network when Windows Firewall asks.
+    3. The window shows the **first admin's password** — sign in at `http://localhost:8090/admin`. Your **Videos** folder becomes the first library.
+    4. **⚙ Settings → Tools → ffmpeg → Install** downloads ffmpeg for you.
+
+    Data lives in `%AppData%\Delos`. Options go after the file name, e.g. `delos-server-windows-amd64.exe -root D:\Movies -listen :8090`.
+
+    **Start with Windows:** Task Scheduler → *Create Task* → *Run whether user is logged on or not*, trigger *At startup*, action: the `.exe` (with its options). Updates and **↻ Restart** work from the dashboard.
+
+=== "🍎 macOS"
+
+    1. Download `delos-server-macos-arm64` (Apple Silicon) or `delos-server-macos-amd64` (Intel) from the [latest release](https://github.com/un4ckn0wl3z/delos/releases/latest).
+    2. In Terminal:
+
+        ```bash
+        brew install ffmpeg                       # Delos needs ffmpeg
+        chmod +x delos-server-macos-arm64
+        xattr -d com.apple.quarantine delos-server-macos-arm64   # it isn't notarized
+        ./delos-server-macos-arm64
+        ```
+
+    3. It prints the **first admin's password** — sign in at `http://localhost:8090/admin`. Your **Movies** folder becomes the first library.
+
+    Data lives in `~/Library/Application Support/Delos`. **Start at login:** a LaunchAgent, e.g. `~/Library/LaunchAgents/dev.delos.server.plist` with `ProgramArguments` set to the binary and `RunAtLoad` / `KeepAlive` true, then `launchctl load ~/Library/LaunchAgents/dev.delos.server.plist`. Updates and **↻ Restart** work from the dashboard.
 
 === "🛠️ By hand"
 

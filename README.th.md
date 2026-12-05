@@ -204,6 +204,8 @@ curl -fsSL https://raw.githubusercontent.com/un4ckn0wl3z/delos/main/deploy/insta
 
 หรือรันสคริปต์จาก PC แล้วตอบคำถามไม่กี่ข้อ: [`deploy/deploy.cmd`](deploy/deploy.cmd) (Windows) / [`deploy/deploy.sh`](deploy/deploy.sh) (Linux / macOS)
 
+**🪟 Windows / 🍎 macOS** — เปิด `delos-server-windows-amd64.exe` (หรือ `-arm64.exe`) / `delos-server-macos-arm64` (หรือ `-amd64`) จาก [Releases](https://github.com/un4ckn0wl3z/delos/releases/latest) แล้วจะพิมพ์ password ของ admin คนแรกออกมา ดู[คู่มือ](https://un4ckn0wl3z.github.io/delos/th/get-started/install/)
+
 **📲 แอป** — [ดาวน์โหลดจาก Releases](https://github.com/un4ckn0wl3z/delos/releases/latest):
 
 | Platform | ไฟล์ | หมายเหตุ |

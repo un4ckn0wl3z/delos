@@ -22,7 +22,7 @@ flowchart LR
 
 | | |
 |---|---|
-| **A computer that stays on** | A seedbox, a VPS or a home server. Linux (x64 or arm64) is the usual choice; Docker works everywhere. |
+| **A computer that stays on** | A seedbox, a VPS, a home server or your own PC — Linux, Windows or macOS (x64 or ARM); Docker works everywhere. |
 | **Your media** | Folders of films, series, music or other videos on that computer. |
 | **ffmpeg** | Included in the Docker image and fetched by the installers. Delos can also install and update it for you ([Tools](../admin/settings.md#tools)). |
 | **Optional** | A free [TMDB](https://www.themoviedb.org/settings/api) API key (posters and info), rtorrent (torrent downloads), a domain on Cloudflare (a trusted HTTPS certificate). |

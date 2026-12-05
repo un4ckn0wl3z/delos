@@ -15,7 +15,7 @@
 
 ## ข้อมูลอยู่ที่ไหน {#where-things-live}
 
-ทุกอย่างที่ Delos เก็บอยู่ใน **โฟลเดอร์ data** (`-data` ค่าเริ่มต้น `~/.cache/streammkv`, ใน Docker คือ `/data`):
+ทุกอย่างที่ Delos เก็บอยู่ใน **โฟลเดอร์ data** (`-data` ค่าเริ่มต้นบน Linux คือ `~/.cache/streammkv`, Windows `%AppData%\Delos`, macOS `~/Library/Application Support/Delos`, ใน Docker คือ `/data`):
 
 | ไฟล์ / โฟลเดอร์ | คืออะไร |
 |---|---|
