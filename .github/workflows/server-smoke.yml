@@ -3,7 +3,7 @@
 name: server-smoke
 on:
   push:
-    branches: [main]
+    branches: ['**']
     paths: ['*.go', 'go.mod', 'web/**', '.github/workflows/server-smoke.yml']
   workflow_dispatch:
 permissions:
