@@ -59,6 +59,7 @@ A **film page** shows the poster and backdrop, year, rating, genres, overview, d
 
 - **▶ Play** / **▶ Resume** — when it resumes, *Resumed at 45:12* pops up with **Start over**.
 - **🎞 Trailer** — plays the YouTube trailer over the page.
+- **○ Mark watched / ✓ Watched** — see [Watched marks](#watched-marks) below.
 - **☆ Watchlist** — add it to your [watchlist](../together/profiles-ranking.md).
 - **📤 Send to a friend** — share it in a chat as a card they can tap to play.
 - **Versions** — several files of the same film (e.g. 1080p and 4K) are grouped; pick one.
@@ -66,6 +67,19 @@ A **film page** shows the poster and backdrop, year, rating, genres, overview, d
 - **✎ Edit** for admins and editors — see [Fixing & organising](library-tools.md).
 
 A **series page** has season tabs, episodes with stills and overviews, and **Next up** — the next episode to watch. When an episode ends, the player offers **▶ Play next**.
+
+## Watched marks
+
+So you never wonder *"did I see this one?"*, Delos keeps a **✓** for every film and episode you've watched — your own, nobody else's.
+
+- Anything you **play to the end** gets its ✓ by itself.
+- You can also set it by hand: **○ Mark watched** on a film page, the **○ / ✓** button on each episode row, or the **○ / ✓** next to a file in a plain folder. Click it again to take the ✓ off.
+- **✓ Mark season watched** (next to the season tabs) does a whole season at once — handy when you saw it somewhere else. When the whole season is ✓, the button turns into **○ Season not watched**.
+- Watched films show a green **✓** on their poster; a series gets the ✓ once every episode is watched, and *3/10 watched* under its poster while you're part-way. A season tab gets a ✓ when it's done.
+- **Next up** and the series **▶ Play** button skip episodes already ✓, so they land on the first one you haven't seen.
+- Marking something watched forgets where you stopped in it, so it leaves *Continue watching*.
+
+Everything you watched is also listed on your [profile](../together/profiles-ranking.md) under **✓ Watched**, where **Clear all ✓ watched…** takes every ✓ off at once (where you stopped in unfinished ones stays).
 
 ## Your settings
 

@@ -131,10 +131,13 @@ class PosterCard extends StatelessWidget {
     this.badge = '',
     this.round = false,
     this.raw = '',
+    this.done = false,
     required this.onTap,
     this.onLongPress,
   });
   final String title, subtitle, image, badge;
+  /// ✓ in the corner: watched
+  final bool done;
   /// original file name(s), shown while "File names" is on
   final String raw;
   final Map<String, String>? headers;
@@ -158,6 +161,7 @@ class PosterCard extends StatelessWidget {
             child: Stack(fit: StackFit.expand, children: [
               NetImage(image, headers: headers, placeholder: title),
               ProgressStrip(progress),
+              if (done) const Positioned(top: 6, left: 6, child: DoneDot()),
               if (badge.isNotEmpty)
                 Positioned(
                   top: 6,
@@ -297,4 +301,17 @@ class SheetBody extends StatelessWidget {
   final Widget child;
   @override
   Widget build(BuildContext context) => SafeArea(top: false, child: SingleChildScrollView(child: child));
+}
+
+/// The green ✓ of something watched.
+class DoneDot extends StatelessWidget {
+  const DoneDot({super.key, this.size = 22});
+  final double size;
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: const BoxDecoration(color: Color(0xFF2F9E5B), shape: BoxShape.circle, boxShadow: [BoxShadow(color: Colors.black54, blurRadius: 6)]),
+        child: Icon(Icons.check, size: size * .68, color: Colors.white),
+      );
 }

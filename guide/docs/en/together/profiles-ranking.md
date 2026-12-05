@@ -5,7 +5,7 @@
 Everyone has a profile — web: **👤 My profile** in the sidebar, or click a name (address `#/u/<name>`); app: Chat → *My profile*, or tap someone on the ranking.
 
 - **Watching now** — films and series started in the last 60 days (one card per series, at the episode they're on).
-- **Watched** — everything watched to the end, newest first; a series is one card (*12 episodes*).
+- **Watched** — everything watched to the end or [marked ✓](../watch/web-app.md#watched-marks), newest first; a series is one card (*12 episodes*). On your own profile, **Clear all ✓ watched…** takes every ✓ off.
 - **⭐ Watchlist** — films and series they want to watch.
 - **🎵 Recently played** and top artists and albums.
 - Hours watched and listened, finished films and episodes, the streak and **badges**.

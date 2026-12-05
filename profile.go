@@ -333,6 +333,13 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
 	for p, t := range st.Done[name] {
 		done[p] = t
 	}
+	st.mu.Unlock()
+	for p, t := range s.progress.DoneOf(name) { // marked watched by hand
+		if done[p] == 0 {
+			done[p] = t
+		}
+	}
+	st.mu.Lock()
 	first := ""
 	for d := range st.Days[name] {
 		if first == "" || d < first {

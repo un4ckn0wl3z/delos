@@ -38,6 +38,7 @@ jobs:
           curl -fsS -b jar -H 'content-type: application/json' -d '{"artwork":false}' http://127.0.0.1:8099/api/admin/snapshots | head -c 300; echo
           curl -fsS -b jar "http://127.0.0.1:8099/api/admin/browse?path=" | head -c 300; echo
           before=$(curl -fsS -b jar http://127.0.0.1:8099/api/admin/overview | python3 -c "import json,sys;print(json.load(sys.stdin)['started'])")
+          sleep 1.2 # "started" is in whole seconds
           curl -fsS -b jar -X POST http://127.0.0.1:8099/api/admin/restart; echo
           sleep 3
           up || { echo "did not come back"; cat server.log; exit 1; }

@@ -20,6 +20,7 @@ type Progress struct {
 	Audio    *int    `json:"audio,omitempty"` // audio-relative index (0:a:N)
 	Sub      *int    `json:"sub,omitempty"`   // subtitle-relative index, -1 = off
 	Gain     float64 `json:"gain,omitempty"`  // volume boost for this file (×1.5 … ×3); 0 = none
+	Done     int64   `json:"done,omitempty"`  // when it was watched to the end or marked watched; 0 = not
 	Updated  int64   `json:"updated"`
 }
 
@@ -213,6 +214,9 @@ func (ps *ProgressStore) Update(user string, u progressUpdate) {
 	}
 	if u.Done || (p.Duration > 0 && p.Pos > p.Duration-120) {
 		p.Pos = 0 // finished: forget the position but keep track choices
+		if p.Done == 0 {
+			p.Done = time.Now().Unix()
+		}
 	}
 	if u.Audio != nil {
 		p.Audio = u.Audio
@@ -237,6 +241,65 @@ func clampGain(g float64) float64 {
 		return 3
 	}
 	return math.Round(g*100) / 100
+}
+
+// SetDone marks files watched (where they stopped is forgotten) or not watched.
+func (ps *ProgressStore) SetDone(user string, paths []string, on bool) {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	m := ps.users[user]
+	if m == nil {
+		m = map[string]*Progress{}
+		ps.users[user] = m
+	}
+	now := time.Now().Unix()
+	for _, path := range paths {
+		p := m[path]
+		if p == nil {
+			if !on {
+				continue
+			}
+			p = &Progress{}
+			m[path] = p
+		}
+		if on {
+			p.Pos, p.Done = 0, now
+		} else {
+			p.Done = 0
+		}
+		p.Updated = now
+	}
+	ps.dirty = true
+}
+
+// ClearDone takes every watched mark of a user off; returns how many.
+func (ps *ProgressStore) ClearDone(user string) int {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	n := 0
+	for _, p := range ps.users[user] {
+		if p.Done != 0 {
+			p.Done = 0
+			n++
+		}
+	}
+	if n > 0 {
+		ps.dirty = true
+	}
+	return n
+}
+
+// DoneOf: path → when, for everything a user has watched or marked watched.
+func (ps *ProgressStore) DoneOf(user string) map[string]int64 {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	out := map[string]int64{}
+	for path, p := range ps.users[user] {
+		if p.Done != 0 {
+			out[path] = p.Done
+		}
+	}
+	return out
 }
 
 // GET  /api/progress            → {"items": {path: Progress}}

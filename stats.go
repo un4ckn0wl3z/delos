@@ -123,6 +123,39 @@ func (st *Stats) Video(user, path string, pos, dur float64, done bool) {
 	}
 }
 
+// FinishedOf: path → when the user first watched it to the end.
+func (st *Stats) FinishedOf(user string) map[string]int64 {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	out := make(map[string]int64, len(st.Done[user]))
+	for p, t := range st.Done[user] {
+		out[p] = t
+	}
+	return out
+}
+
+// Unfinish forgets that paths were watched to the end (nil = all of them); returns how many.
+func (st *Stats) Unfinish(user string, paths []string) int {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	n := 0
+	if paths == nil {
+		n = len(st.Done[user])
+		delete(st.Done, user)
+	} else {
+		for _, p := range paths {
+			if _, ok := st.Done[user][p]; ok {
+				delete(st.Done[user], p)
+				n++
+			}
+		}
+	}
+	if n > 0 {
+		st.dirty = true
+	}
+	return n
+}
+
 // Music: a "now listening" heartbeat (only sent while playing). nil = stopped / paused.
 func (st *Stats) Music(user string, a *Activity) {
 	now := time.Now()

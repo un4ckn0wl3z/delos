@@ -54,6 +54,9 @@ class Item {
   set pos(double v) => j['pos'] = v;
   int get watched => _i(j['watched']);
   set watched(int v) => j['watched'] = v;
+  /// When it was marked ✓ watched (by hand or by playing to the end); 0 = not.
+  int get done => _i(j['done']);
+  set done(int v) => j['done'] = v;
   String get title => _s(j['title']);
   int get year => _i(j['year']);
   int get movieId => _i(j['movieId']);
@@ -273,6 +276,20 @@ class LibraryRepo {
         if (it.path == path) {
           it.pos = pos;
           it.watched = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        }
+      }
+    }
+  }
+
+  /// After a ✓ change: the cached copies follow.
+  void setDone(Iterable<String> paths, bool on) {
+    final set = paths.toSet(), now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    for (final d in _data.values) {
+      for (final it in d.items) {
+        if (set.contains(it.path)) {
+          it.done = on ? now : 0;
+          if (on) it.pos = 0;
+          it.watched = now;
         }
       }
     }

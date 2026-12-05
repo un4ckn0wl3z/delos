@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../api.dart' show ApiException;
 import '../offline/store.dart';
 import '../item_menu.dart';
 import '../library.dart';
@@ -111,6 +112,7 @@ class _MoviesViewState extends State<MoviesView> {
                       subtitle: [if (g.year > 0) '${g.year}', if ((g.meta?.rating ?? 0) > 0) '★ ${g.meta!.rating.toStringAsFixed(1)}'].join(' · '),
                       image: g.meta?.poster ?? '',
                       progress: g.main.progress,
+                      done: g.items.any((i) => i.done > 0),
                       raw: rawOf(g.items.map((i) => i.name), RawNames.tmdb(g.meta?.tmdbId ?? 0)),
                       badge: [
                         if (g.items.any((i) => OfflineStore.instance.downloaded(widget.app.api.settings.server, i.path) != null)) '📥',
@@ -165,6 +167,29 @@ class MovieScreen extends StatefulWidget {
 }
 
 class _MovieScreenState extends State<MovieScreen> {
+  /// ✓ Watched / Mark watched, for every version of the film
+  Widget _doneButton(List<Item> items) {
+    final done = items.map((i) => i.done).fold(0, (a, b) => a > b ? a : b);
+    return ActionChip(
+      avatar: Icon(done > 0 ? Icons.check_circle : Icons.radio_button_unchecked, size: 18, color: done > 0 ? const Color(0xFF3EC27A) : null),
+      label: Text(done > 0 ? 'Watched ${fmtDay(done)}' : 'Mark watched'),
+      tooltip: done > 0 ? 'Tap to mark it not watched' : null,
+      onPressed: () async {
+        final on = done == 0, paths = [for (final i in items) i.path];
+        final messenger = ScaffoldMessenger.of(context);
+        try {
+          await widget.app.api.setWatched(paths, on);
+        } on ApiException catch (e) {
+          messenger.showSnackBar(SnackBar(content: Text(e.message)));
+          return;
+        }
+        widget.app.repo.setDone(paths, on);
+        if (mounted) setState(() {});
+        messenger.showSnackBar(SnackBar(duration: const Duration(seconds: 2), content: Text(on ? '✓ Marked watched' : 'Marked not watched')));
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final g = movieGroups(widget.data).where((x) => x.key == widget.groupKey).firstOrNull;
@@ -219,6 +244,7 @@ class _MovieScreenState extends State<MovieScreen> {
                   Chips(m?.genres ?? const []),
                   if ((m?.director ?? '').isNotEmpty) Padding(padding: const EdgeInsets.only(top: 6), child: Text('Director: ${m!.director}', style: const TextStyle(color: Color(0xFF8B95A5)))),
                   Wrap(spacing: 8, children: [
+                    if (widget.data.info.id != '_legacy') _doneButton(g.items),
                     WatchlistButton(app: widget.app, lib: widget.data.info.id, movie: m != null ? int.tryParse(g.key) : null),
                     TrailerButton(app: widget.app, lib: widget.data.info.id, movie: g.key),
                   ]),

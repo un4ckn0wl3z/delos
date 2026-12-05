@@ -277,6 +277,7 @@ func main() {
 	s.toolRoutes(mux)
 	s.loginPageRoutes(mux)
 	s.snapshotRoutes(mux)
+	s.watchedRoutes(mux)
 
 	s.flushOnExit()
 	srv := &http.Server{

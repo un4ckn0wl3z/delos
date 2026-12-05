@@ -650,7 +650,7 @@
     const tmdbTag = (id) => id > 0 ? `TMDB #${id}` : 'not matched on TMDB';
     function posterCard(o) {
       return `<div class="smkv-card" data-k="${esc(o.key)}">
-        <div class="smkv-poster${o.square ? ' sq' : ''}${o.wide ? ' wide' : ''}">${o.img ? `<img loading="lazy" src="${esc(o.img)}" alt="">` : `<span>${esc(o.title)}</span>`}${o.badge ? `<em>${esc(o.badge)}</em>` : ''}${o.bar || ''}${o.x ? `<button class="smkv-cx" title="${esc(o.x)}" aria-label="${esc(o.x)}">✕</button>` : ''}</div>
+        <div class="smkv-poster${o.square ? ' sq' : ''}${o.wide ? ' wide' : ''}">${o.img ? `<img loading="lazy" src="${esc(o.img)}" alt="">` : `<span>${esc(o.title)}</span>`}${o.badge ? `<em>${esc(o.badge)}</em>` : ''}${o.bar || ''}${o.done ? `<i class="smkv-done" title="${esc(o.done === true ? 'Watched' : o.done)}">✓</i>` : ''}${o.x ? `<button class="smkv-cx" title="${esc(o.x)}" aria-label="${esc(o.x)}">✕</button>` : ''}</div>
         <div class="smkv-ct">${esc(o.title)}</div><div class="smkv-cs">${esc(o.sub || '')}</div>${o.raw || ''}</div>`;
     }
     function bindCards(root, fn) {
@@ -779,8 +779,9 @@
     }
     const seriesCard = (d, s) => {
       const miss = missingCount(d, s.meta, s.eps);
-      return posterCard({ key: s.key, title: s.meta.title, img: s.meta.poster, badge: miss ? `${miss} missing` : '',
-        sub: `${s.eps.length} file${s.eps.length > 1 ? 's' : ''}${s.meta.year ? ' · ' + s.meta.year : ''}`, raw: rawNames(s.eps, tmdbTag(s.meta.tmdbId || 0)) });
+      const seen = s.eps.filter((e) => e.done).length, all = seen === s.eps.length;
+      return posterCard({ key: s.key, title: s.meta.title, img: s.meta.poster, badge: miss ? `${miss} missing` : '', done: all ? 'All watched' : false,
+        sub: `${seen && !all ? `${seen}/${s.eps.length} watched` : `${s.eps.length} file${s.eps.length > 1 ? 's' : ''}`}${s.meta.year ? ' · ' + s.meta.year : ''}`, raw: rawNames(s.eps, tmdbTag(s.meta.tmdbId || 0)) });
     };
     // the "Series" row on top of a movie / plain-folder library
     // sel (pick mode): picked series are 'show:<key>' in it
@@ -895,7 +896,8 @@
         view.innerHTML = series + (series && list.length ? '<h3 class="smkv-h">🎬 Movies</h3>' : '') + (list.length ? `<div class="smkv-grid smkv-movies">${list.map((g) => {
           const it = g.items.find((i) => i.pos) || g.items[0];
           return (sel ? `<div class="smkv-pickwrap${sel.has(String(g.key)) ? ' picked' : ''}">` : '') + posterCard({ key: String(g.key), title: g.meta?.title || it.title || it.name, sub: [g.meta?.year || it.year, g.meta?.rating ? '★ ' + g.meta.rating.toFixed(1) : ''].filter(Boolean).join(' · '),
-            img: g.meta?.poster, bar: progressBar(it), badge: g.items.length > 1 ? g.items.length + ' versions' : '', raw: rawNames(g.items, tmdbTag(g.meta?.id || 0)) }) + (sel ? '</div>' : '');
+            img: g.meta?.poster, bar: progressBar(it), done: (g.items.find((i) => i.done) || {}).done ? doneWhen(g.items.find((i) => i.done).done) : false,
+            badge: g.items.length > 1 ? g.items.length + ' versions' : '', raw: rawNames(g.items, tmdbTag(g.meta?.id || 0)) }) + (sel ? '</div>' : '');
         }).join('')}</div>` : series ? '' : '<div class="smkv-dim">No movies</div>') + (sel ? selBar([...groups.values()].filter((g) => sel.has(String(g.key))).reduce((n, g) => n + g.items.length, 0) + pickedEps(d, sel).length) : '');
         view.querySelectorAll('.smkv-movies .smkv-card').forEach((c) => c.onclick = () => {
           if (!sel) return movieDetail(lib, c.dataset.k);
@@ -994,7 +996,7 @@
             <div class="smkv-facts">${[m?.year || items[0].year, m?.runtime ? m.runtime + ' min' : '', m?.rating ? '★ ' + m.rating.toFixed(1) : ''].filter(Boolean).map(esc).join(' · ')}</div>
             <div class="smkv-chips">${(m?.genres || []).map((g) => `<a href="#/lib/${encodeURIComponent(lib)}/${encodeURIComponent(g)}">${esc(g)}</a>`).join('')}</div>
             ${m?.director ? `<div class="smkv-dim2">Director: ${esc(m.director)}</div>` : ''}
-            <div class="smkv-dbtns"><span class="smkv-wlslot"></span><span class="smkv-wlslot"></span><span class="smkv-trlslot"></span></div>
+            <div class="smkv-dbtns">${guest() || lib === '_legacy' ? '' : `<button class="smkv-wlbtn smkv-donebtn${items.some((i) => i.done) ? ' on' : ''}" title="${items.some((i) => i.done) ? esc(doneWhen(items.find((i) => i.done).done)) + ' — click to mark it not watched' : 'Mark it watched (you can take it off again)'}">${items.some((i) => i.done) ? '✓ Watched' : '○ Mark watched'}</button>`}<span class="smkv-wlslot"></span><span class="smkv-wlslot"></span><span class="smkv-trlslot"></span></div>
           </div>
         </div>
         ${m?.overview ? `<p class="smkv-ov">${esc(m.overview)}</p>` : ''}
@@ -1011,6 +1013,13 @@
         (root, close) => {
           trailerButton(root.querySelector('.smkv-trlslot'), { lib, movie: String(key) }, t);
           if (m && /^-?\d+$/.test(String(key))) wlButton(root.querySelector('.smkv-wlslot'), { lib, movie: +key });
+          const db = root.querySelector('.smkv-donebtn');
+          if (db) db.onclick = async () => {
+            const on = !items.some((i) => i.done);
+            if (!(await setWatched(lib, items.map((i) => i.path), on))) return;
+            db.classList.toggle('on', on); db.textContent = on ? '✓ Watched' : '○ Mark watched';
+            if (location.hash.startsWith('#/lib/' + encodeURIComponent(lib))) route();
+          };
           root.querySelectorAll('.smkv-file').forEach((row) => {
             row.querySelector('.smkv-play').onclick = () => { close(); playVideo(row.dataset.p); };
             const r = row.querySelector('.smkv-restart');
@@ -1178,10 +1187,22 @@
       const sorted = [...eps].sort(epSort);
       const inProg = sorted.filter((e) => e.pos > 0).sort((a, b) => (b.watched || 0) - (a.watched || 0))[0];
       if (inProg) return inProg;
+      // after the last one touched, the first not yet watched; else the first not watched at all
       const lastWatched = sorted.map((e, i) => ({ e, i })).filter((x) => x.e.watched).sort((a, b) => b.e.watched - a.e.watched)[0];
-      if (lastWatched) return sorted[lastWatched.i + 1] || sorted[0];
-      return sorted[0];
+      if (lastWatched) { const n = sorted.slice(lastWatched.i + 1).find((e) => !e.done); if (n) return n; }
+      return sorted.find((e) => !e.done) || sorted[0];
     }
+
+    // ✓ watched marks (watched.go): on or off for files; the library's copy is updated in place
+    async function setWatched(lib, paths, on) {
+      if (!paths.length) return false;
+      try { await apiPost('watched', { paths, on }); } catch (x) { toast(x.message); return false; }
+      const now = Math.floor(Date.now() / 1000), set = new Set(paths);
+      for (const d of [BR.data[lib]].filter(Boolean)) for (const it of d.items) if (set.has(it.path)) { it.done = on ? now : 0; if (on) it.pos = 0; it.watched = now; }
+      toast(on ? (paths.length > 1 ? `✓ ${paths.length} marked watched` : '✓ Marked watched') : (paths.length > 1 ? `${paths.length} marked not watched` : 'Marked not watched'), 2500);
+      return true;
+    }
+    const doneWhen = (t) => t ? 'Watched ' + new Date(t * 1000).toLocaleDateString() : '';
 
     // ---- undoing joins: a series made of several (folders TMDB matched to the same show, or files
     // grouped by hand) can be taken apart again, and parts kept apart can join again
@@ -1244,12 +1265,13 @@
       const eps = d.items.filter((it) => it.show === key).sort(epSort);
       const sh = (d.shows || {})[key] || { title: eps[0]?.title || key };
       const seasons = [...new Set(eps.map((e) => e.season))].sort((a, b) => a - b);
-      const next = nextUp(eps);
+      let next = nextUp(eps);
       let season = lsGet('season:' + lib + ':' + key, next ? next.season : seasons[0]);
       if (!seasons.includes(season)) season = seasons[0];
       setToolbar(`<a class="smkv-back" href="#/lib/${encodeURIComponent(lib)}">← ${esc((BR.libs.find((l) => l.id === lib) || {}).name || 'Back')}</a>`, draw);
       const missing = missingCount(d, sh, eps);
       function draw() {
+        next = nextUp(eps);
         const rows = eps.filter((e) => e.season === season && matchQ(e.episodeTitle, e.name, e.episodeOverview)).map((e) => ({ n: e.episode || 0, e }))
           .concat(searchQ ? [] : missingEps(d, sh, eps, season).map((m) => ({ n: m.episode, m })))
           .sort((a, b) => a.n - b.n || (a.e ? 0 : 1));
@@ -1266,7 +1288,9 @@
             </div>
           </div>
           ${castRow(sh.cast)}
-          <div class="smkv-tabs">${seasons.map((s) => `<button data-s="${s}" class="${s === season ? 'on' : ''}">${s ? 'Season ' + s : 'Other'}</button>`).join('')}</div>
+          <div class="smkv-tabs">${seasons.map((s) => `<button data-s="${s}" class="${s === season ? 'on' : ''}">${s ? 'Season ' + s : 'Other'}${eps.filter((e) => e.season === s).every((e) => e.done) ? ' ✓' : ''}</button>`).join('')}
+            ${guest() ? '' : (() => { const se = eps.filter((e) => e.season === season), all = se.length && se.every((e) => e.done);
+              return `<span style="flex:1"></span><button class="smkv-seasondone" data-x="1" title="${all ? 'Take the ✓ off every episode of this season' : 'Put a ✓ on every episode of this season'}">${all ? '○ Season not watched' : '✓ Mark season watched'}</button>`; })()}</div>
           <div class="smkv-eps">${rows.map(({ e, m }) => m ? `
             <div class="smkv-ep smkv-skel${m.future ? ' future' : ''}" title="${m.future ? 'Not aired yet' : 'Not on the server yet'}">
               <div class="smkv-still"><span>${m.future ? '🗓' : '＋'}</span></div>
@@ -1275,13 +1299,23 @@
             </div>` : `
             <div class="smkv-ep" data-p="${esc(e.path)}">
               <div class="smkv-still">${e.still ? `<img loading="lazy" src="${esc(e.still)}">` : '<span>▶</span>'}${progressBar(e)}</div>
-              <div style="flex:1"><b>${e.episode ? epLabel(e) + ' · ' : ''}${esc(e.episodeTitle || e.name)}</b>${canEditLib(lib) ? `<button class="smkv-epedit" data-p="${esc(e.path)}" title="Edit episode">✎</button>` : ''}${canDelete(lib) ? `<button class="smkv-epedit smkv-epdel" data-p="${esc(e.path)}" title="Delete this episode file">🗑</button>` : ''}
-                <div class="smkv-dim2">${[e.duration ? fmtTime(e.duration) : '', e.pos ? 'watched to ' + fmtTime(e.pos) : ''].filter(Boolean).join(' · ')}</div>
+              <div style="flex:1"><b>${e.episode ? epLabel(e) + ' · ' : ''}${esc(e.episodeTitle || e.name)}</b>${guest() ? '' : `<button class="smkv-epedit smkv-epdone${e.done ? ' on' : ''}" data-p="${esc(e.path)}" title="${e.done ? esc(doneWhen(e.done)) + ' — click to mark it not watched' : 'Mark watched'}">${e.done ? '✓' : '○'}</button>`}${canEditLib(lib) ? `<button class="smkv-epedit" data-p="${esc(e.path)}" title="Edit episode">✎</button>` : ''}${canDelete(lib) ? `<button class="smkv-epedit smkv-epdel" data-p="${esc(e.path)}" title="Delete this episode file">🗑</button>` : ''}
+                <div class="smkv-dim2">${[e.duration ? fmtTime(e.duration) : '', e.pos ? 'watched to ' + fmtTime(e.pos) : '', e.done && !e.pos ? '✓ ' + doneWhen(e.done) : ''].filter(Boolean).join(' · ')}</div>
                 ${rawNames([e], (e.dir ? e.dir + '/ · ' : '') + `S${e.season}E${e.episode}${e.episodeEnd ? '–E' + e.episodeEnd : ''}`)}
                 ${e.episodeOverview ? `<p>${esc(e.episodeOverview)}</p>` : ''}</div>
             </div>`).join('')}</div>`;
-        view.querySelectorAll('.smkv-tabs button').forEach((b) => b.onclick = () => { season = +b.dataset.s; lsSet('season:' + lib + ':' + key, season); draw(); });
+        view.querySelectorAll('.smkv-tabs button[data-s]').forEach((b) => b.onclick = () => { season = +b.dataset.s; lsSet('season:' + lib + ':' + key, season); draw(); });
         view.querySelectorAll('.smkv-ep[data-p]').forEach((r) => r.onclick = () => playVideo(r.dataset.p));
+        view.querySelectorAll('.smkv-epdone').forEach((b) => b.onclick = async (ev) => {
+          ev.stopPropagation();
+          const e = eps.find((x) => x.path === b.dataset.p);
+          if (await setWatched(lib, [e.path], !e.done)) draw();
+        });
+        const sd = view.querySelector('.smkv-seasondone');
+        if (sd) sd.onclick = async () => {
+          const se = eps.filter((e) => e.season === season), on = !se.every((e) => e.done);
+          if (await setWatched(lib, se.map((e) => e.path), on)) draw();
+        };
         const n = view.querySelector('#smkv-next');
         if (n) n.onclick = () => playVideo(next.path);
         trailerButton(view.querySelector('.smkv-trlslot'), { lib, show: key }, sh.title);
@@ -1299,7 +1333,7 @@
           const e = eps.find((x) => x.path === b.dataset.p);
           deleteFiles([e.path], `S${e.season}E${e.episode} (${e.name})`);
         });
-        view.querySelectorAll('.smkv-epedit:not(.smkv-epdel)').forEach((b) => b.onclick = (ev) => {
+        view.querySelectorAll('.smkv-epedit:not(.smkv-epdel):not(.smkv-epdone)').forEach((b) => b.onclick = (ev) => {
           ev.stopPropagation();
           const e = eps.find((x) => x.path === b.dataset.p);
           editDialog({ lib, title: e.name, keys: [e.path], fields: { showTitle: e.title || sh.title, season: e.season, episode: e.episode, episodeTitle: e.episodeTitle || '', episodeOverview: e.episodeOverview || '', still: e.still || '' } });
@@ -1795,8 +1829,14 @@
         + music
         + sec('⭐ Watchlist', p.watchlist, p.me ? 'Add films and series with ☆ Watchlist on their page.' : 'Empty.', {})
         + sec('✓ Watched', p.watched, 'Nothing watched to the end yet.', { grid: true, when: true })
+        + (p.me && p.watched.length ? '<div style="margin-top:6px"><button class="smkv-btn2" id="smkv-donaclr" title="Take the ✓ off everything you watched — where you stopped in unfinished ones stays">Clear all ✓ watched…</button></div>' : '')
         + (p.me ? `<div class="smkv-dim2" style="margin-top:18px">Everyone signed in to this server can see this page (titles in libraries they can't open are left out).
             To keep it private, turn on <i>Hide what I'm watching from others</i> in 💬 Chat.</div>` : '');
+      const dclr = $('#smkv-donaclr');
+      if (dclr) dclr.onclick = async () => {
+        if (!confirm('Take the ✓ off everything you watched?\n\nFilms and episodes show as not watched again (your "Watched" list empties, and badges for finished titles go too).')) return;
+        try { const r = await apiPost('watched/clear', {}); BR.data = {}; toast(`Cleared ${r.cleared} ✓`, 3000); profileView(name); } catch (x) { toast(x.message); }
+      };
       if (p.me) {
         const again = () => profileView(name);
         view.querySelector('.smkv-profpic').onclick = () => changeAvatar(again);
@@ -2396,7 +2436,7 @@
         let html = series ? series + (files.length ? '<h3 class="smkv-h">📁 Files</h3>' : '') : '', lastDir = null;
         for (const f of files) {
           if (f.dir !== lastDir) { lastDir = f.dir; html += `<div class="smkv-dir">${esc(f.dir || '/')}</div>`; }
-          html += `<div class="smkv-item${sel && sel.has(f.path) ? ' picked' : ''}" data-path="${esc(f.path)}"><div class="smkv-name">${sel ? `<input type="checkbox" class="smkv-pick" ${sel.has(f.path) ? 'checked' : ''}>` : ''}${esc(f.name)}${canEditLib(lib) && !sel ? '<button class="smkv-epedit smkv-fser" title="Put this file in a series">📺</button>' : ''}${canDelete(lib) ? '<button class="smkv-epedit smkv-fdel" title="Delete this file">🗑</button>' : ''}</div>
+          html += `<div class="smkv-item${sel && sel.has(f.path) ? ' picked' : ''}" data-path="${esc(f.path)}"><div class="smkv-name">${sel ? `<input type="checkbox" class="smkv-pick" ${sel.has(f.path) ? 'checked' : ''}>` : ''}${esc(f.name)}${!sel && !guest() ? `<button class="smkv-epedit smkv-epdone smkv-fdone${f.done ? ' on' : ''}" title="${f.done ? esc(doneWhen(f.done)) + ' — click to mark it not watched' : 'Mark watched'}">${f.done ? '✓' : '○'}</button>` : ''}${canEditLib(lib) && !sel ? '<button class="smkv-epedit smkv-fser" title="Put this file in a series">📺</button>' : ''}${canDelete(lib) ? '<button class="smkv-epedit smkv-fdel" title="Delete this file">🗑</button>' : ''}</div>
             <div class="smkv-sub">${fmtSize(f.size)}${f.pos ? ` · <span class="smkv-resume">⏵ ${fmtTime(f.pos)}</span>` : ''}</div></div>`;
         }
         view.innerHTML = (html || '<div class="smkv-dim">No files</div>') + (sel ? selBar([...sel].filter((k) => !k.startsWith('show:')).length + pickedEps(d, sel).length) : '');
@@ -2414,6 +2454,11 @@
           editDialog({ lib, title: f.name, keys: [f.path], fields: { showTitle: '', season: 1, episode: '', episodeTitle: '' } });
         });
         view.querySelectorAll('.smkv-fdel').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); const p = b.closest('.smkv-item').dataset.path; deleteFiles([p], p.split('/').pop()); });
+        view.querySelectorAll('.smkv-fdone').forEach((b) => b.onclick = async (ev) => {
+          ev.stopPropagation();
+          const f = d.items.find((x) => x.path === b.closest('.smkv-item').dataset.path);
+          if (await setWatched(lib, [f.path], !f.done)) draw();
+        });
       }
       draw();
     }
@@ -5909,6 +5954,9 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 .smkv-poster span{padding:10px;color:#8b95a5;font-size:13px;word-break:break-word}
 .smkv-poster em{position:absolute;top:6px;right:6px;font-style:normal;font-size:11px;background:rgba(0,0,0,.7);color:#fff;border-radius:6px;padding:1px 6px}
 .smkv-pbar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.5)}
+.smkv-done{position:absolute;top:6px;left:6px;width:22px;height:22px;border-radius:50%;background:#2f9e5b;color:#fff;font-style:normal;font-size:13px;font-weight:700;display:grid;place-items:center;box-shadow:0 1px 6px rgba(0,0,0,.5)}
+.smkv-epdone.on{color:#3ec27a!important;font-weight:700;opacity:1}
+.smkv-donebtn.on{border-color:#2f9e5b!important;color:#7de3a6!important}
 .smkv-pbar i{display:block;height:100%;background:#4a9eff}
 .smkv-ct{color:#e3e7ed;margin-top:7px;font-size:13.5px;line-height:1.3;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .smkv-cs{color:#6f7988;font-size:12px}

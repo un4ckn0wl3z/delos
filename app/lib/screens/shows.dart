@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../api.dart' show ApiException;
 import '../item_menu.dart';
 import '../library.dart';
 import '../trailers.dart';
+import '../util.dart' show fmtDay;
 import '../widgets.dart';
 import 'home_screen.dart';
 import 'profile.dart';
@@ -63,8 +65,9 @@ class _ShowsViewState extends State<ShowsView> {
                   for (final k in keys)
                     PosterCard(
                       title: d!.shows[k]?.title ?? shows[k]!.first.title,
-                      subtitle: '${shows[k]!.length} episodes${(d!.shows[k]?.year ?? 0) > 0 ? ' · ${d!.shows[k]!.year}' : ''}',
+                      subtitle: '${_seenOf(shows[k]!) ?? '${shows[k]!.length} episodes'}${(d!.shows[k]?.year ?? 0) > 0 ? ' · ${d!.shows[k]!.year}' : ''}',
                       image: d!.shows[k]?.poster ?? '',
+                      done: shows[k]!.every((e) => e.done > 0),
                       badge: _missingBadge(d!, k, shows[k]!),
                       raw: rawOf(shows[k]!.map((e) => e.name), RawNames.tmdb(d!.shows[k]?.tmdbId ?? 0)),
                       onTap: () async {
@@ -79,6 +82,12 @@ class _ShowsViewState extends State<ShowsView> {
       ),
     ]);
   }
+}
+
+/// "3/10 watched" while part of a series is ✓ (null: none or all).
+String? _seenOf(List<Item> eps) {
+  final n = eps.where((e) => e.done > 0).length;
+  return n > 0 && n < eps.length ? '$n/${eps.length} watched' : null;
 }
 
 String _missingBadge(LibData d, String key, List<Item> eps) {
@@ -102,8 +111,9 @@ List<Widget> seriesCards(BuildContext context, AppCtx app, LibData d, String q, 
     for (final k in keys)
       PosterCard(
         title: d.shows[k]?.title ?? shows[k]!.first.title,
-        subtitle: '📺 ${shows[k]!.length} file${shows[k]!.length > 1 ? 's' : ''}${(d.shows[k]?.year ?? 0) > 0 ? ' · ${d.shows[k]!.year}' : ''}',
+        subtitle: '📺 ${_seenOf(shows[k]!) ?? '${shows[k]!.length} file${shows[k]!.length > 1 ? 's' : ''}'}${(d.shows[k]?.year ?? 0) > 0 ? ' · ${d.shows[k]!.year}' : ''}',
         image: d.shows[k]?.poster ?? '',
+        done: shows[k]!.every((e) => e.done > 0),
         badge: _missingBadge(d, k, shows[k]!),
         raw: rawOf(shows[k]!.map((e) => e.name), RawNames.tmdb(d.shows[k]?.tmdbId ?? 0)),
         onTap: () async {
@@ -128,8 +138,13 @@ Item? nextUp(List<Item> eps) {
       last = i;
     }
   }
-  if (last >= 0 && last + 1 < sorted.length) return sorted[last + 1];
-  return sorted.first;
+  // after the last one touched, the first not yet ✓; else the first not ✓ at all
+  if (last >= 0) {
+    for (final e in sorted.skip(last + 1)) {
+      if (e.done == 0) return e;
+    }
+  }
+  return sorted.firstWhere((e) => e.done == 0, orElse: () => sorted.first);
 }
 
 class ShowScreen extends StatefulWidget {
@@ -152,6 +167,23 @@ class _ShowScreenState extends State<ShowScreen> {
     } else {
       Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => ShowScreen(app: widget.app, data: fresh, show: widget.show)));
     }
+  }
+
+  Future<void> _mark(List<Item> list, bool on) async {
+    final paths = [for (final e in list) if ((e.done > 0) != on) e.path];
+    if (paths.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await widget.app.api.setWatched(paths, on);
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+    widget.app.repo.setDone(paths, on);
+    if (mounted) setState(() {});
+    messenger.showSnackBar(SnackBar(
+        duration: const Duration(seconds: 2),
+        content: Text(on ? (paths.length > 1 ? '✓ ${paths.length} marked watched' : '✓ Marked watched') : (paths.length > 1 ? '${paths.length} marked not watched' : 'Marked not watched'))));
   }
 
   Future<void> _play(Item it) async {
@@ -236,7 +268,20 @@ class _ShowScreenState extends State<ShowScreen> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
             child: Wrap(spacing: 8, children: [
-              for (final s in seasons) ChoiceChip(label: Text(s == 0 ? 'Other' : 'Season $s'), selected: s == season, onSelected: (_) => setState(() => season = s)),
+              for (final s in seasons)
+                ChoiceChip(
+                    label: Text('${s == 0 ? 'Other' : 'Season $s'}${eps.where((e) => e.season == s).every((e) => e.done > 0) ? ' ✓' : ''}'),
+                    selected: s == season,
+                    onSelected: (_) => setState(() => season = s)),
+              Builder(builder: (_) {
+                final se = eps.where((e) => e.season == season).toList();
+                final all = se.isNotEmpty && se.every((e) => e.done > 0);
+                return ActionChip(
+                  avatar: Icon(all ? Icons.remove_done : Icons.done_all, size: 18),
+                  label: Text(all ? 'Season not watched' : 'Mark season watched'),
+                  onPressed: () => _mark(se, !all),
+                );
+              }),
             ]),
           ),
         ),
@@ -257,7 +302,11 @@ class _ShowScreenState extends State<ShowScreen> {
                     child: SizedBox(
                       width: 150,
                       height: 84,
-                      child: Stack(fit: StackFit.expand, children: [NetImage(e.still, placeholder: 'E${e.episode}'), ProgressStrip(e.progress)]),
+                      child: Stack(fit: StackFit.expand, children: [
+                        NetImage(e.still, placeholder: 'E${e.episode}'),
+                        ProgressStrip(e.progress),
+                        if (e.done > 0) const Positioned(top: 5, left: 5, child: DoneDot(size: 20)),
+                      ]),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -265,11 +314,18 @@ class _ShowScreenState extends State<ShowScreen> {
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text('${e.episode > 0 ? '${e.epLabel} · ' : ''}${e.episodeTitle.isNotEmpty ? e.episodeTitle : e.name}', maxLines: 2, overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontWeight: FontWeight.w500)),
-                      if (e.duration > 0) Text(fmtDur(e.duration), style: const TextStyle(fontSize: 12, color: Color(0xFF7D8696))),
+                      if (e.duration > 0 || e.done > 0)
+                        Text([if (e.duration > 0) fmtDur(e.duration), if (e.done > 0 && e.pos == 0) '✓ Watched ${fmtDay(e.done)}'].join(' · '),
+                            style: TextStyle(fontSize: 12, color: e.done > 0 && e.pos == 0 ? const Color(0xFF3EC27A) : const Color(0xFF7D8696))),
                       if (e.episodeOverview.isNotEmpty)
                         Text(e.episodeOverview, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: Color(0xFF9AA3B2))),
                       RawText('${e.dir.isNotEmpty ? '${e.dir}/' : ''}${e.name}\nS${e.season}E${e.episode}${e.episodeEnd > 0 ? '–E${e.episodeEnd}' : ''}'),
                     ]),
+                  ),
+                  IconButton(
+                    tooltip: e.done > 0 ? 'Watched — tap to mark it not watched' : 'Mark watched',
+                    icon: Icon(e.done > 0 ? Icons.check_circle : Icons.radio_button_unchecked, color: e.done > 0 ? const Color(0xFF3EC27A) : const Color(0xFF5D6675)),
+                    onPressed: () => _mark([e], e.done == 0),
                   ),
                 ]),
               ),

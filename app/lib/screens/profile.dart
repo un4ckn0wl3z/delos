@@ -225,6 +225,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  /// Takes the ✓ off everything you watched.
+  Future<void> _clearWatched() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear all ✓ watched?'),
+        content: const Text('Films and episodes show as not watched again — your “Watched” list empties, and badges for finished titles go too. '
+            'Where you stopped in unfinished ones stays.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Clear all')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final n = await widget.app.api.clearWatched();
+      widget.app.repo.invalidate();
+      messenger.showSnackBar(SnackBar(content: Text('Cleared $n ✓')));
+      await _load();
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
   Future<void> _removeAvatar() async {
     setState(() => _avBusy = true);
     try {
@@ -432,6 +458,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         _row(widget.app, p['watchlist'] as List),
                       _head('✓ Watched', (p['watched'] as List).length),
                       if ((p['watched'] as List).isEmpty) _empty('Nothing watched to the end yet.') else _grid(widget.app, p['watched'] as List, when: true),
+                      if (p['me'] == true && (p['watched'] as List).isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(icon: const Icon(Icons.remove_done, size: 18), label: const Text('Clear all ✓ watched…'), onPressed: _clearWatched),
+                          ),
+                        ),
                       if (p['me'] == true)
                         const Padding(
                           padding: EdgeInsets.fromLTRB(16, 24, 16, 0),

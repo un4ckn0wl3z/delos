@@ -881,7 +881,9 @@ class _VideosViewState extends State<VideosView> {
         ));
       }
       rows.add(ListTile(
-        leading: Icon(f.pos > 0 ? Icons.play_circle_fill : Icons.movie_outlined, color: f.pos > 0 ? Theme.of(context).colorScheme.primary : null),
+        leading: f.done > 0 && f.pos == 0
+            ? const Icon(Icons.check_circle, color: Color(0xFF3EC27A))
+            : Icon(f.pos > 0 ? Icons.play_circle_fill : Icons.movie_outlined, color: f.pos > 0 ? Theme.of(context).colorScheme.primary : null),
         title: Text(f.name, maxLines: 2, overflow: TextOverflow.ellipsis),
         subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(f.pos > 0 ? '${fmtSize(f.size)} · ${fmtDur(f.pos)} / ${fmtDur(f.duration)}' : fmtSize(f.size)),

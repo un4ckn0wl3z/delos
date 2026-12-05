@@ -29,10 +29,13 @@ The top bar has **📣 announcements**, **📡 Remote** (control your PC / TV), 
 - **Play and save offline** — saves it to this device while you watch
 - **Play on…** — your PC or TV; this phone becomes the [remote](remote.md)
 - **Send to a friend…** — share it into a chat
+- **Mark as watched** / **Mark as not watched** — the [✓ watched mark](../watch/web-app.md#watched-marks); on a series it covers every episode
 - **Remove from Continue watching**
 - **Download to this device** (films, episodes) / **Save to this device** (songs) and **Remove from this device** — with the *offline* permission
 - **Identify…** / **Re-detect** — fix the match on TMDB (admins and editors)
 - **Delete from server** — in your own personal library
+
+Watched films and episodes show a green **✓**. On a series page each episode has a **○ / ✓** button and **Mark season watched** sits next to the season chips; a film page has **Mark watched**. **Clear all ✓ watched…** is on your profile.
 
 ## The player
 

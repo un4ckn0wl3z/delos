@@ -8,6 +8,14 @@ String fmtTime(double secs) {
   return h > 0 ? '$h:${m.toString().padLeft(2, '0')}:$ss' : '$m:$ss';
 }
 
+/// A unix time as a short day: "5 Dec 2026".
+String fmtDay(int ts) {
+  if (ts <= 0) return '';
+  final d = DateTime.fromMillisecondsSinceEpoch(ts * 1000);
+  const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return '${d.day} ${m[d.month - 1]} ${d.year}';
+}
+
 String fmtSize(int b) {
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
   var v = b.toDouble();

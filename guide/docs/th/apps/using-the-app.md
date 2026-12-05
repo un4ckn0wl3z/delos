@@ -29,10 +29,13 @@
 - **Play and save offline** — เซฟลงเครื่องไปพร้อมกับดู
 - **Play on…** — เล่นบนคอมหรือทีวี มือถือเครื่องนี้กลายเป็น[รีโมท](remote.md)
 - **Send to a friend…** — ส่งเข้าแชท
+- **Mark as watched** / **Mark as not watched** — [เครื่องหมายดูแล้ว ✓](../watch/web-app.md#watched-marks) ถ้ากดที่ซีรีส์จะติดทุกตอน
 - **Remove from Continue watching**
 - **Download to this device** (หนัง ตอน) / **Save to this device** (เพลง) และ **Remove from this device** — ต้องมีสิทธิ์ *offline*
 - **Identify…** / **Re-detect** — แก้การจับคู่กับ TMDB (admin และ editor)
 - **Delete from server** — ใน library ส่วนตัวของคุณ
+
+หนังและตอนที่ดูแล้วมี **✓** สีเขียว ในหน้าซีรีส์แต่ละตอนมีปุ่ม **○ / ✓** และมี **Mark season watched** ข้างปุ่มเลือกซีซัน หน้าหนังมี **Mark watched** ส่วน **Clear all ✓ watched…** อยู่ในโปรไฟล์ของคุณ
 
 ## ตัวเล่น {#the-player}
 

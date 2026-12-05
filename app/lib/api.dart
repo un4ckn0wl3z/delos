@@ -190,6 +190,15 @@ class Api {
     }
   }
 
+  /// ✓ watched marks: put on or take off for files (POST /api/watched).
+  Future<void> setWatched(List<String> paths, bool on) => _req('POST', 'watched', body: {'paths': paths, 'on': on});
+
+  /// Takes every ✓ off; how many were cleared.
+  Future<int> clearWatched() async {
+    final r = await _req('POST', 'watched/clear', body: {}) as Map;
+    return (r['cleared'] as num?)?.toInt() ?? 0;
+  }
+
   Future<void> saveProgress(String path,
       {double? pos, double? duration, int? audio, int? sub, double? gain, bool done = false}) async {
     try {

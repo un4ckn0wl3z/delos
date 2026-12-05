@@ -30,6 +30,9 @@ Future<void> showItemMenu(
     items = d.items.where((i) => i.movieId == items.first.movieId).toList();
   }
   final inProgress = items.where((i) => i.pos > 0).toList();
+  // ✓ watched marks: films and episodes (not songs, not the old single-folder mode)
+  final canMark = type != 'music' && d.info.id != '_legacy' && items.isNotEmpty;
+  final seen = items.where((i) => i.done > 0).length;
   // only files in your own personal library (admins: anywhere). Merged views ('_all') check per file.
   bool ownsLib(String id) => app.admin || app.myLibs.contains(id);
   // metadata: editors everywhere, anyone in their own library
@@ -102,6 +105,20 @@ Future<void> showItemMenu(
             subtitle: const Text('Frees space here — it stays on the server'),
             onTap: () => Navigator.pop(ctx, 'unsave'),
           ),
+        if (canMark && seen < items.length)
+          ListTile(
+            leading: const Icon(Icons.check_circle_outline, color: Color(0xFF2F9E5B)),
+            title: Text(items.length > 1 ? 'Mark all ${items.length} watched' : 'Mark as watched'),
+            subtitle: seen > 0 ? Text('$seen of ${items.length} already watched') : null,
+            onTap: () => Navigator.pop(ctx, 'done'),
+          ),
+        if (canMark && seen > 0)
+          ListTile(
+            leading: const Icon(Icons.remove_done),
+            title: Text(seen > 1 ? 'Mark $seen as not watched' : 'Mark as not watched'),
+            subtitle: Text(seen == items.length && items.length == 1 ? 'Watched ${fmtDay(items.first.done)}' : 'Takes the ✓ off'),
+            onTap: () => Navigator.pop(ctx, 'undone'),
+          ),
         if (inProgress.isNotEmpty)
           ListTile(
             leading: const Icon(Icons.playlist_remove),
@@ -164,6 +181,19 @@ Future<void> showItemMenu(
         if (o != null) await store.remove(o);
       }
       messenger.showSnackBar(const SnackBar(content: Text('Removed from this device')));
+    case 'done':
+    case 'undone':
+      final on = action == 'done';
+      final paths = [for (final i in items) if ((i.done > 0) != on) i.path];
+      try {
+        await app.api.setWatched(paths, on);
+      } on ApiException catch (e) {
+        messenger.showSnackBar(SnackBar(content: Text(e.message)));
+        return;
+      }
+      app.repo.setDone(paths, on);
+      messenger.showSnackBar(SnackBar(
+          content: Text(on ? (paths.length > 1 ? '✓ ${paths.length} marked watched' : '✓ Marked watched') : (paths.length > 1 ? '${paths.length} marked not watched' : 'Marked not watched'))));
     case 'clear':
       for (final it in inProgress) {
         await app.api.clearProgress(it.path);

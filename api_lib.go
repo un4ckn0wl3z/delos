@@ -71,6 +71,7 @@ type itemOut struct {
 	Item
 	Pos     float64 `json:"pos,omitempty"`
 	Watched int64   `json:"watched,omitempty"` // last progress update (for "continue watching")
+	Done    int64   `json:"done,omitempty"`    // ✓ watched to the end or marked watched (watched.go)
 }
 
 // GET /api/lib/{id} → every item of a library + movie/show metadata + this user's progress
@@ -83,9 +84,10 @@ func (s *Server) handleLib(w http.ResponseWriter, r *http.Request) {
 	}
 	snap := s.index.Snapshot(id)
 	prog := s.progress.All(userOf(r))
+	done := s.doneOf(userOf(r))
 	items := make([]itemOut, 0, len(snap.Items))
 	for _, it := range snap.Items {
-		o := itemOut{Item: it}
+		o := itemOut{Item: it, Done: done[it.Path]}
 		if p, ok := prog[it.Path]; ok {
 			o.Pos, o.Watched = p.Pos, p.Updated
 			if o.Duration == 0 {

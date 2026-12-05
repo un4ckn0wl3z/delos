@@ -41,6 +41,9 @@ GET  /api/trailers  ?lib=&movie=<id>|&show=<key> → YouTube trailers from TMDB
 ```
 GET  /api/progress  [?path=]   → {"items":{path:{pos,duration,audio,sub,gain,updated}}} or one entry
 POST /api/progress  {"path","pos","duration","audio","sub" (-1 = off),"gain" (1 … 3),"done"}
+POST /api/watched        {"paths":[…],"on":true|false}   ✓ on / off (up to 5000 files) → {"ok","count"}
+POST /api/watched/clear  {}                               every ✓ off → {"ok","cleared"}
+# GET /api/lib/{id} items carry "done": when they were marked ✓ (unix time)
 ```
 
 ## คำขอหนัง {#requests}
