@@ -38,7 +38,7 @@ Post a message to users — see [Settings → Announcements](settings.md#announc
 
 ### Watching now
 
-Everyone with a player open: who, what (🎬 / 🎵), position, ▶ playing or ⏸ paused, and which app.
+Everyone with a player open: who, what (🎬 / 🎵), position, ▶ playing or ⏸ paused, and which app. [Open-house](open-house.md#seeing-what-guests-watch) guests are here too, one row per browser (*🎪 guest 1 · address · browser*).
 
 ### Connections
 

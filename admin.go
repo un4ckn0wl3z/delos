@@ -324,6 +324,12 @@ func (s *Server) watchingNow() []map[string]any {
 		}
 		out = append(out, map[string]any{"user": w.User, "kind": "video", "path": w.Path, "pos": w.Pos, "duration": w.Duration, "playing": true, "updated": w.Updated})
 	}
+	// open-house guests (they drop out by themselves 90 s after the last word, also once it ends)
+	acct := s.guestAccount()
+	if acct == "" {
+		acct = "guest"
+	}
+	out = append(out, s.guestLive.Now(acct)...)
 	sort.Slice(out, func(i, j int) bool {
 		pi, pj := out[i]["playing"].(bool), out[j]["playing"].(bool)
 		if pi != pj {

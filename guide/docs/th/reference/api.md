@@ -44,6 +44,7 @@ POST /api/progress  {"path","pos","duration","audio","sub" (-1 = off),"gain" (1 
 POST /api/watched        {"paths":[…],"on":true|false}   ✓ on / off (up to 5000 files) → {"ok","count"}
 POST /api/watched/clear  {}                               every ✓ off → {"ok","cleared"}
 POST /api/crash          {"kind":"native|java|anr|dart","time","version","platform","device","os","title","text","traceGz"}   a crash report (traceGz: base64 gzip of the tombstone or ANR dump)
+POST /api/guest/now     {"id","activity"|null}   open-house guests only: what this browser plays (memory only, for Watching now)
 GET  /api/admin/crashes  · GET/DELETE /api/admin/crashes/{id} (?download=1: the text) · DELETE /api/admin/crashes   admin
 # GET /api/lib/{id} items carry "done": when they were marked ✓ (unix time)
 ```

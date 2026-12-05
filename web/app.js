@@ -2617,7 +2617,24 @@
       discordSend(a);
       if (!force && key === SO.lastAct && heartbeat.at && Date.now() - heartbeat.at < 30000) return;
       SO.lastAct = key; heartbeat.at = Date.now();
+      // open house: no presence (no account of their own) — tell the admin's "Watching now" instead
+      // (guestnow.go: memory only, this browser's random id; nothing when there's nothing playing)
+      if (guest()) {
+        if (!a && !heartbeat.guestSent) return;
+        heartbeat.guestSent = !!a;
+        try { await apiPost('guest/now', { id: guestId(), activity: a ? Object.assign({}, a, { image: '' }) : null }); } catch (_) {}
+        return;
+      }
       try { await apiPost('presence', { activity: a }); } catch (_) {}
+    }
+    function guestId() {
+      if (guestId.v) return guestId.v;
+      try { guestId.v = sessionStorage.getItem('delos.guestId'); } catch (_) {}
+      if (!guestId.v) {
+        guestId.v = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+        try { sessionStorage.setItem('delos.guestId', guestId.v); } catch (_) {}
+      }
+      return guestId.v;
     }
     // ------------------------------------------------------------ Discord status (through Delos Bridge)
     // A web page can't reach the Discord client, so a small program on this computer (Delos Bridge,
@@ -5389,6 +5406,11 @@
         if (guest()) {
           const till = BR.me.guestUntil ? ` until ${new Date(BR.me.guestUntil * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : '';
           toast(`🎪 Open house${till} — enjoy! Sign in for chat, watchlist and more.`, 7000, { label: 'Sign in', fn: signIn });
+          // what's playing, every 15 s (signed-in people do this in startSocial)
+          if (!SO.hb) {
+            SO.hb = setInterval(() => heartbeat(false), 15000);
+            ['play', 'pause'].forEach((ev) => { A.el.addEventListener(ev, () => heartbeat(true)); });
+          }
         } else { rqCount(); wlLoad(); }
         $('#smkv-side header b').title = `Signed in as ${BR.me.user} · server ${BR.me.version || '?'}`;
         const ver = $('#smkv-ver'), v = BR.me.version || '';

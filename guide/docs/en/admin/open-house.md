@@ -19,6 +19,10 @@ For a festival, a movie night or a weekend with family: let **anyone with the li
 - They **can't** use chat, requests, watchlists, playlists, parties, downloads, saving files, editing or profile settings. Their progress isn't saved.
 - Each guest has their own *videos at once* count, so one guest can't use up another's.
 
+## Seeing what guests watch {#seeing-what-guests-watch}
+
+Each guest with a player open shows up in the dashboard's [Watching now](dashboard.md#watching-now) under the guest account, one row per browser: **🎪 guest 1 · 203.0.113.7 · Chrome on Windows**, with what they're watching, where they are and ▶ / ⏸. Their browser tells the server every 15 seconds; it's kept in memory only (nothing is saved, nothing goes into snapshots), and a row goes 90 seconds after they close the player or the page. The numbers start again from 1 once nobody's watching.
+
 ## What doesn't change
 
 - People with accounts aren't affected. **🎪 Guest · Sign in** (top of the menu) signs them in as usual.

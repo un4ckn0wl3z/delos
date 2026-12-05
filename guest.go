@@ -46,6 +46,9 @@ var guestPaths = map[string]bool{
 var guestPrefixes = []string{"/api/lib/", "/api/cover/", "/api/avatar/"}
 
 func guestAllowed(r *http.Request) bool {
+	if r.Method == http.MethodPost && r.URL.Path == "/api/guest/now" { // what they're watching, for the admin (guestnow.go)
+		return true
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}

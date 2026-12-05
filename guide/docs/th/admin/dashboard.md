@@ -38,7 +38,7 @@
 
 ### Watching now {#watching-now}
 
-ทุกคนที่เปิดตัวเล่นอยู่: ใคร ดูอะไร (🎬 / 🎵) ตำแหน่ง ▶ กำลังเล่นหรือ ⏸ หยุดไว้ และใช้แอปอะไร
+ทุกคนที่เปิดตัวเล่นอยู่: ใคร ดูอะไร (🎬 / 🎵) ตำแหน่ง ▶ กำลังเล่นหรือ ⏸ หยุดไว้ และใช้แอปอะไร แขก [Open house](open-house.md#seeing-what-guests-watch) ก็ขึ้นที่นี่ด้วย แยกแถวตาม browser (*🎪 guest 1 · address · browser*)
 
 ### Connections {#connections}
 

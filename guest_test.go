@@ -64,6 +64,10 @@ func TestGuestMode(t *testing.T) {
 			t.Errorf("%s %s as guest: got %d, want 403", x[0], x[1], c)
 		}
 	}
+	// the one thing a guest may send: what they're watching, for the admin (guestnow.go)
+	if c := call("POST", "/api/guest/now", ""); c != 200 || !got.guest {
+		t.Errorf("POST /api/guest/now as guest: got %d %+v", c, got)
+	}
 	// a signed-in user is still themselves
 	gen, _ := users.Authenticate("boss", "secret1")
 	tok, _ := s.makeToken("boss", gen)
@@ -86,5 +90,27 @@ func TestGuestMode(t *testing.T) {
 	r1 = r1.WithContext(guestContext(r1.Context(), "festival"))
 	if k := limitKey(r1); k != "guest:203.0.113.5" {
 		t.Fatalf("limit key %q", k)
+	}
+}
+
+func TestGuestNow(t *testing.T) {
+	g := NewGuestLive()
+	now := time.Now().Unix()
+	yes := true
+	g.m["aaaaaaaaaa"] = &guestNow{n: 1, ip: "203.0.113.7", client: "Chrome on Windows", act: Activity{Kind: "video", Path: "main/Film.mkv", Title: "Film", Pos: 100, Dur: 5000, At: now - 10, Playing: &yes}}
+	g.m["bbbbbbbbbb"] = &guestNow{n: 2, ip: "203.0.113.8", act: Activity{Kind: "video", Path: "main/Old.mkv", At: now - 200}}
+	g.next = 2
+	l := g.Now("festival")
+	if len(l) != 1 {
+		t.Fatalf("got %d rows, want 1 (the old one expired)", len(l))
+	}
+	r := l[0]
+	if r["user"] != "festival" || r["client"] != "🎪 guest 1 · 203.0.113.7 · Chrome on Windows" || r["pos"].(float64) < 110 || r["playing"] != true {
+		t.Fatalf("row %+v", r)
+	}
+	delete(g.m, "aaaaaaaaaa")
+	g.Now("festival")
+	if g.next != 0 {
+		t.Fatal("numbering should start again once nobody's left")
 	}
 }
