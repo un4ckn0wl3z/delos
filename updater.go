@@ -33,11 +33,7 @@ func releasesAPI() string {
 	if u := os.Getenv("STREAMMKV_UPDATE_URL"); u != "" { // tests / forks
 		return u
 	}
-	repo := os.Getenv("STREAMMKV_UPDATE_REPO")
-	if repo == "" {
-		repo = "un4ckn0wl3z/delos"
-	}
-	return "https://api.github.com/repos/" + repo + "/releases/latest"
+	return "https://api.github.com/repos/" + releaseRepo() + "/releases/latest"
 }
 
 var version = "dev" // set with -ldflags "-X main.version=1.2.0"
@@ -321,6 +317,12 @@ type ServerSettings struct {
 	GuestOn    bool   `json:"guestOn,omitempty"`
 	GuestUser  string `json:"guestUser,omitempty"`
 	GuestUntil int64  `json:"guestUntil,omitempty"`
+	// The web app's sign-in page (loginpage.go): empty = Delos's own motto / logo, latest-release links.
+	LoginMotto     string                   `json:"loginMotto,omitempty"`
+	LoginNotice    string                   `json:"loginNotice,omitempty"`
+	LoginLogo      int64                    `json:"loginLogo,omitempty"` // when the admin's logo was uploaded (ms), 0 = none
+	LoginLogoType  string                   `json:"loginLogoType,omitempty"`
+	LoginDownloads map[string]LoginDownload `json:"loginDownloads,omitempty"`
 }
 
 type SettingsStore struct {

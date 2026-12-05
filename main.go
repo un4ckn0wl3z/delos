@@ -267,6 +267,7 @@ func main() {
 	s.roleRoutes(mux)
 	s.requestRoutes(mux)
 	s.toolRoutes(mux)
+	s.loginPageRoutes(mux)
 
 	s.flushOnExit()
 	srv := &http.Server{

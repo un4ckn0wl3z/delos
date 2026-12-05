@@ -179,7 +179,34 @@
       return loginPromise;
     }
 
+    // the sign-in page's logo, motto, notice, app downloads and version — set in Admin → Settings (loginpage.go)
+    let loginPage = null;
+    function loadLoginPage() {
+      if (loginPage) return loginPage;
+      loginPage = fetch(new URL('api/loginpage', BASE), { cache: 'no-cache' }).then((r) => r.ok ? r.json() : null).catch(() => null).then((d) => {
+        if (!d) { loginPage = null; return; }
+        const box = $('#smkv-login');
+        const logo = box.querySelector('.smkv-llogo');
+        logo.src = new URL(d.logo || 'icon-192.png', BASE).href;
+        logo.onerror = () => { logo.onerror = null; logo.src = new URL('icon-192.png', BASE).href; };
+        box.querySelector('.smkv-lmotto').textContent = d.motto || '';
+        const note = box.querySelector('.smkv-lnotice');
+        note.hidden = !d.notice;
+        // plain text: lines kept, web addresses made into links
+        note.innerHTML = esc(d.notice || '').replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+        const ua = navigator.userAgent;
+        const mine = /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'ios'
+          : /Windows/i.test(ua) ? 'windows' : /Mac OS X|Macintosh/i.test(ua) ? 'macos' : /Linux|X11/i.test(ua) ? 'linux' : '';
+        const dl = (d.downloads || []).slice().sort((a, b) => (b.id === mine) - (a.id === mine));
+        box.querySelector('.smkv-ldl').hidden = !dl.length;
+        box.querySelector('.smkv-ldlrow').innerHTML = dl.map((x) => `<a class="smkv-ldlb${x.id === mine ? ' mine' : ''}" href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.hint || '')}"><span>${esc(x.icon || '⬇')}</span>${esc(x.label)}</a>`).join('');
+        box.querySelector('.smkv-lver').innerHTML = `Delos ${esc(/^\d/.test(d.version) ? 'v' + d.version : d.version || '')}${d.releases ? ` · <a href="${esc(d.releases)}" target="_blank" rel="noopener">all downloads</a>` : ''}`;
+      });
+      return loginPage;
+    }
+
     function showLoginForm() {
+      loadLoginPage();
       return new Promise((resolve) => {
         const box = $('#smkv-login');
         const f = box.querySelector('form');
@@ -5406,14 +5433,20 @@
 </div>
 <div id="smkv-detail"></div>
 <div id="smkv-toast"></div>
-<div id="smkv-login"><form>
-  <h2>Sign in to Delos</h2><div class="smkv-tagline">🌙 Artemis for films · ☀️ Apollo for music</div>
+<div id="smkv-login"><div class="smkv-lwrap">
+  <div class="smkv-lhero"><img class="smkv-llogo" src="icon-192.png" alt=""><h1>Delos</h1><div class="smkv-lmotto">🌙 Artemis for films · ☀️ Apollo for music</div></div>
+  <div class="smkv-lnotice" hidden></div>
+  <form>
+  <h2>Sign in</h2>
   <input name="username" placeholder="Username" autocomplete="username">
   <input name="password" type="password" placeholder="Password" autocomplete="current-password">
   <button type="submit">Sign in</button>
   <button type="button" class="smkv-lstay" hidden>Keep watching as a guest</button>
   <div class="msg"></div>
-</form></div>`;
+  </form>
+  <div class="smkv-ldl" hidden><div class="smkv-ldlh">Get the app</div><div class="smkv-ldlrow"></div></div>
+  <div class="smkv-lver"></div>
+</div></div>`;
 
   const CSS = `
 @supports not selector(::-webkit-scrollbar){*{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.18) transparent}}
@@ -6056,12 +6089,26 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 #smkv-arep{opacity:.45}#smkv-arep.on{opacity:1}
 .smkv-aseekrow{display:flex;gap:10px;align-items:center;width:100%;max-width:640px}
 .smkv-aright{display:flex;gap:6px;align-items:center}
-#smkv-login{position:fixed;inset:0;background:rgba(5,6,8,.85);display:none;place-items:center;z-index:50}
+#smkv-login{position:fixed;inset:0;background:radial-gradient(ellipse at 50% -10%,#1d2a44 0%,rgba(13,15,19,.97) 55%),#0d0f13;display:none;place-items:center;z-index:50;overflow:auto;padding:24px 0;box-sizing:border-box}
+.smkv-lwrap{width:min(360px,92vw);display:flex;flex-direction:column;gap:14px;margin:auto}
+.smkv-lhero{text-align:center}
+.smkv-llogo{width:96px;height:96px;object-fit:contain;border-radius:22px;box-shadow:0 10px 40px rgba(74,158,255,.18)}
+.smkv-lhero h1{margin:10px 0 2px;font-size:26px;color:#fff;letter-spacing:.5px}
+.smkv-lmotto{color:#9aa4b2;font-size:13.5px;white-space:pre-line}
+.smkv-lnotice{background:rgba(74,158,255,.09);border:1px solid rgba(74,158,255,.35);border-radius:10px;padding:10px 13px;color:#dbe6f5;font-size:13.5px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
+.smkv-lnotice a,.smkv-lver a{color:#7fb8ff}
+.smkv-ldl{text-align:center}
+.smkv-ldlh{color:#8b95a5;font-size:12px;text-transform:uppercase;letter-spacing:.8px;margin-bottom:8px}
+.smkv-ldlrow{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.smkv-ldlb{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;border:1px solid #2a313c;border-radius:8px;background:#151920;color:#c9cfd8;text-decoration:none;font-size:13px}
+.smkv-ldlb:hover{border-color:#4a9eff;color:#fff}
+.smkv-ldlb.mine{border-color:#2b6fd6;background:rgba(43,111,214,.16);color:#fff}
+.smkv-lver{text-align:center;color:#6b7480;font-size:12px}
 #smkv-login.show{display:grid}
 #smkv-login button.smkv-lstay{background:transparent;border-color:#2a313c;color:#aab3c0}
 body.smkv-guest #smkv-mchat,body.smkv-guest #smkv-people,body.smkv-guest #smkv-vparty,body.smkv-guest #smkv-aparty,
 body.smkv-guest #smkv-mtabs a[data-t=watchlist],body.smkv-guest #smkv-mtabs a[data-t=party]{display:none!important}
-#smkv-login form{background:#151920;border:1px solid #2a313c;border-radius:10px;padding:22px;width:min(340px,90vw);display:flex;flex-direction:column;gap:10px}
+#smkv-login form{background:#151920;border:1px solid #2a313c;border-radius:12px;padding:22px;display:flex;flex-direction:column;gap:10px;box-shadow:0 12px 40px rgba(0,0,0,.35)}
 #smkv-login h2{margin:0 0 4px;font-size:17px;color:#fff}
 #smkv-login input[name]{padding:9px 10px;background:#0b0d11;border:1px solid #2a313c;border-radius:6px;color:#fff;font:inherit}
 #smkv-login button{background:#2b6fd6;border-color:#2b6fd6;color:#fff;padding:9px}

@@ -269,6 +269,27 @@
   </section>
 
   <section data-tab="settings">
+    <h2>🔑 Sign-in page<span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px">what people see before they sign in to the web app</span><span class="sp"></span><a href="./" target="_blank" class="dim" style="font-weight:normal;font-size:12px" title="Open it in a private window to see it as a visitor">open the web app ↗</a></h2>
+    <form id="lp-form" style="padding:12px 16px 14px;display:grid;gap:12px;font-size:13px">
+      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+        <img id="lp-logo" alt="" style="width:64px;height:64px;object-fit:contain;border-radius:14px;background:#0b0d11;border:1px solid #2c3440">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <label class="btn-like"><input type="file" id="lp-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden><span class="lp-pick" style="cursor:pointer;border:1px solid #2c3440;border-radius:7px;padding:6px 10px">Upload logo…</span></label>
+          <button type="button" id="lp-logo-reset" hidden>Use the Delos logo</button>
+          <span class="dim" style="font-size:12px">PNG, JPEG, GIF or WebP, up to 2 MB — square works best</span>
+        </div>
+      </div>
+      <label class="dim" style="display:grid;gap:4px">Motto <input name="motto" maxlength="200" style="width:100%;box-sizing:border-box"></label>
+      <label class="dim" style="display:grid;gap:4px">Notice for this page <span style="font-size:12px">— only people who aren't signed in see it; empty = none. Lines are kept, links are clickable.</span>
+        <textarea name="notice" rows="3" maxlength="2000" style="resize:vertical;width:100%;box-sizing:border-box" placeholder="e.g. 🎪 Open house this weekend — no account needed!"></textarea></label>
+      <div class="dim" style="display:grid;gap:6px">App downloads <span style="font-size:12px">— leave a link empty for the latest release's file</span>
+        <div id="lp-dl" style="display:grid;gap:6px"></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px"><span class="dim" id="lp-ver" style="font-size:12px"></span><span class="sp" style="flex:1"></span><button class="primary">Save</button></div>
+    </form>
+  </section>
+
+  <section data-tab="settings">
     <h2>🧰 Tools<span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px">the programs Delos runs</span><span class="sp"></span><button id="tools-check" style="font-size:12px">Check for updates</button></h2>
     <div id="tools"><div class="empty dim">Loading…</div></div>
   </section>
@@ -1052,7 +1073,7 @@
         ff.lsrc.disabled = !fe.lyrics;
       }
     }
-    if (!rankLoaded) { rankLoaded = true; loadRank(); }
+    if (!rankLoaded) { rankLoaded = true; loadRank(); loadLp(); }
     if (st.chat) {
       const cf = $('#chatf-form');
       if (document.activeElement.form !== cf) { cf.mb.value = st.chat.maxMB; cf.days.value = st.chat.keepDays; }
@@ -1562,6 +1583,47 @@
       toast(f.on.checked ? '🎪 Open house is on — anyone with the link can watch' : 'Open house is off');
     } catch (x) { toast(x.message); }
   };
+  // ---------------------------------------------------------- sign-in page (loginpage.go)
+  let lpData = null;
+  function renderLp(d) {
+    lpData = d;
+    const f = $('#lp-form');
+    $('#lp-logo').src = BASE + (d.logo || 'icon-192.png');
+    $('#lp-logo-reset').hidden = !d.customLogo;
+    if (document.activeElement.form !== f) {
+      f.motto.value = d.motto || ''; f.motto.placeholder = d.defaultMotto || '';
+      f.notice.value = d.notice || '';
+      $('#lp-dl').innerHTML = d.downloads.map((p) => `<div style="display:flex;gap:8px;align-items:center" data-id="${esc(p.id)}">
+        <label style="display:flex;gap:6px;align-items:center;width:150px;flex:none;color:#c9cfd8" title="Show this one on the sign-in page"><input type="checkbox" class="lp-show"${p.hide ? '' : ' checked'}> ${esc(p.icon)} ${esc(p.label)}</label>
+        <input class="lp-url" value="${esc(p.url || '')}" placeholder="latest release (automatic)" title="Empty: ${esc(p.latest)}" style="flex:1;min-width:0"></div>`).join('');
+    }
+    $('#lp-ver').textContent = 'Shows the version too: ' + (/^\d/.test(d.version) ? 'v' + d.version : d.version);
+  }
+  async function loadLp() { try { renderLp(await api('admin/loginpage')); } catch {} }
+  $('#lp-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target, downloads = {};
+    $('#lp-dl').querySelectorAll('[data-id]').forEach((row) => { downloads[row.dataset.id] = { url: row.querySelector('.lp-url').value.trim(), hide: !row.querySelector('.lp-show').checked }; });
+    try {
+      const d = await api('admin/loginpage', { method: 'POST', body: { motto: f.motto.value, notice: f.notice.value, downloads } });
+      document.activeElement.blur(); renderLp(d); toast('Saved — the sign-in page has it now');
+    } catch (x) { toast(x.message); }
+  };
+  $('#lp-file').onchange = async (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    if (file.size > 2 << 20) return toast('The logo can be up to 2 MB');
+    try {
+      const r = await fetch(BASE + 'api/admin/loginpage/logo', { method: 'POST', credentials: 'same-origin', body: file });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || r.statusText);
+      renderLp(j); toast('New logo saved');
+    } catch (x) { toast(x.message); }
+  };
+  $('#lp-logo-reset').onclick = async () => {
+    try { renderLp(await api('admin/loginpage/logo', { method: 'DELETE' })); toast('Back to the Delos logo'); } catch (x) { toast(x.message); }
+  };
+
   // ranking data: its size, and clearing what's older than a while (or all of it)
   let rankLoaded = false;
   async function loadRank() {
