@@ -179,12 +179,31 @@
       return loginPromise;
     }
 
-    // the sign-in page's logo, motto, notice, app downloads and version — set in Admin → Settings (loginpage.go)
-    let loginPage = null;
+    // the sign-in page's logo, motto, notice, app downloads and version — set in Admin → Settings (loginpage.go).
+    // The downloads and version are also in "📲 Get the app" for people who are signed in.
+    let appInfo = null;
+    function fetchAppInfo() {
+      if (!appInfo) appInfo = fetch(new URL('api/loginpage', BASE), { cache: 'no-cache' }).then((r) => r.ok ? r.json() : null).catch(() => null)
+        .then((d) => { if (!d) appInfo = null; return d; });
+      return appInfo;
+    }
+    function myPlatform() {
+      const ua = navigator.userAgent;
+      return /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'ios'
+        : /Windows/i.test(ua) ? 'windows' : /Mac OS X|Macintosh/i.test(ua) ? 'macos' : /Linux|X11/i.test(ua) ? 'linux' : '';
+    }
+    // the download buttons, this device's platform first; with hints: a line under each
+    function appButtons(d, hints) {
+      const mine = myPlatform();
+      return (d.downloads || []).slice().sort((a, b) => (b.id === mine) - (a.id === mine))
+        .map((x) => `<a class="smkv-ldlb${x.id === mine ? ' mine' : ''}${hints ? ' wide' : ''}" href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.hint || '')}"><span>${esc(x.icon || '⬇')}</span>${hints
+          ? `<span class="smkv-ldlt"><b>${esc(x.label)}${x.id === mine ? ' <i>this device</i>' : ''}</b><small>${esc(x.hint || '')}</small></span>` : esc(x.label)}</a>`).join('');
+    }
+    const appVersion = (d) => `Delos ${esc(/^\d/.test(d.version) ? 'v' + d.version : d.version || '')}${d.releases ? ` · <a href="${esc(d.releases)}" target="_blank" rel="noopener">all downloads</a>` : ''}`;
+
     function loadLoginPage() {
-      if (loginPage) return loginPage;
-      loginPage = fetch(new URL('api/loginpage', BASE), { cache: 'no-cache' }).then((r) => r.ok ? r.json() : null).catch(() => null).then((d) => {
-        if (!d) { loginPage = null; return; }
+      return fetchAppInfo().then((d) => {
+        if (!d) return;
         const box = $('#smkv-login');
         const logo = box.querySelector('.smkv-llogo');
         logo.src = new URL(d.logo || 'icon-192.png', BASE).href;
@@ -194,15 +213,20 @@
         note.hidden = !d.notice;
         // plain text: lines kept, web addresses made into links
         note.innerHTML = esc(d.notice || '').replace(/\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
-        const ua = navigator.userAgent;
-        const mine = /Android/i.test(ua) ? 'android' : /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'ios'
-          : /Windows/i.test(ua) ? 'windows' : /Mac OS X|Macintosh/i.test(ua) ? 'macos' : /Linux|X11/i.test(ua) ? 'linux' : '';
-        const dl = (d.downloads || []).slice().sort((a, b) => (b.id === mine) - (a.id === mine));
-        box.querySelector('.smkv-ldl').hidden = !dl.length;
-        box.querySelector('.smkv-ldlrow').innerHTML = dl.map((x) => `<a class="smkv-ldlb${x.id === mine ? ' mine' : ''}" href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.hint || '')}"><span>${esc(x.icon || '⬇')}</span>${esc(x.label)}</a>`).join('');
-        box.querySelector('.smkv-lver').innerHTML = `Delos ${esc(/^\d/.test(d.version) ? 'v' + d.version : d.version || '')}${d.releases ? ` · <a href="${esc(d.releases)}" target="_blank" rel="noopener">all downloads</a>` : ''}`;
+        box.querySelector('.smkv-ldl').hidden = !(d.downloads || []).length;
+        box.querySelector('.smkv-ldlrow').innerHTML = appButtons(d, false);
+        box.querySelector('.smkv-lver').innerHTML = appVersion(d);
       });
-      return loginPage;
+    }
+
+    // 📲 Get the app (menu): Delos for the other devices — the same links as the sign-in page
+    async function showGetApp() {
+      appInfo = null; // the admin may have changed them
+      const d = await fetchAppInfo();
+      if (!d) return toast('Could not load the downloads — try again', 3000);
+      detailModal(`<h2>📲 Get the app</h2><p class="smkv-dim2">Delos for your other devices — sign in there with the same account.</p>
+        <div class="smkv-ldlrow smkv-ldlcol">${appButtons(d, true) || '<p class="smkv-dim2">No downloads are offered on this server.</p>'}</div>
+        <div class="smkv-lver" style="margin-top:14px">${appVersion(d)}</div>`);
     }
 
     function showLoginForm() {
@@ -428,9 +452,11 @@
       if (feat('requests') && BR.me) html += a('#/requests', '🙋 Requests', cur.startsWith('#/requests'), BR.rqOpen || '');
       if (canDownload()) html += a('#/downloads', '⬇ Downloads', cur.startsWith('#/downloads'));
       if (BR.me && BR.me.discordInvite) html += `<a href="${esc(BR.me.discordInvite)}" target="_blank" rel="noopener"${tip('💬 Join our Discord')}>${lbl('💬 Join our Discord')}</a>`;
+      if (BR.me && !guest()) html += `<a href="#" class="smkv-getapp"${tip('📲 Get the app')}>${lbl('📲 Get the app')}</a>`;
       if (installWay()) html += `<a href="#" class="smkv-installnav"${tip('📲 Install app')}>${lbl('📲 Install app')}</a>`;
       $('#smkv-nav').innerHTML = html;
       const inst = $('#smkv-nav .smkv-installnav'); if (inst) inst.onclick = (e) => { e.preventDefault(); installApp(); };
+      const getApp = $('#smkv-nav .smkv-getapp'); if (getApp) getApp.onclick = (e) => { e.preventDefault(); showGetApp(); };
       $('#smkv-nav').querySelectorAll('details.smkv-ngrp').forEach((d) => d.ontoggle = () => {
         if (matchMedia('(max-width:820px)').matches) return;
         const o = lsGet('navOpen', {}); o[d.dataset.o] = d.open; lsSet('navOpen', o);
@@ -477,7 +503,8 @@
       const a = e.target.closest('a[href^="#"]');
       if (!a || !document.body.classList.contains('smkv-drawer')) return;
       e.preventDefault();
-      drawerGo = a.getAttribute('href');
+      const h = a.getAttribute('href');
+      drawerGo = h === '#' ? null : h; // "#": a button (Get the app, Install) — its own click did the work
       drawer(false);
     });
     // swipe: from the left edge to open, leftwards on the drawer to close
@@ -6103,6 +6130,12 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 .smkv-ldlb{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;border:1px solid #2a313c;border-radius:8px;background:#151920;color:#c9cfd8;text-decoration:none;font-size:13px}
 .smkv-ldlb:hover{border-color:#4a9eff;color:#fff}
 .smkv-ldlb.mine{border-color:#2b6fd6;background:rgba(43,111,214,.16);color:#fff}
+.smkv-ldlcol{flex-direction:column;align-items:stretch}
+.smkv-ldlb.wide{padding:10px 13px;gap:12px;font-size:14px}
+.smkv-ldlb.wide>span:first-child{font-size:22px}
+.smkv-ldlt{display:flex;flex-direction:column;gap:2px;text-align:left}
+.smkv-ldlt small{color:#8b95a5;font-size:12px}
+.smkv-ldlt i{font-style:normal;font-size:11px;color:#7fb8ff;margin-left:6px;font-weight:normal}
 .smkv-lver{text-align:center;color:#6b7480;font-size:12px}
 #smkv-login.show{display:grid}
 #smkv-login button.smkv-lstay{background:transparent;border-color:#2a313c;color:#aab3c0}
