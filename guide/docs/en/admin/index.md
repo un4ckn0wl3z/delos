@@ -1,0 +1,37 @@
+# Run the server
+
+This part is for **admins** — whoever looks after the Delos server.
+
+![Admin dashboard](../assets/images/admin.webp){ .shot }
+
+<div class="grid cards" markdown>
+
+-   :material-view-dashboard: **[The dashboard](dashboard.md)**
+
+    A tour of `/admin`: overview, live traffic, connections, limits, updates.
+
+-   :material-folder-multiple: **[Libraries & metadata](libraries.md)**
+
+    Library types, folders, exclusions, scans, TMDB, owners.
+
+-   :material-account-key: **[Users, roles & permissions](users-roles.md)**
+
+    Accounts, roles, library access, rights, limits, the command line.
+
+-   :material-download-network: **[Downloads & torrents](downloads.md)**
+
+    http, torrents and YouTube, duplicates, seeding rules, personal libraries.
+
+-   :material-cog: **[Settings](settings.md)**
+
+    Sign-in page, tools, features, chat files, ranking data, FTP, Discord, HTTPS, announcements.
+
+-   :material-ticket: **[Open house](open-house.md)**
+
+    Let anyone watch without an account for a while.
+
+-   :material-wrench: **[Updates, data & backups](maintenance.md)**
+
+    Self-update, where data lives, backups, moving servers.
+
+</div>

@@ -1,0 +1,51 @@
+# Music (Apollo)
+
+![Music](../assets/images/music.webp){ .shot }
+
+Switch the sidebar to **🎵 Music** (on a phone: the **Music** tab).
+
+## Finding music
+
+- **🎧 Listen now** — *Shuffle all*, recently added albums, artists and genres across all your music libraries.
+- Each music library has tabs: **Albums**, **Artists**, **Genres** and **Songs**.
+- **Search** finds songs too.
+
+Covers come from `cover.jpg` / `folder.jpg` in the album's folder, then the picture inside the file, then MusicBrainz / Cover Art Archive. Song details come from the files' tags.
+
+## Playing
+
+Press ▶ on a song, an album or an artist — or **🔀 Shuffle**. The **player bar** at the bottom has previous / play-pause / next, repeat (🔁 all · 🔂 one · off), the seek bar, volume, ☰ the queue, 🎉 party and ✕ stop.
+
+- **＋** next to a song, album or artist: **Play next**, **Add to queue** or **add to a playlist**.
+- **Now playing** (click the cover or title in the bar) shows the big cover, **Up next** with **Clear upcoming** and **＋ Save as playlist**, and 🎤 **lyrics**.
+- Music keeps playing in the background, with lock-screen and media-key controls.
+- Files the browser can't play (wma, ape, …) are converted on the fly by the server.
+
+## Lyrics
+
+🎤 shows the words of the song. **Synced lyrics** highlight the current line and scroll along — click a line to jump there. Delos looks for a `.lrc` (or text) file next to the song, then lyrics inside the file's tags, then [LRCLIB](https://lrclib.net) online. *Search again* tries once more. (Admins can turn lyrics or the online lookup off.)
+
+## Playlists
+
+Everyone can make their own playlists:
+
+- **＋ → add to a playlist** on a song, album, artist or the Now-playing queue, or **＋ New playlist** in **📃 Playlists**.
+- Rename, reorder (drag or ↑ ↓), play or shuffle a playlist.
+- Songs from someone's personal library are marked with their name (👤).
+
+## Carry on listening anywhere
+
+The web app and the apps tell the server what's playing. Open Delos on another device — or the same one later — and the player is there with the same queue and song, paused where you stopped. Press ▶. Closing the player (✕) forgets it.
+
+## Downloading music
+
+If the admin gave you the *offline* permission:
+
+- **⬇** next to a song saves it.
+- **⬇ Download** on an album, artist or playlist saves one `.zip` (playlists in their order).
+
+In the app, saved songs play without the server — see [Offline](../apps/offline.md).
+
+## Listening together
+
+🎉 in the player bar starts a [party](../together/party.md): friends hear the same song at the same moment, and follow when you skip.

@@ -19,6 +19,7 @@
 </p>
 
 <p align="center">
+  <a href="https://un4ckn0wl3z.github.io/delos/"><b>📖 User guide</b></a> ·
   <a href="#-quick-start">Quick start</a> ·
   <a href="#-screenshots">Screenshots</a> ·
   <a href="#-how-it-fits-together">Architecture</a> ·

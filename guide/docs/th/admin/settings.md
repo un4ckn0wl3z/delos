@@ -1,0 +1,85 @@
+# การตั้งค่า
+
+ส่วนใหญ่อยู่ในแท็บ **⚙ Settings** ของหน้า admin มีผลทันที ไม่ต้องรีสตาร์ท
+
+## Open house {#open-house}
+
+เปิดให้ทุกคนดูบนเว็บได้โดยไม่ต้อง login ชั่วคราว มีหน้าแยก: [Open house](open-house.md)
+
+## หน้า login {#sign-in-page}
+
+สิ่งที่คนเห็นก่อน login เข้าเว็บแอป:
+
+| การตั้งค่า | ค่าเริ่มต้น |
+|---|---|
+| **Logo** — *Upload logo…* (PNG, JPEG, GIF หรือ WebP ไม่เกิน 2 MB สี่เหลี่ยมจัตุรัสดีที่สุด) | โลโก้ Delos — *Use the Delos logo* กลับไปใช้โลโก้เดิม |
+| **Motto** — ข้อความหนึ่งบรรทัดใต้ชื่อ | 🌙 Artemis for films · ☀️ Apollo for music |
+| **Notice for this page** — เห็นเฉพาะคนที่ยังไม่ login ขึ้นบรรทัดใหม่ได้ ลิงก์กดได้ | ไม่มี |
+| **App downloads** — Android, iPhone / iPad, Windows, macOS และ Linux: ใส่ลิงก์ของคุณเอง หรือเว้นว่าง เอาติ๊กออกเพื่อซ่อนแพลตฟอร์มนั้น | ว่าง = ไฟล์จาก release ล่าสุดของ Delos |
+
+หน้านี้แสดง **เวอร์ชัน** ของ server ด้วย แพลตฟอร์มของคนที่เปิดจะขึ้นก่อนและไฮไลต์ไว้ ลิงก์ชุดเดียวกันนี้ขึ้นให้คนที่ login แล้วในเมนู **📲 Get the app** ลิงก์ *Open the web app ↗* ใช้เปิดดู (เปิดใน private window เพื่อดูแบบคนนอก)
+
+## Tools {#tools}
+
+โปรแกรมที่ Delos ใช้ — **ffmpeg / ffprobe**, **yt-dlp**, **Deno** (ที่ YouTube ต้องใช้ตอนนี้) และ **rtorrent** — พร้อมเวอร์ชันและที่มา (ของระบบ, copy ของ Delos ใน `<data>/bin` หรือตัวที่คุณตั้งเอง):
+
+- **Check** หา release ใหม่ล่าสุด (ffmpeg จาก static build ของ BtbN, yt-dlp และ Deno จาก GitHub)
+- **Update / Install** ลง `<data>/bin` — ไฟล์ใหม่ต้องรันได้ก่อนจะแทนของเดิม ffmpeg และ ffprobe อัปเดตไปพร้อมกัน ตัวที่คุณตั้งเองจะไม่ถูกแตะ
+- **Test** ด้วยงานจริงเล็กๆ (ffmpeg สร้างและอ่านวิดีโอ 2 วินาที และบอกว่ามี MP3 encoder ไหม, yt-dlp อ่านชื่อวิดีโอ YouTube, Deno รัน JavaScript หนึ่งบรรทัด, rtorrent บอกเวอร์ชัน)
+- **Use system copy** ลบ copy ของ Delos ออก
+
+rtorrent แสดงและทดสอบได้ที่นี่ แต่อัปเดตผ่านระบบหรือ seedbox ของคุณ
+
+## Features {#features}
+
+| ฟีเจอร์ | ตัวเลือก |
+|---|---|
+| **Lyrics** | เปิด / ปิด *Look up online*: **LRCLIB (lrclib.net)**, **another LRCLIB server…** (LRCLIB เป็น open source — ชี้ไปที่ server ของคุณเองได้) หรือ **Don't — local files only** |
+| **Seek-bar previews** | เปิด / ปิด — ปิดเพื่อประหยัด CPU |
+| **Requests** | เปิด / ปิด |
+| **Trailers** | เปิด / ปิด |
+
+## ไฟล์ในแชท {#chat-files}
+
+**Largest file** (MB ค่าเริ่มต้น 25, 0 = ห้ามส่งไฟล์) และ **Keep for days** (ค่าเริ่มต้น 30, 0 = เก็บตลอด) หลังจากนั้นข้อความยังอยู่แต่บอกว่าไฟล์หมดอายุแล้ว
+
+## ข้อมูลอันดับ {#ranking-data}
+
+เวลาที่ดูและฟังซึ่งใช้คำนวณ Ranking, badge, streak และ *Recently played* บรรทัดสรุปบอกว่ามีข้อมูลกี่คน กี่วัน กี่เพลง และขนาดเท่าไหร่ **Clear** ข้อมูลที่ *เก่ากว่า 3 เดือน*, *6 เดือน*, *1 ปี* หรือ **ทั้งหมด** (ทุกคนเริ่มจากศูนย์) ส่วนเรื่องที่ดูจบแล้วและตำแหน่งที่ดูค้างจะยังอยู่ ย้อนกลับไม่ได้
+
+## FTP {#ftp}
+
+**FTPS** server ในตัวสำหรับย้ายไฟล์ด้วยมือผ่าน FileZilla หรือ WinSCP โดย login ด้วย account ของ Delos
+
+- **Port** (เช่น port เว็บ + 1), **Passive ports** (ช่วงเล็กๆ เช่น `26490-26499` ถ้า seedbox มี firewall), **Public IP** (เมื่อระบบเดาเองไม่ได้), **Allow plain FTP** (ไม่แนะนำ — password และไฟล์จะไม่ถูกเข้ารหัส)
+- **ใคร:** admin และผู้ใช้ที่คุณให้ FTP ใน *Users → FTP*: **Download only** หรือ **Download and upload** (ไฟล์และโฟลเดอร์ใหม่ แก้หรือลบได้เฉพาะที่ตัวเองอัปโหลด)
+- **อะไร:** โฟลเดอร์บนสุดคือ library ที่ผู้ใช้นั้นเห็น การอัปโหลด เปลี่ยนชื่อ และลบจะเริ่มสแกนใหม่
+- **FileZilla:** host = server ของคุณ, port = port FTP, *Require explicit FTP over TLS*, username และ password ของ Delos ใช้ใบรับรองเดียวกับ https
+- ลิมิตของ library ส่วนตัวใช้กับการอัปโหลดด้วย ใส่ password ผิด 8 ครั้งจาก address เดียวจะถูกล็อค 15 นาที
+
+## Discord {#discord}
+
+สำหรับสถานะ *Watching … / Listening to …* ในแอป desktop และในเบราว์เซอร์ผ่าน Delos Bridge ([สถานะบน Discord](../apps/discord.md)):
+
+- **Application ID** — แอป Discord ที่แสดงเป็นกิจกรรม (ค่าเริ่มต้นคือของ Delos) และ **Turn off for everyone**
+- **Button 1 / Button 2** — *Open this film / song on the web*, *Visit the web app*, *Get Delos (project page)*, *Join our Discord (invite link)* หรือไม่มี ปุ่มจะเห็นโดยคนที่ดูโปรไฟล์ ปุ่มเว็บใช้ address ของ server นี้
+- **Invite link** และ **Show a "Join our Discord" button to users** — เพิ่ม 💬 *Join our Discord* ในเว็บแอปและแอป
+
+## HTTPS {#https}
+
+ใบรับรองที่ใช้อยู่ ชื่อที่ครอบคลุม และ **Let's Encrypt** ผ่าน Cloudflare DNS ดู [HTTPS และโดเมน](../get-started/https.md)
+
+## ประกาศ {#announcements}
+
+ที่ **📊 Overview → 📣 Announcements** กด **+ New announcement**:
+
+- **หัวข้อ** และ **ข้อความ** (ลิงก์กดได้)
+- **ระดับ** — *Info* และ *Warning* ขึ้นเป็นแถบด้านบนของเว็บแอป (และแถบในแอป) *Important* เด้งขึ้นมา
+- **ส่งถึงใคร** — ทุกคนหรือเลือกเฉพาะบางคน
+- **วันหมดอายุ** (หรือไม่หมด) และ **Pin** เพื่อให้ยังอยู่ในรายการ 📣 หลังอ่านแล้ว
+
+ประกาศส่งถึงทุกคนที่เปิด Delos อยู่ทันที และถึงคนที่เหลือตอนเปิดครั้งถัดไป รายการแสดงว่ามีกี่คนอ่านแล้ว (ชี้เมาส์เพื่อดูชื่อ) ตอนแก้ไขเลือก **show it again to everyone** ได้ ส่วนการลบจะลบออกจากทุกที่
+
+## ลิมิต stream {#stream-limits}
+
+ที่ **📊 Overview → Connections → Limits** — ดู[หน้า admin](dashboard.md#connections)

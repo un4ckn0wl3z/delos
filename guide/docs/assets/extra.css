@@ -1,0 +1,10 @@
+@import url("https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;700&display=swap");
+/* Thai text gets a Thai font; Latin stays Roboto */
+:root { --md-text-font: "Roboto", "Noto Sans Thai"; }
+[lang="th"] body, html[lang="th"] .md-typeset { line-height: 1.75; }
+.md-typeset .grid.cards > ul > li { border-radius: 10px; }
+.md-typeset img.shot { border-radius: 10px; border: 1px solid var(--md-default-fg-color--lightest); }
+.md-typeset .hero { text-align: center; margin: 1.2em 0 2em; }
+.md-typeset .hero img { width: 112px; border-radius: 24px; }
+.md-typeset .hero h1 { margin: .4em 0 .1em; }
+.md-typeset .hero p { font-size: 1.05em; opacity: .85; }

@@ -1,0 +1,105 @@
+# The player
+
+![Player](../assets/images/player.webp){ .shot }
+
+Press **▶ Play** on a film or episode. Move the mouse (or tap) to show the controls: play/pause, back 10 s, forward 30 s, the time, 🔒 lock, volume and full screen. Under the picture are the title and all the options.
+
+## How a video plays
+
+```mermaid
+flowchart TD
+  P(["▶ Play"]) --> C{"Can this browser decode<br/>the video?"}
+  C -->|"yes"| B["In the browser<br/>the original file<br/>DTS / TrueHD / AC-3 → WebAssembly"]
+  C -->|"no"| R{"Video OK for<br/>the browser?"}
+  R -->|"yes"| X["Server remux<br/>video copied · audio → AAC"]
+  R -->|"no / DVB subtitles"| T["Server transcode<br/>H.264"]
+```
+
+The badge on the player tells you which one is used:
+
+| Badge | What happens | Server work |
+|---|---|---|
+| **direct · in browser** | Your browser reads the original file and decodes it itself (hardware video decoding; AC-3, E-AC-3, DTS and TrueHD audio in WebAssembly). Any audio track, instant seeking. | none — it only sends the file |
+| **remux · server** | The server repackages the file for the browser: the video is copied, the chosen audio becomes stereo AAC. | light |
+| **transcode** | The server re-encodes the video to H.264, up to your *max height*. | heavy |
+
+In-browser playback needs **https** and a recent browser with WebCodecs. HEVC needs a hardware decoder on your device. When something isn't possible, Delos falls back to the server by itself.
+
+**Video** under the player lets you choose: *Auto*, *In browser (original file)*, *Server remux* or *Server transcode H.264*. **Max height** limits transcoding (2160p … 480p) — lower it on a slow connection.
+
+## Audio and subtitles
+
+- **Audio** — every audio track in the file, with its language, codec and channels (e.g. `2. JPN · DTS-HD MA 5.1 ★`). ★ is the file's default.
+- **Subtitles** — every subtitle track, or *Off*:
+    - **Text** (SRT, WebVTT) — drawn by the player.
+    - **ASS / SSA** — drawn with their styles: fonts, colours, outlines, signs placed on the picture, fades and rotation.
+    - **PGS** (Blu-ray) and **VobSub** (DVD) picture subtitles — drawn by the player in every mode; nothing is re-encoded.
+    - **DVB** (TV recordings) — burned into the picture by the server (forces *transcode*).
+- **Sub delay** — **−** / **+** in 0.1 s steps (keys ++z++ / ++x++).
+- **Sub size** — **−** / **+** (keys ++bracket-left++ / ++bracket-right++); double-click the number to reset.
+- **Sub position** — **↓** / **↑** moves the subtitles up to 60 % of the picture height (keys ++shift+bracket-left++ / ++shift+bracket-right++); double-click to reset.
+
+The first text subtitle of a big file can take a few seconds while the server extracts it; after that it's instant.
+
+Your languages in ⚙ Settings choose the tracks when a file opens. Whatever you pick for a file is remembered for that file — on every device.
+
+## Picture
+
+| Option | What it does |
+|---|---|
+| **Fill screen (crop)** | Crops the picture to fill the screen — no black bars (key ++w++). |
+| **Picture** | *Standard*, *Vivid* (punchy colour and contrast, a cool white, like a TV's Vivid), *Cinema* (calm, a warm white) or *Custom…* with sliders for brightness, contrast, colour, sharpness and temperature. |
+| **Enhance** | Anime4K on your graphics card (WebGPU): cleans up and sharpens drawn animation — *Off*, *light*, *balanced*, *quality*. Shown when your browser supports it. |
+| **Smooth motion** | Draws at your screen's refresh and blends the two frames at each change, so pans lose the 24 fps judder on a 60 Hz screen (WebGPU; HDR shows as SDR). |
+
+## Volume boost
+
+Some films are mixed too quietly. **Boost** (next to Audio) makes them louder than 100 %: *Off*, *×1.5*, *×2*, *×2.5* or *×3*. A limiter keeps loud scenes from distorting. Press ++b++ to step through it; the volume button shows 🔊⁺ while it's on.
+
+The boost is **remembered for that film** and follows you to the app and other devices.
+
+## 🔒 Screen lock
+
+Handing the tablet to a child, watching in bed, a cat on the keyboard? Press **🔒** in the controls: touches, clicks, keys and the Back button do nothing until you unlock.
+
+To unlock, **tap the screen** — a 🔒 appears on the left for 3 seconds — and **tap it**.
+
+## Seek-bar previews
+
+Hover the seek bar (or drag it on a phone) to see a small picture of that moment. The first time a video is played the server prepares them; until then the bubble says *preparing previews · N %*. (Admins can turn previews off.)
+
+## Next episode, trailers and more
+
+- When an episode ends you get **Up next: S1E5 …** with **▶ Play next**.
+- **🎞 Trailer** on a film or series page plays its trailer on YouTube.
+- **🎉 Watch together** starts a [watch party](../together/party.md) with what's playing.
+- **⬇ Save** downloads the file to your computer — only if the admin allowed you *offline* saving.
+- The screen doesn't go to sleep while a video plays.
+- **← Back** (or ++esc++) closes the player. Your position is saved every few seconds.
+
+## Keyboard
+
+| Key | Action |
+|---|---|
+| ++space++ / ++k++ | play / pause |
+| ++arrow-left++ / ++arrow-right++ | back / forward 10 s |
+| ++j++ / ++l++ | back / forward 30 s |
+| ++arrow-up++ / ++arrow-down++ | volume |
+| ++m++ | mute |
+| ++b++ | volume boost |
+| ++a++ | next audio track |
+| ++c++ | next subtitle track |
+| ++z++ / ++x++ | subtitle delay −/+ 0.1 s |
+| ++bracket-left++ / ++bracket-right++ | subtitle size |
+| ++shift+bracket-left++ / ++shift+bracket-right++ | subtitle position |
+| ++f++ / double-click | full screen |
+| ++w++ | fill screen (crop) |
+| ++esc++ | leave full screen, then close the player |
+
+## When something doesn't play
+
+- *"The server is busy: 2 of 2 transcodes running"* — the admin's limit is reached; try *Video → In browser* or *Server remux*, or wait.
+- *"You're already watching 1 video at once"* — your account has a limit; close the other player.
+- Stutters on a slow connection — choose *Server transcode* and a lower *Max height*.
+
+See also the [FAQ](../reference/faq.md).

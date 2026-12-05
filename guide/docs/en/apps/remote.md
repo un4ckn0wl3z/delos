@@ -1,0 +1,38 @@
+# Phone as a remote
+
+Use your phone to start and control Delos on a PC or a TV — the app, or the web app in any browser (TV browsers too) — signed in as **the same user**.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Phone as 📱 Phone (app)
+  participant Server as 🌱 Delos server
+  participant PC as 💻 PC / TV
+  PC->>Server: I'm here (every 30 s) + what's playing
+  Phone->>Server: list my devices
+  Server-->>Phone: PC · idle, 📺 LG TV via PC
+  Phone->>Server: play "Low Orbit" on PC
+  Server-->>PC: command
+  PC->>Server: playing 00:12
+  Server-->>Phone: seek bar, subtitles, audio, next episode
+```
+
+## Start something on another device
+
+On the phone, long-press a film, episode or song → **Play on…** → pick the device. It starts there, and the phone shows the remote.
+
+## The remote
+
+**📡 Remote** in the app's top bar lists your online devices and what each one is playing. Controls:
+
+- play / pause, seek, ±10 s / ±30 s, previous / next song, volume, stop;
+- for videos: **subtitles** (pick a track or off), **subtitle delay** ±0.1 s (double-tap to reset), **audio track**, **next episode**, **full screen** and **Home** (closes the player and goes back to the start page).
+
+Rename a device with **🪪** (e.g. *Living room PC*). Commands go through your server, so the phone and the TV don't need to be on the same Wi-Fi. A device appears while Delos is open on it.
+
+!!! note "Full screen from the remote"
+    Browsers only allow full screen after one click on that screen. If the remote's full-screen button doesn't work, click the page once.
+
+## TVs without Delos
+
+While the [desktop app](tv-dlna.md) runs its DLNA server at home, the smart TVs on its network appear on your phone too, as *"TV via PC name"*. **Play on…** → the TV plays the film from the PC, and the remote drives it: play/pause, seek, ±10/30 s, volume, stop, **next episode** and **audio track** (the TV can't switch tracks, so it restarts from the same spot with the track you chose, converted). Progress is saved as usual. Turn this off in the desktop app: *Settings → Share to TV (DLNA) → Show the TVs on your phone*.

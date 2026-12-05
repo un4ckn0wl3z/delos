@@ -1,0 +1,79 @@
+# API
+
+เว็บแอปและแอปใช้ API แบบ HTTP + JSON ธรรมดา คุณจึงเขียนสคริปต์คุยกับ Delos ได้เหมือนกัน
+
+## การ login {#signing-in}
+
+ทุกอย่างยกเว้นไฟล์ของเว็บแอป `POST /api/login` และข้อมูลหน้า login ต้องใช้อย่างใดอย่างหนึ่ง:
+
+- cookie `streammkv` (ได้จาก `/api/login`)
+- header `Authorization: Bearer <token>`
+- หรือ `?token=<token>` (สำหรับ URL ของสื่อ)
+
+```
+POST /api/login        {"username","password"} → {"token","expires","user","admin"} + Set-Cookie
+GET  /api/loginpage    → {version, motto, notice, logo, downloads[], releases}   (no sign-in needed)
+```
+
+## Library และสื่อ {#libraries-and-media}
+
+```
+GET  /api/me                → {user, admin, editor, downloader, offline, roles, version, features, …}
+GET  /api/libraries         → [{id,name,type,count,scanned}]   (only libraries this user may see)
+GET  /api/lib/{id}          → {library, items[] (+pos/watched), movies{}, shows{}}   (ETag)
+GET  /api/cover/{key}       → image
+GET  /api/probe     ?path=  → {duration, start, video, audio[], subs[]}
+GET  /api/raw       ?path=  → the original file (HTTP Range)
+GET  /api/stream    ?path=&audio=N&start=S&v=copy|transcode&burn=N&maxh=1080  → fragmented MP4
+GET  /api/keyframe  ?path=&t=          → {"t": keyframe time ≤ t}
+GET  /api/audio     ?path=&fmt=mp3|aac&start=S   → converted audio
+GET  /api/subtitle  ?path=&sub=N       → WebVTT
+GET  /api/ass       ?path=&sub=N       → the ASS/SSA track as written
+GET  /api/pgs       ?path=&sub=N&from=S&dur=D  → PGS (.sup) for that stretch
+GET  /api/vobsub    ?path=&sub=N&from=S&dur=D  → {width, height, palette, packets}
+GET  /api/lyrics    ?path=[&refresh=1] → {synced, plain, source}
+GET  /api/trickplay ?path=             → seek-bar preview sheets (202 while being made)
+GET  /api/trailers  ?lib=&movie=<id>|&show=<key> → YouTube trailers from TMDB
+```
+
+## ตำแหน่งที่ดู {#your-progress}
+
+```
+GET  /api/progress  [?path=]   → {"items":{path:{pos,duration,audio,sub,gain,updated}}} or one entry
+POST /api/progress  {"path","pos","duration","audio","sub" (-1 = off),"gain" (1 … 3),"done"}
+```
+
+## คำขอหนัง {#requests}
+
+```
+GET  /api/requests                         → {requests[], tmdb, manage}
+GET  /api/requests/search ?q=&kind=movie|tv
+POST /api/requests        {"kind","tmdbId"}  (asks, or votes when already asked for)
+POST /api/requests/{id}/vote {"on"}         DELETE /api/requests/{id}
+```
+
+## Editor {#editors}
+
+```
+GET  /api/meta/search ?lib=&type=movie|tv&q=&year=
+POST /api/meta/match  {"lib","key","tmdbId"}
+POST /api/meta/edit   {"lib","key","fields":{…}}   (fields: null = back to automatic)
+```
+
+## Admin {#admins}
+
+```
+GET    /api/admin/overview           → cards, connections (+speed), watching now, traffic, recent
+GET    /api/admin/users              POST /api/admin/users {"name","password"?,"admin"}
+POST   /api/admin/users/{name}/password | /role | /revoke | /editor | /downloader | /libraries
+DELETE /api/admin/users/{name}       GET|DELETE /api/admin/users/{name}/progress
+GET|POST /api/admin/settings         (auto-update, TMDB, features, open house, …)
+GET|POST /api/admin/libraries        PUT|DELETE /api/admin/libraries/{id}
+POST   /api/admin/libraries/{id}/scan[?refresh=1]
+GET|POST /api/admin/loginpage        POST|DELETE /api/admin/loginpage/logo
+GET    /api/admin/update             POST /api/admin/update/check | /api/admin/update/install
+POST   /api/requests/{id}/status     {"status":"pending|approved|declined|available","note"}
+```
+
+!!! note
+    นี่คือสรุปเฉพาะคำสั่งที่ใช้บ่อย ไม่ใช่สัญญาที่ตายตัว — API เติบโตไปพร้อมกับ Delos ดูโค้ดได้ที่ [repository](https://github.com/un4ckn0wl3z/delos)

@@ -1,0 +1,85 @@
+# Settings
+
+Most of these are in the dashboard's **⚙ Settings** tab. Changes apply at once — no restart.
+
+## Open house
+
+Let anyone watch on the web without signing in, for a while. It has its own page: [Open house](open-house.md).
+
+## Sign-in page
+
+What people see before they sign in to the web app:
+
+| Setting | Default |
+|---|---|
+| **Logo** — *Upload logo…* (PNG, JPEG, GIF or WebP, up to 2 MB, square works best) | the Delos logo — *Use the Delos logo* goes back to it |
+| **Motto** — a line under the name | 🌙 Artemis for films · ☀️ Apollo for music |
+| **Notice for this page** — only people who aren't signed in see it; lines are kept and links are clickable | none |
+| **App downloads** — for Android, iPhone / iPad, Windows, macOS and Linux: a link of your own, or leave it empty; untick to hide a platform | empty = the file from the latest Delos release |
+
+The page also shows the server's **version**. Visitors' own platform comes first and is highlighted. The same downloads appear for signed-in people in **📲 Get the app**. *Open the web app ↗* lets you look (use a private window to see it as a visitor).
+
+## Tools
+
+The programs Delos runs — **ffmpeg / ffprobe**, **yt-dlp**, **Deno** (which YouTube now needs) and **rtorrent** — with their version and where each comes from (the system's, Delos's own copy in `<data>/bin`, or one you set yourself):
+
+- **Check** for the newest release (ffmpeg from BtbN's static builds, yt-dlp and Deno from GitHub).
+- **Update / Install** into `<data>/bin` — the new files must run before they replace anything; ffmpeg and ffprobe go together. A tool you set yourself is left alone.
+- **Test** with a small real job (ffmpeg makes and reads back a 2 s video and says whether it has an MP3 encoder, yt-dlp reads a YouTube title, Deno runs a line of JavaScript, rtorrent reports its version).
+- **Use system copy** removes Delos's own copy again.
+
+rtorrent is shown and tested here but updated with your system or seedbox.
+
+## Features
+
+| Feature | Options |
+|---|---|
+| **Lyrics** | on / off. *Look up online*: **LRCLIB (lrclib.net)**, **another LRCLIB server…** (LRCLIB is open source — point it at your own), or **Don't — local files only**. |
+| **Seek-bar previews** | on / off — turn off to save CPU. |
+| **Requests** | on / off. |
+| **Trailers** | on / off. |
+
+## Chat files
+
+**Largest file** (MB, default 25, 0 = no files) and **Keep for days** (default 30, 0 = forever). After that the message stays and says the file expired.
+
+## Ranking data
+
+The watch and listen time behind Ranking, badges, streaks and *Recently played*. The line shows how many people, days and songs it holds and its size. **Clear** what's *older than 3 months*, *6 months*, *1 year*, or **everything** (everyone starts from zero). What people watched to the end and where they stopped are kept. It can't be undone.
+
+## FTP
+
+A built-in **FTPS** server for moving files by hand with FileZilla or WinSCP, signing in with Delos accounts.
+
+- **Port** (e.g. the web port + 1), **Passive ports** (a small range such as `26490-26499` if the seedbox has a firewall), **Public IP** (when it can't be guessed), **Allow plain FTP** (not recommended — passwords and files would be unencrypted).
+- **Who:** admins, and users you give FTP in *Users → FTP*: **Download only**, or **Download and upload** (new files and folders; they can change or delete only what they uploaded).
+- **What:** the top folder lists the libraries that user can see. Uploads, renames and deletes start a rescan.
+- **FileZilla:** host = your server, port = the FTP port, *Require explicit FTP over TLS*, your Delos user name and password. It uses the same certificate as https.
+- Personal-library limits apply to uploads; 8 wrong passwords from one address lock it out for 15 minutes.
+
+## Discord
+
+For the *Watching … / Listening to …* status in the desktop app and in browsers with Delos Bridge ([Discord status](../apps/discord.md)):
+
+- **Application ID** — the Discord application shown as the activity (Delos's own by default); **Turn off for everyone**.
+- **Button 1 / Button 2** — *Open this film / song on the web*, *Visit the web app*, *Get Delos (project page)*, *Join our Discord (invite link)* or none. Buttons are seen by people looking at the profile; the web buttons use this server's address.
+- **Invite link** and **Show a "Join our Discord" button to users** — adds 💬 *Join our Discord* to the web app and the app.
+
+## HTTPS
+
+The certificate in use, the names it covers, and **Let's Encrypt** with Cloudflare DNS. See [HTTPS and your domain](../get-started/https.md).
+
+## Announcements
+
+In **📊 Overview → 📣 Announcements**, **+ New announcement**:
+
+- a **title** and a **message** (links are clickable);
+- a **level** — *Info* and *Warning* show as a banner at the top of the web app (and a bar in the app), *Important* pops up;
+- **who** gets it — everyone or chosen users;
+- an **expiry** (or never) and **Pin** to keep it in the 📣 list after it's read.
+
+Announcements arrive live to everyone with Delos open, and to the rest the next time they open it. The list shows how many of the audience have read each one (hover for names). Editing can **show it again to everyone**; deleting removes it everywhere.
+
+## Stream limits
+
+In **📊 Overview → Connections → Limits** — see [The dashboard](dashboard.md#connections).

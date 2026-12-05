@@ -1,0 +1,59 @@
+# The admin dashboard
+
+Open `https://<server>:<port>/admin` (or **🛡** in the web app's sidebar). Users who aren't admins only get a *My account* page there, to change their password.
+
+At the top: the **version box** (current version, **Auto-update**, **Check now**, **Update now** when one is ready), and the buttons **↻ Restart** (when the server can restart itself), **Change password** and **Log out**.
+
+The dashboard has six tabs and remembers the last one (`/admin#users` opens a tab directly):
+
+| Tab | What's in it |
+|---|---|
+| 📊 **Overview** | Cards, announcements, watching now, connections and limits, recently watched |
+| 📚 **Libraries** | [Libraries](libraries.md) and [Metadata (TMDB)](libraries.md#metadata-tmdb) |
+| 🙋 **Requests** | Everyone's [requests](../together/requests.md), with status, notes, votes and filters |
+| ⬇ **Downloads** | [Downloads, rtorrent, torrents, seeding rule, speed limits](downloads.md) |
+| 👥 **Users & roles** | [Roles and users](users-roles.md) |
+| ⚙ **Settings** | [Open house, sign-in page, tools, features, chat files, ranking data, FTP, Discord, HTTPS](settings.md) |
+
+## Overview
+
+### Cards
+
+| Card | Shows |
+|---|---|
+| **Users** | how many accounts |
+| **Library** | files and total size |
+| **Disk** | free space on the media disk |
+| **Streams** | open streams, and how many transcode / light slots are in use |
+| **Uptime** | how long the server has run, and its memory |
+| **Traffic** | live upload ↑ and download ↓ speed, data sent since start, a graph of the last minutes and the peak |
+| **ffmpeg** | the ffmpeg version and the subtitle cache size |
+
+!!! info "About the traffic monitor"
+    Traffic is counted on the server's own connections, so it's what really crosses the network (all of the web app, apps and API — not FTP). It costs next to nothing: a counter is added to on each read and write, and speeds are worked out every 2 seconds (shown as a 6-second average).
+
+### 📣 Announcements
+
+Post a message to users — see [Settings → Announcements](settings.md#announcements).
+
+### Watching now
+
+Everyone with a player open: who, what (🎬 / 🎵), position, ▶ playing or ⏸ paused, and which app.
+
+### Connections
+
+The open streams: user, file, **mode** (`direct`, `copy`, `transcode`, `audio-transcode`, `download`…), **Speed** of that connection right now (hover for the data sent), client and how long ago it started.
+
+**Limits** (apply at once, no restart):
+
+| Limit | Counts | Default |
+|---|---|---|
+| **Transcodes** | re-encoding video (Transcode mode, DVB subtitle burn-in) — CPU heavy; a typical seedbox manages 1–2 at 1080p | 3 |
+| **Light streams** | ffmpeg work that doesn't re-encode video: server remux, music converted on the fly | 10 |
+| **Per user** | different videos one person can watch at once, in any mode (including the app's Direct play). Music doesn't count, admins are never limited. Guests in [Open house](open-house.md) each count separately. | 0 = unlimited |
+
+When a limit is reached, the player says why (e.g. *"The server is busy: 2 of 2 transcodes running — try Direct mode"*).
+
+### Recently watched
+
+What people watched lately.
