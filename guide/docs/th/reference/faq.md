@@ -18,7 +18,7 @@
     ใช้ **Sub delay** (− / + หรือ ++z++ / ++x++) ค่านี้จำแยกรายไฟล์
 
 ??? question "หนังเสียงเบา"
-    เปิด **Boost** (×1.5 … ×3) ข้าง audio track หรือกด ++b++ ระบบจะจำไว้กับหนังเรื่องนั้น ดู [Volume boost](../watch/player.md#volume-boost)
+    เปิด **Boost** (×1.5 … ×5) ข้าง audio track หรือกด ++b++ ระบบจะจำไว้กับหนังเรื่องนั้น ดู [Volume boost](../watch/player.md#volume-boost)
 
 ??? question "เสียง surround กระตุกบนมือถือ"
     ในแอป: *Settings → Playback → Stereo audio (downmix 5.1 / 7.1)*

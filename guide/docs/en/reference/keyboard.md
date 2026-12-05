@@ -9,7 +9,7 @@
 | ++j++ / ++l++ | back / forward 30 s |
 | ++arrow-up++ / ++arrow-down++ | volume |
 | ++m++ | mute |
-| ++b++ | volume boost (Off → ×1.5 → ×2 → ×2.5 → ×3) |
+| ++b++ | volume boost (Off → ×1.5 → ×2 → ×2.5 → ×3 → ×4 → ×5) |
 | ++a++ | next audio track |
 | ++c++ | next subtitle track |
 | ++z++ / ++x++ | subtitle delay −/+ 0.1 s |

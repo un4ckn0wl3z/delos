@@ -5,10 +5,10 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
-/// Volume boost for films mixed too quietly: ×1.5 … ×3, through mpv's audio filters with a
+/// Volume boost for films mixed too quietly: ×1.5 … ×5, through mpv's audio filters with a
 /// limiter so loud scenes don't distort. Remembered per film (the server keeps it with the
 /// film's progress, so the web and other devices get it too).
-const boostSteps = [1.0, 1.5, 2.0, 2.5, 3.0];
+const boostSteps = [1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0];
 
 String boostLabel(double g) => g > 1 ? '×${g == g.roundToDouble() ? g.toInt() : g}' : 'Off';
 
@@ -54,7 +54,7 @@ Future<void> clearBoost(Player player) async {
 }
 
 /// mpv's software volume past 100 %: needs no filter, so it works with every libmpv (no limiter).
-/// mpv's volume is cubic (gain = (volume / 100)³), so ×2 is volume 126, ×3 is 144.
+/// mpv's volume is cubic (gain = (volume / 100)³), so ×2 is volume 126, ×3 is 144, ×5 is 171.
 Future<bool> _softBoost(Player player, NativePlayer p, double gain) async {
   final v = 100 * math.pow(gain, 1 / 3);
   await _set(p, 'volume-max', '${math.max(130, v.ceil() + 1)}');

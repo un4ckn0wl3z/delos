@@ -3818,11 +3818,11 @@
       c.threshold.value = -2; c.knee.value = 2; c.ratio.value = on ? 20 : 1;
       c.attack.value = 0.002; c.release.value = 0.15;
     }
-    // 🔊 boost: some films are mixed too quietly. Up to ×3, then a limiter so loud scenes don't distort.
+    // 🔊 boost: some films are mixed too quietly. Up to ×5, then a limiter so loud scenes don't distort.
     // The in-browser engine has its own gain (player-wasm.mjs); a <video> goes through Web Audio, set
     // up the first time a boost is wanted (after that its sound always goes through it — at ×1 unchanged).
     const BOOST = { ac: null, gain: null, lim: null };
-    const BOOSTS = [1, 1.5, 2, 2.5, 3];
+    const BOOSTS = [1, 1.5, 2, 2.5, 3, 4, 5];
     const boostSel = $('#smkv-boost');
     function boostGraph() {
       if (BOOST.ac) return true;
@@ -5462,7 +5462,7 @@
     <div class="smkv-opts">
       <label>Audio <select id="smkv-audio"><option>—</option></select></label>
       <label title="Louder than 100% for films mixed too quietly — a limiter keeps loud scenes from distorting. Remembered for this film (b)">Boost <select id="smkv-boost">
-        <option value="1">Off</option><option value="1.5">×1.5</option><option value="2">×2</option><option value="2.5">×2.5</option><option value="3">×3</option>
+        <option value="1">Off</option><option value="1.5">×1.5</option><option value="2">×2</option><option value="2.5">×2.5</option><option value="3">×3</option><option value="4">×4</option><option value="5">×5</option>
       </select></label>
       <label>Subtitles <select id="smkv-sub"><option value="">Off</option></select></label>
       <label>Sub delay <span class="smkv-group"><button id="smkv-sd-minus" title="z">−</button><span id="smkv-sd">0.0s</span><button id="smkv-sd-plus" title="x">+</button></span></label>

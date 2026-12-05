@@ -18,7 +18,7 @@
     Use **Sub delay** (− / +, or ++z++ / ++x++). The setting is per file.
 
 ??? question "A film is quiet."
-    Turn on **Boost** (×1.5 … ×3) next to the audio track, or press ++b++. It's remembered for that film. See [Volume boost](../watch/player.md#volume-boost).
+    Turn on **Boost** (×1.5 … ×5) next to the audio track, or press ++b++. It's remembered for that film. See [Volume boost](../watch/player.md#volume-boost).
 
 ??? question "The surround track stutters on my phone."
     In the app: *Settings → Playback → Stereo audio (downmix 5.1 / 7.1)*.

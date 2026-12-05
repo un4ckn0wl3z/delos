@@ -54,7 +54,7 @@ Your languages in ⚙ Settings choose the tracks when a file opens. Whatever you
 
 ## Volume boost
 
-Some films are mixed too quietly. **Boost** (next to Audio) makes them louder than 100 %: *Off*, *×1.5*, *×2*, *×2.5* or *×3*. A limiter keeps loud scenes from distorting. Press ++b++ to step through it; the volume button shows 🔊⁺ while it's on.
+Some films are mixed too quietly. **Boost** (next to Audio) makes them louder than 100 %: *Off*, *×1.5*, *×2*, *×2.5*, *×3*, *×4* or *×5*. A limiter keeps loud scenes from distorting (×4 and ×5 are for films that are really quiet: at those, loud scenes can still sound squeezed). Press ++b++ to step through it; the volume button shows 🔊⁺ while it's on.
 
 The boost is **remembered for that film** and follows you to the app and other devices.
 

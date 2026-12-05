@@ -9,7 +9,7 @@
 | ++j++ / ++l++ | ย้อน / ข้าม 30 วินาที |
 | ++arrow-up++ / ++arrow-down++ | เสียง |
 | ++m++ | ปิดเสียง |
-| ++b++ | volume boost (Off → ×1.5 → ×2 → ×2.5 → ×3) |
+| ++b++ | volume boost (Off → ×1.5 → ×2 → ×2.5 → ×3 → ×4 → ×5) |
 | ++a++ | audio track ถัดไป |
 | ++c++ | subtitle ถัดไป |
 | ++z++ / ++x++ | sub delay −/+ 0.1 วินาที |

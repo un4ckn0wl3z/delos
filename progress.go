@@ -19,7 +19,7 @@ type Progress struct {
 	Duration float64 `json:"duration,omitempty"`
 	Audio    *int    `json:"audio,omitempty"` // audio-relative index (0:a:N)
 	Sub      *int    `json:"sub,omitempty"`   // subtitle-relative index, -1 = off
-	Gain     float64 `json:"gain,omitempty"`  // volume boost for this file (×1.5 … ×3); 0 = none
+	Gain     float64 `json:"gain,omitempty"`  // volume boost for this file (×1.5 … ×5); 0 = none
 	Done     int64   `json:"done,omitempty"`  // when it was watched to the end or marked watched; 0 = not
 	Updated  int64   `json:"updated"`
 }
@@ -237,8 +237,8 @@ func clampGain(g float64) float64 {
 	if !(g > 1.01) { // also NaN
 		return 0
 	}
-	if g > 3 {
-		return 3
+	if g > 5 {
+		return 5
 	}
 	return math.Round(g*100) / 100
 }
