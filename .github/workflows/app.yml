@@ -61,7 +61,11 @@ jobs:
           restore-keys: gradle-${{ runner.os }}-
       - name: Unit tests (session check before each song)
         working-directory: app
-        run: flutter test test/api_session_test.dart
+        run: |
+          # flutter test builds the host's native assets (cnativeapi needs GTK / X11 / Xi headers)
+          sudo apt-get update -q
+          sudo apt-get install -y -q pkg-config libgtk-3-dev libx11-dev libxi-dev
+          flutter test test/api_session_test.dart
       - name: Build APK
         working-directory: app
         run: |
