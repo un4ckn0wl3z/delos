@@ -3872,7 +3872,7 @@
     let subLookTimer = 0;
     function updateSubLook(changed) {
       S.subSize = Math.min(200, Math.max(50, Math.round(S.subSize)));
-      S.subPos = Math.min(40, Math.max(-10, Math.round(S.subPos)));
+      S.subPos = Math.min(60, Math.max(-10, Math.round(S.subPos)));
       lsSet('subSize', S.subSize); lsSet('subPos', S.subPos);
       $('#smkv-ss').textContent = S.subSize + '%';
       $('#smkv-sp').textContent = (S.subPos > 0 ? '+' : '') + S.subPos + '%';
