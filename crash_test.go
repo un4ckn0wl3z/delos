@@ -163,3 +163,80 @@ func testServer(t *testing.T) *Server {
 func withUser(r *http.Request, u string) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), ctxUser, u))
 }
+
+// Who had a crash: one row per user × device × OS × version, counted, so the admin page can
+// filter by them; kept across a restart, capped, and rebuilt for groups saved before it.
+func TestCrashWho(t *testing.T) {
+	s := testServer(t)
+	post := func(user, device, version string) {
+		b, _ := json.Marshal(map[string]any{"kind": "dart", "platform": "android", "version": version, "device": device, "os": "Android 14",
+			"title": "Server did not respond (timeout)", "text": "Server did not respond (timeout)\n#0 Api._req (package:streammkv/api.dart:60)"})
+		r := withUser(httptest.NewRequest("POST", "/api/crash", bytes.NewReader(b)), user)
+		w := httptest.NewRecorder()
+		s.handleCrashReport(w, r)
+		if w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	post("anuwat", "Xiaomi 21051182G", "2.8.75")
+	post("anuwat", "Xiaomi 21051182G", "2.8.75")
+	post("anuwat", "samsung SM-A528B", "2.8.75")
+	post("bee", "Xiaomi 21051182G", "2.8.78")
+	l := s.crashes.List()
+	if len(l) != 1 || l[0].Count != 4 {
+		t.Fatalf("%+v", l)
+	}
+	got := map[string]int{}
+	for _, w := range l[0].Who {
+		got[w.User+"|"+w.Device+"|"+w.Version] = w.Count
+		if w.OS != "Android 14" || w.Last == 0 {
+			t.Errorf("row %+v", w)
+		}
+	}
+	want := map[string]int{"anuwat|Xiaomi 21051182G|2.8.75": 2, "anuwat|samsung SM-A528B|2.8.75": 1, "bee|Xiaomi 21051182G|2.8.78": 1}
+	if len(got) != len(want) {
+		t.Fatalf("who %v", got)
+	}
+	for k, n := range want {
+		if got[k] != n {
+			t.Errorf("%s: %d, want %d", k, got[k], n)
+		}
+	}
+	// a copy: counting more doesn't change what List handed out
+	before := l[0].Who[0].Count
+	post("anuwat", "Xiaomi 21051182G", "2.8.75")
+	post("bee", "Xiaomi 21051182G", "2.8.78")
+	if l[0].Who[0].Count != before {
+		t.Error("List shares Who with the store")
+	}
+	// survives a restart
+	c := NewCrashes(s.cfg.DataDir)
+	if g := c.List()[0]; len(g.Who) != 3 || g.Count != 6 {
+		t.Fatalf("after restart %+v", g)
+	}
+
+	// a group saved before Who existed: rebuilt from its Recent list
+	g := &CrashGroup{ID: "old", Kind: "dart", Platform: "android", Count: 40, Users: []string{"x"}, Versions: []string{"2.8.70"},
+		Recent: []CrashOccur{{Time: 1, User: "x", Device: "Pixel 7", Version: "2.8.70"}, {Time: 2, User: "x", Device: "Pixel 7", Version: "2.8.70"}, {Time: 3, User: "y", Device: "OnePlus 9", Version: "2.8.71"}}}
+	c.mu.Lock()
+	c.saveLocked(g)
+	c.mu.Unlock()
+	old, ok := NewCrashes(s.cfg.DataDir).Get("old")
+	if !ok || len(old.Who) != 2 || old.Who[0].Count != 2 || old.Who[1].User != "y" || old.Who[1].Last != 3 {
+		t.Fatalf("old group %+v", old.Who)
+	}
+
+	// capped: the one not seen for the longest goes
+	cg := &CrashGroup{}
+	for i := 0; i < crashMaxWho+5; i++ {
+		cg.tally(CrashOccur{Time: int64(1000 + i), User: "u", Device: strings.Repeat("d", i%7+1), Version: string(rune('a' + i%26)), OS: string(rune('A' + i/26))})
+	}
+	if len(cg.Who) != crashMaxWho {
+		t.Fatalf("%d rows", len(cg.Who))
+	}
+	for _, w := range cg.Who {
+		if w.Last < 1005 {
+			t.Fatalf("kept an old row %+v", w)
+		}
+	}
+}
