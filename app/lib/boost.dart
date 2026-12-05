@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -19,6 +20,7 @@ double boostOf(Object? v) {
 }
 
 Future<void> _set(NativePlayer p, String k, String v) async {
+  if (p.disposed) return;
   try {
     await p.setProperty(k, v);
   } catch (e) {
@@ -27,6 +29,7 @@ Future<void> _set(NativePlayer p, String k, String v) async {
 }
 
 Future<String> _get(NativePlayer p, String k) async {
+  if (p.disposed) return '';
   try {
     return await p.getProperty(k);
   } catch (_) {
@@ -34,11 +37,30 @@ Future<String> _get(NativePlayer p, String k) async {
   }
 }
 
+/// media_kit's libmpv for Android, iOS and macOS is mpv 0.36 (no volume-gain) on an ffmpeg built
+/// with just two filters (overlay, equalizer — no volume, no alimiter): any `af` fails there, and
+/// a failed one leaves mpv's sound chain broken (the app could crash on leaving the player). So
+/// those only ever use mpv's own software volume, above 100 %. Windows and Linux have a full ffmpeg.
+final _noFilters = Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
+
+// players whose boost is mpv's volume above 100 (set back to 100 when the boost goes off)
+final _soft = Expando<bool>('softBoost');
+
 /// Before opening a file: no filters, so a filter is only ever tried against a running sound chain.
 Future<void> clearBoost(Player player) async {
   final p = player.platform;
-  if (p is! NativePlayer) return;
+  if (p is! NativePlayer || _noFilters) return;
   if ((await _get(p, 'af')).isNotEmpty) await _set(p, 'af', '');
+}
+
+/// mpv's software volume past 100 %: needs no filter, so it works with every libmpv (no limiter).
+/// mpv's volume is cubic (gain = (volume / 100)³), so ×2 is volume 126, ×3 is 144.
+Future<bool> _softBoost(Player player, NativePlayer p, double gain) async {
+  final v = 100 * math.pow(gain, 1 / 3);
+  await _set(p, 'volume-max', '${math.max(130, v.ceil() + 1)}');
+  await _set(p, 'volume', v.toStringAsFixed(2));
+  _soft[player] = true;
+  return ((double.tryParse(await _get(p, 'volume')) ?? 0) - v).abs() < 0.5;
 }
 
 /// mpv's complaint when a filter it was given can't start (it keeps the old one and plays on).
@@ -63,11 +85,20 @@ Future<bool> applyBoost(Player player, double gain) async {
   if (p is! NativePlayer) return false;
   if (gain <= 1.01) {
     await clearBoost(player);
-    await _set(p, 'volume-gain', '0');
+    if (!_noFilters) await _set(p, 'volume-gain', '0');
+    if (_soft[player] == true) {
+      _soft[player] = null;
+      if ((double.tryParse(await _get(p, 'volume')) ?? 100) > 100) await _set(p, 'volume', '100');
+    }
     return true;
   }
+  if (_noFilters) return _softBoost(player, p, gain);
+  if (_soft[player] == true) {
+    _soft[player] = null;
+    await _set(p, 'volume', '100');
+  }
   // mpv refuses (and keeps the old list) a filter that fails on a running chain — wait for one
-  for (var i = 0; i < 40 && (await _get(p, 'audio-out-params')).isEmpty; i++) {
+  for (var i = 0; i < 40 && !p.disposed && (await _get(p, 'audio-out-params')).isEmpty; i++) {
     await Future<void>.delayed(const Duration(milliseconds: 250));
   }
   final g = gain.toStringAsFixed(2);
@@ -82,5 +113,7 @@ Future<bool> applyBoost(Player player, double gain) async {
   await _set(p, 'af', '');
   final db = (20 * math.log(gain) / math.ln10).toStringAsFixed(1);
   await _set(p, 'volume-gain', db); // mpv 0.37+; no limiter
-  return (await _get(p, 'volume-gain')).startsWith(db.split('.').first);
+  if ((await _get(p, 'volume-gain')).startsWith(db.split('.').first)) return true;
+  await _set(p, 'volume-gain', '0');
+  return _softBoost(player, p, gain); // an older mpv: its own volume past 100 %
 }

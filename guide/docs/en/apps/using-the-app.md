@@ -45,7 +45,7 @@ Buttons: 🎉 **watch together**, **Audio**, **Subtitles**, ⚙ **Settings**, �
 
 - **Quality** — *Direct (original)* or *Transcode 1080p / 720p / 480p* (to save mobile data).
 - **Subtitle delay**, **Subtitle size**, **Subtitle position** (up to +60 %).
-- **Volume** and **Volume boost** (*Off*, *×1.5* … *×3*, with a limiter; remembered per film and shared with the web app).
+- **Volume** and **Volume boost** (*Off*, *×1.5* … *×3*; remembered per film and shared with the web app — with a limiter on Windows and Linux; on Android, iPhone/iPad and Mac it is a plain gain, so very loud scenes can clip at ×2.5–×3).
 - **Fill screen (crop)** and **Enhance**.
 
 Every subtitle type is drawn: text, ASS/SSA with their styles, PGS and VobSub.

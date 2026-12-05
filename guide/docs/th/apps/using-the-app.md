@@ -45,7 +45,7 @@
 
 - **Quality** — *Direct (original)* หรือ *Transcode 1080p / 720p / 480p* (ประหยัดเน็ตมือถือ)
 - **Subtitle delay**, **Subtitle size**, **Subtitle position** (สูงสุด +60%)
-- **Volume** และ **Volume boost** (*Off*, *×1.5* … *×3* มี limiter จำไว้รายเรื่องและใช้ร่วมกับเว็บแอป)
+- **Volume** และ **Volume boost** (*Off*, *×1.5* … *×3* จำไว้รายเรื่องและใช้ร่วมกับเว็บแอป — บน Windows และ Linux มี limiter ส่วน Android, iPhone/iPad และ Mac เป็นการขยายเสียงตรง ๆ ฉากที่ดังมากอาจแตกที่ ×2.5–×3)
 - **Fill screen (crop)** และ **Enhance**
 
 subtitle ทุกแบบแสดงได้: ตัวอักษร, ASS/SSA พร้อมสไตล์, PGS และ VobSub
