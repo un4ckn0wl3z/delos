@@ -33,6 +33,7 @@ const (
 	crashMaxBody   = 16 << 20  // a request (a tombstone can be big; it comes gzipped)
 	crashMaxRecent = 30        // occurrences kept per group
 	crashPerHour   = 40        // per user
+	crashMaxWho    = 200       // user × device × version rows kept per group
 )
 
 type CrashOccur struct {
@@ -57,7 +58,53 @@ type CrashGroup struct {
 	Versions []string     `json:"versions"`
 	Devices  []string     `json:"devices,omitempty"`
 	Recent   []CrashOccur `json:"recent,omitempty"`
-	Text     string       `json:"text,omitempty"` // the latest report, readable
+	// Who had it: one row per user × device × OS × version, with its own count, so the
+	// admin page can filter by user / device / version and count only what matches.
+	// Groups from before this existed start from their Recent list.
+	Who  []CrashWho `json:"who,omitempty"`
+	Text string     `json:"text,omitempty"` // the latest report, readable
+}
+
+type CrashWho struct {
+	User    string `json:"user"`
+	Device  string `json:"device,omitempty"`
+	OS      string `json:"os,omitempty"`
+	Version string `json:"version,omitempty"`
+	Count   int    `json:"count"`
+	Last    int64  `json:"last"`
+}
+
+// tally counts one occurrence in g.Who.
+func (g *CrashGroup) tally(o CrashOccur) {
+	for i := range g.Who {
+		w := &g.Who[i]
+		if w.User == o.User && w.Device == o.Device && w.OS == o.OS && w.Version == o.Version {
+			w.Count++
+			w.Last = max(w.Last, o.Time)
+			return
+		}
+	}
+	g.Who = append(g.Who, CrashWho{User: o.User, Device: o.Device, OS: o.OS, Version: o.Version, Count: 1, Last: o.Time})
+	if len(g.Who) > crashMaxWho { // the one not seen for the longest goes
+		old := 0
+		for i, w := range g.Who {
+			if w.Last < g.Who[old].Last {
+				old = i
+			}
+		}
+		g.Who = slices.Delete(g.Who, old, old+1)
+	}
+}
+
+// ensureWho: a group saved before Who existed gets it from the occurrences it kept.
+func (g *CrashGroup) ensureWho() {
+	if g.Who != nil || len(g.Recent) == 0 {
+		return
+	}
+	g.Who = []CrashWho{}
+	for _, o := range g.Recent {
+		g.tally(o)
+	}
 }
 
 type Crashes struct {
@@ -77,6 +124,7 @@ func NewCrashes(dataDir string) *Crashes {
 		b, err := os.ReadFile(filepath.Join(c.dir, e.Name()))
 		var g CrashGroup
 		if err == nil && json.Unmarshal(b, &g) == nil && g.ID != "" {
+			g.ensureWho()
 			c.g[g.ID] = &g
 		}
 	}
@@ -137,9 +185,11 @@ func (c *Crashes) Add(kind, platform, title, where, sig, text string, o CrashOcc
 	defer c.mu.Unlock()
 	g := c.g[id]
 	if g == nil {
-		g = &CrashGroup{ID: id, Kind: kind, Platform: platform, First: o.Time, Users: []string{}, Versions: []string{}}
+		g = &CrashGroup{ID: id, Kind: kind, Platform: platform, First: o.Time, Users: []string{}, Versions: []string{}, Who: []CrashWho{}}
 		c.g[id] = g
 	}
+	g.ensureWho()
+	g.tally(o)
 	g.Count++
 	g.Title, g.Where, g.Text = title, where, text
 	if o.Time > g.Last {
@@ -177,6 +227,7 @@ func (c *Crashes) List() []CrashGroup {
 	for _, g := range c.g {
 		x := *g
 		x.Text, x.Recent = "", nil
+		x.Who = slices.Clone(g.Who) // Add changes counts in place
 		out = append(out, x)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Last > out[j].Last })
@@ -190,7 +241,9 @@ func (c *Crashes) Get(id string) (CrashGroup, bool) {
 	if !ok {
 		return CrashGroup{}, false
 	}
-	return *g, true
+	x := *g
+	x.Who, x.Recent = slices.Clone(g.Who), slices.Clone(g.Recent)
+	return x, true
 }
 
 func (c *Crashes) Delete(id string) int {

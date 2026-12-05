@@ -28,7 +28,7 @@
   button.primary{background:#2b6fd6;border-color:#2b6fd6;color:#fff}
   button.danger{color:var(--bad)}
   button:disabled{opacity:.5;cursor:default}
-  input[type=text],input[type=password],input[type=number],input:not([type]),textarea{background:#0b0d11;border:1px solid #2c3440;border-radius:7px;color:#fff;padding:7px 10px;font:inherit}
+  input[type=text],input[type=search],input[type=password],input[type=number],input:not([type]),textarea{background:#0b0d11;border:1px solid #2c3440;border-radius:7px;color:#fff;padding:7px 10px;font:inherit}
   input:focus{outline:none;border-color:var(--accent)}
   .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:22px}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
@@ -313,6 +313,15 @@
   <section data-tab="settings" id="crash-sec">
     <h2>🐞 Crash reports<span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px">sent by the apps — the same crash is one row with a count</span><span class="sp"></span><span class="dim" id="crash-info" style="font-weight:normal;font-size:12px"></span>
       <button id="crash-reload" style="margin-left:8px" title="Reload">↻</button><button class="danger" id="crash-clear" style="margin-left:6px">🗑 Clear all…</button></h2>
+    <div id="crash-filters" hidden style="padding:0 18px 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+      <input type="search" id="cf-q" placeholder="Search: error, user, phone, version…" style="width:260px">
+      <select id="cf-user" title="User"></select>
+      <select id="cf-dev" title="Device (phone model)"></select>
+      <select id="cf-plat" title="Platform"></select>
+      <select id="cf-ver" title="App version"></select>
+      <select id="cf-kind" title="Kind of crash"></select>
+      <button id="cf-clear" hidden title="Show everything">✕ Clear filters</button>
+    </div>
     <div id="crash-list"></div>
     <div class="dim" style="font-size:12px;margin:6px 16px 12px">A crash inside the player (libmpv) or the app's engine closes the app before it can say anything; Android keeps a record of it and the app sends it the next time it opens (with the backtrace on Android 12 and newer). Errors in the app's own code are sent as they happen, from every platform. Users can turn sending off in the app's Settings.</div>
   </section>
@@ -1614,32 +1623,146 @@
   };
   // ---------------------------------------------------------- crash reports (crash.go)
   const CRASH = { native: ['💥', 'native crash'], java: ['☕', 'Java crash'], anr: ['⏳', 'not responding'], dart: ['🎯', 'app error'] };
+  // Filters: platform and kind belong to a whole group; user, device and version to the
+  // group's "who" rows (one per user × device × OS × version, with a count), so a filtered
+  // row counts only the reports that match. The search looks at both.
+  let crashGroups = [];
+  const crashF = { q: '', user: '', dev: '', plat: '', ver: '', kind: '' };
+  const maker = (d) => String(d || '').split(/\s+/)[0].toLowerCase();
+  const crashWho = (x) => (x.who && x.who.length) ? x.who
+    // a group from before "who" was kept: what it has, without per-row counts
+    : [{ user: '', device: '', os: '', version: '', count: x.count, last: x.last, users: x.users || [], devices: x.devices || [], versions: x.versions || [] }];
+  const whoHas = (w, key, v) => w[key + 's'] ? w[key + 's'].includes(v) : w[key] === v;
+  function devOk(w) {
+    const f = crashF.dev;
+    if (!f) return true;
+    const devs = w.devices || [w.device];
+    return f.startsWith('m:') ? devs.some((d) => maker(d) === f.slice(2)) : devs.includes(f.slice(2));
+  }
+  // the rows of group x that match the filters (null: x doesn't match at all)
+  function crashMatch(x) {
+    if (crashF.plat && x.platform !== crashF.plat) return null;
+    if (crashF.kind && x.kind !== crashF.kind) return null;
+    const k = CRASH[x.kind] || ['', x.kind];
+    const groupText = [x.title, x.where, x.platform, x.kind, k[1]].join(' ').toLowerCase();
+    const words = crashF.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows = crashWho(x).filter((w) => {
+      if (crashF.user && !whoHas(w, 'user', crashF.user)) return false;
+      if (crashF.ver && !whoHas(w, 'version', crashF.ver)) return false;
+      if (!devOk(w)) return false;
+      if (!words.length) return true;
+      const t = groupText + ' ' + [w.user, w.device, w.os, w.version, ...(w.users || []), ...(w.devices || []), ...(w.versions || [])].join(' ').toLowerCase();
+      return words.every((q) => t.includes(q));
+    });
+    return rows.length ? rows : null;
+  }
+  const crashFiltered = () => Object.values(crashF).some(Boolean);
+  function crashOptions() {
+    const tally = (m, k, n) => { if (k) m.set(k, (m.get(k) || 0) + n); };
+    const users = new Map(), devs = new Map(), plats = new Map(), vers = new Map(), kinds = new Map();
+    for (const x of crashGroups) {
+      tally(plats, x.platform, x.count); tally(kinds, x.kind, x.count);
+      for (const w of crashWho(x)) {
+        if (w.users) { w.users.forEach((u) => tally(users, u, 0)); w.devices.forEach((d) => tally(devs, d, 0)); w.versions.forEach((v) => tally(vers, v, 0)); continue; }
+        tally(users, w.user, w.count); tally(devs, w.device, w.count); tally(vers, w.version, w.count);
+      }
+    }
+    const n = (c) => c ? ` (${c})` : '';
+    const opts = (m, all, label = (k) => k) => `<option value="">${all}</option>` +
+      [...m].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(b[0])).map(([k, c]) => `<option value="${esc(k)}">${esc(label(k))}${n(c)}</option>`).join('');
+    // devices by maker: "samsung SM-A528B" under samsung, with "all samsung" first
+    const byMaker = new Map();
+    for (const [d, c] of devs) { const m = maker(d); if (!byMaker.has(m)) byMaker.set(m, []); byMaker.get(m).push([d, c]); }
+    const devHtml = '<option value="">All devices</option>' + [...byMaker].sort((a, b) => a[0].localeCompare(b[0])).map(([m, l]) => {
+      l.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      if (l.length === 1 && maker(l[0][0]) === l[0][0].toLowerCase() && !/\s/.test(l[0][0])) return `<option value="d:${esc(l[0][0])}">${esc(l[0][0])}${n(l[0][1])}</option>`;
+      const total = l.reduce((a, x) => a + x[1], 0);
+      return `<optgroup label="${esc(m)}"><option value="m:${esc(m)}">All ${esc(m)}${n(total)}</option>${l.map(([d, c]) => `<option value="d:${esc(d)}">${esc(d)}${n(c)}</option>`).join('')}</optgroup>`;
+    }).join('');
+    const set = (id, html, key) => {
+      const el = $(id); el.innerHTML = html;
+      if (crashF[key] && ![...el.options].some((o) => o.value === crashF[key])) el.insertAdjacentHTML('beforeend', `<option value="${esc(crashF[key])}">${esc(crashF[key].replace(/^[md]:/, ''))} (0)</option>`);
+      el.value = crashF[key];
+    };
+    set('#cf-user', opts(users, 'All users'), 'user');
+    set('#cf-dev', devHtml, 'dev');
+    set('#cf-plat', opts(plats, 'All platforms'), 'plat');
+    set('#cf-ver', opts(vers, 'All versions'), 'ver');
+    set('#cf-kind', opts(kinds, 'All kinds', (k) => (CRASH[k] || ['', k]).join(' ').trim()), 'kind');
+  }
   async function loadCrashes() {
     let v; try { v = await api('admin/crashes'); } catch { return; }
-    const g = v.groups || [], total = g.reduce((a, x) => a + x.count, 0);
-    $('#crash-info').textContent = g.length ? `${g.length} kind${g.length === 1 ? '' : 's'} · ${total} report${total === 1 ? '' : 's'}` : '';
-    $('#crash-clear').hidden = !g.length;
-    $('#crash-list').innerHTML = g.length ? `<table><tr><th>Last seen</th><th>What</th><th class="h-m">Where</th><th>Count</th><th class="h-m">Who</th><th></th></tr>${g.map((x) => {
+    crashGroups = v.groups || [];
+    $('#crash-clear').hidden = !crashGroups.length;
+    $('#crash-filters').hidden = !crashGroups.length;
+    crashOptions();
+    renderCrashes();
+  }
+  function renderCrashes() {
+    const all = crashGroups, total = all.reduce((a, x) => a + x.count, 0);
+    const filtered = crashFiltered();
+    $('#cf-clear').hidden = !filtered;
+    const shown = [];
+    for (const x of all) {
+      const rows = crashMatch(x);
+      if (!rows) continue;
+      // only some of its rows: count those (all of them: the whole count, which also has the
+      // reports from before "who" was kept)
+      const part = filtered && x.who && x.who.length && rows.length < x.who.length;
+      const count = part ? rows.reduce((a, w) => a + w.count, 0) : x.count;
+      const last = part ? Math.max(...rows.map((w) => w.last)) : x.last;
+      const pick = (key) => [...new Set(rows.flatMap((w) => w[key + 's'] || [w[key]]).filter(Boolean))];
+      shown.push({ x, count, last, users: pick('user'), devices: pick('device'), versions: pick('version') });
+    }
+    shown.sort((a, b) => b.last - a.last);
+    const n = shown.reduce((a, s) => a + s.count, 0);
+    const plural = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
+    $('#crash-info').textContent = !all.length ? '' : filtered ? `${shown.length} of ${plural(all.length, 'kind')} · ${n} of ${plural(total, 'report')}` : `${plural(all.length, 'kind')} · ${plural(total, 'report')}`;
+    const few = (l, max) => esc(l.slice(0, max).join(', ')) + (l.length > max ? ` +${l.length - max}` : '');
+    const link = (key, v, label = v) => `<a href="#" data-f="${key}" data-v="${esc(v)}" title="Show only ${esc(label)}">${esc(label)}</a>`;
+    $('#crash-list').innerHTML = !all.length ? '<div class="empty">No crash reports. 🎉</div>'
+      : !shown.length ? '<div class="empty">No crash reports match. <a href="#" id="cf-none">Clear the filters</a></div>'
+      : `<table><tr><th>Last seen</th><th>What</th><th class="h-m">Where</th><th>Count</th><th class="h-m">Who</th><th></th></tr>${shown.map(({ x, count, last, users, devices, versions }) => {
       const k = CRASH[x.kind] || ['•', x.kind];
-      return `<tr data-id="${esc(x.id)}"><td>${esc(ago(x.last))}<div class="dim" style="font-size:11.5px">first ${esc(ago(x.first))}</div></td>
+      return `<tr data-id="${esc(x.id)}"><td>${esc(ago(last))}<div class="dim" style="font-size:11.5px">first ${esc(ago(x.first))}</div></td>
         <td><span class="badge">${k[0]} ${esc(k[1])}</span> <span class="badge">${esc(x.platform)}</span><div style="margin-top:3px;word-break:break-word">${esc(x.title)}</div></td>
         <td class="h-m dim" style="font-size:12px;word-break:break-all">${esc(x.where || '')}</td>
-        <td><b>${x.count}</b></td>
-        <td class="h-m dim" style="font-size:12px">${esc(x.users.slice(0, 4).join(', '))}${x.users.length > 4 ? ` +${x.users.length - 4}` : ''}<div>${esc(x.versions.slice(-3).join(', '))}</div></td>
+        <td><b>${count}</b>${count !== x.count ? `<div class="dim" style="font-size:11.5px">of ${x.count}</div>` : ''}</td>
+        <td class="h-m dim" style="font-size:12px">${users.slice(0, 4).map((u) => link('user', u)).join(', ')}${users.length > 4 ? ` +${users.length - 4}` : ''}
+          <div>${devices.slice(0, 2).map((d) => link('dev', 'd:' + d, d)).join(', ')}${devices.length > 2 ? ` +${devices.length - 2}` : ''}</div>
+          <div>${few(versions.slice().reverse(), 3)}</div></td>
         <td><div class="actions"><button data-a="view">View</button><button data-a="dl" title="Download the report">⬇</button><button class="danger" data-a="del" title="Delete">🗑</button></div></td></tr>`;
-    }).join('')}</table>` : '<div class="empty">No crash reports. 🎉</div>';
+    }).join('')}</table>`;
     $('#crash-list').querySelectorAll('[data-a]').forEach((b) => b.onclick = () => crashAction(b.dataset.a, b.closest('tr').dataset.id));
+    $('#crash-list').querySelectorAll('a[data-f]').forEach((a) => a.onclick = (e) => { e.preventDefault(); crashF[a.dataset.f] = a.dataset.v; crashOptions(); renderCrashes(); });
+    const none = $('#cf-none'); if (none) none.onclick = (e) => { e.preventDefault(); clearCrashFilters(); };
   }
+  function clearCrashFilters() { for (const k in crashF) crashF[k] = ''; $('#cf-q').value = ''; crashOptions(); renderCrashes(); }
+  let cfTimer;
+  $('#cf-q').oninput = () => { clearTimeout(cfTimer); cfTimer = setTimeout(() => { crashF.q = $('#cf-q').value.trim(); renderCrashes(); }, 150); };
+  for (const [id, key] of [['#cf-user', 'user'], ['#cf-dev', 'dev'], ['#cf-plat', 'plat'], ['#cf-ver', 'ver'], ['#cf-kind', 'kind']]) {
+    $(id).onchange = () => { crashF[key] = $(id).value; renderCrashes(); };
+  }
+  $('#cf-clear').onclick = clearCrashFilters;
   async function crashAction(a, id) {
     if (a === 'dl') { location.href = BASE + 'api/admin/crashes/' + encodeURIComponent(id) + '?download=1'; return; }
     if (a === 'del') return confirmBox('Delete this crash report?', 'Delete', async () => { await api('admin/crashes/' + encodeURIComponent(id), { method: 'DELETE' }); loadCrashes(); });
     let g; try { g = await api('admin/crashes/' + encodeURIComponent(id)); } catch (x) { return toast(x.message); }
     const k = CRASH[g.kind] || ['•', g.kind];
+    // who had it: the rows matching the filters first, the rest dimmed
+    const filtered = crashFiltered();
+    const hit = new Set(filtered ? (crashMatch(g) || []) : g.who || []);
+    const occOk = (o) => !filtered || (crashMatch({ ...g, who: [{ ...o, count: 1, last: o.time }] }) || []).length > 0;
+    const recent = (g.recent || []).filter(occOk);
+    const who = (g.who || []).slice().sort((a, b) => hit.has(b) - hit.has(a) || b.count - a.count || b.last - a.last);
+    const whoHtml = who.length ? `<details style="margin-top:8px" ${filtered ? 'open' : ''}><summary class="dim" style="cursor:pointer">Who had it (${who.length})</summary>
+      <table style="font-size:12px;margin-top:4px"><tr><th>User</th><th>Device</th><th>OS</th><th>Version</th><th>Count</th><th>Last</th></tr>${who.map((w) => `<tr style="${hit.has(w) ? '' : 'opacity:.45'}"><td>${esc(w.user)}</td><td>${esc(w.device || '')}</td><td>${esc(w.os || '')}</td><td>${esc(w.version || '')}</td><td>${w.count}</td><td>${esc(ago(w.last))}</td></tr>`).join('')}</table></details>` : '';
     modal(`<h3>${k[0]} ${esc(g.title)}</h3>
       <div class="dim" style="font-size:12.5px;margin-bottom:8px">${g.count}× on ${esc(g.platform)} · first ${esc(when(g.first))} · last ${esc(when(g.last))}<br>
         users: ${esc(g.users.join(', '))} · versions: ${esc(g.versions.join(', '))}${(g.devices || []).length ? ' · devices: ' + esc(g.devices.join(', ')) : ''}</div>
       <pre id="crash-text" style="max-height:60vh;overflow:auto;font-size:11.5px;line-height:1.45;background:#0b0d11;border:1px solid #252c36;border-radius:8px;padding:10px;white-space:pre;user-select:text">${esc(g.text || '')}</pre>
-      ${(g.recent || []).length > 1 ? `<details style="margin-top:8px"><summary class="dim" style="cursor:pointer">Every time (${g.recent.length})</summary><div class="dim" style="font-size:12px;max-height:160px;overflow:auto">${g.recent.slice().reverse().map((o) => `${esc(when(o.time))} — ${esc(o.user)} · ${esc(o.version || '?')} · ${esc(o.device || '')} ${esc(o.os || '')}`).join('<br>')}</div></details>` : ''}
+      ${whoHtml}
+      ${recent.length > 1 ? `<details style="margin-top:8px"><summary class="dim" style="cursor:pointer">Every time (${filtered ? `${recent.length} of ${g.recent.length}, matching the filters` : recent.length})</summary><div class="dim" style="font-size:12px;max-height:160px;overflow:auto">${recent.slice().reverse().map((o) => `${esc(when(o.time))} — ${esc(o.user)} · ${esc(o.version || '?')} · ${esc(o.device || '')} ${esc(o.os || '')}`).join('<br>')}</div></details>` : ''}
       <div class="row"><button id="cr-copy">Copy</button><button id="cr-dl">⬇ Download</button><button class="primary" data-close>Close</button></div>`, (b) => {
       b.style.width = 'min(1000px, 96vw)'; b.style.maxWidth = '96vw';
       b.querySelector('#cr-copy').onclick = () => navigator.clipboard.writeText(g.text || '').then(() => toast('Copied'));
