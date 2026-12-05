@@ -25,7 +25,13 @@ class AudioController extends ChangeNotifier with WidgetsBindingObserver {
     if (Platform.isAndroid) {
       final p = player.platform;
       if (p is NativePlayer) {
-        p.setProperty('ao', 'audiotrack,opensles').catchError((_) {});
+        // OpenSL ES, not AudioTrack: mpv 0.36's AudioTrack output (media_kit's Android libmpv)
+        // keeps its Java method IDs in one table shared by every player and wipes it when any
+        // player closes its sound — so closing the video player while music was only paused
+        // crashed the app (JNI "mid == null" on the music's mpv/audiotrack thread). Fixed in
+        // mpv in Nov 2024 (46fe3cded); until media_kit ships that, music stays off AudioTrack,
+        // which leaves video as its only user. OpenSL ES does stereo up to 192 kHz.
+        p.setProperty('ao', 'opensles,audiotrack').catchError((_) {});
         p.setProperty('audio-buffer', '0.5').catchError((_) {});
       }
     }
