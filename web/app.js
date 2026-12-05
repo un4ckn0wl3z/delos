@@ -2408,6 +2408,7 @@
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wantWake) wake(true); });
 
     function closeVideo() {
+      lockSet(false);
       wake(false);
       setTimeout(installNudge, 1200);
       savePos(true);
@@ -3753,12 +3754,58 @@
 
     let hideTimer = 0;
     function showControls() {
+      if (LOCK.on) return;
       player.classList.add('ctl');
       clearTimeout(hideTimer);
       hideTimer = setTimeout(() => { if (!media.paused) player.classList.remove('ctl'); }, 2500);
     }
     player.addEventListener('mousemove', showControls);
     player.addEventListener('touchstart', showControls, { passive: true });
+
+    // 🔒 lock, like the app: the screen ignores touches, clicks, keys and Back while a film plays
+    // (a child, a pocket, a cat on the keyboard). Tap the screen → a 🔒 shows on the left for 3s → tap it to unlock.
+    const LOCK = { on: false, t: 0, skipPop: false };
+    const lockEl = $('#smkv-lock'), lockBtn = $('#smkv-lockbtn');
+    function lockPoke() {
+      lockEl.classList.add('hint');
+      clearTimeout(LOCK.t);
+      LOCK.t = setTimeout(() => lockEl.classList.remove('hint'), 3000);
+    }
+    function lockSet(on) {
+      if (on === LOCK.on) return;
+      LOCK.on = on;
+      clearTimeout(LOCK.t);
+      lockEl.classList.remove('hint');
+      lockEl.hidden = !on;
+      if (on) {
+        clearTimeout(hideTimer);
+        player.classList.remove('ctl');
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        history.pushState({ smkvLock: 1 }, ''); // Back is caught while locked (same address: the page doesn't change)
+        toast('🔒 Screen locked — tap the screen, then 🔒 to unlock', 3000);
+      } else {
+        if (history.state && history.state.smkvLock) { LOCK.skipPop = true; history.back(); }
+        if (S.file) showControls();
+      }
+    }
+    $('#smkv-lk').onclick = (e) => { e.stopPropagation(); lockSet(true); };
+    lockBtn.onclick = (e) => { e.stopPropagation(); lockSet(false); };
+    lockEl.addEventListener('pointerdown', (e) => { if (e.target !== lockBtn) lockPoke(); });
+    for (const ev of ['click', 'dblclick', 'contextmenu', 'wheel', 'touchstart', 'touchmove', 'mousemove']) {
+      lockEl.addEventListener(ev, (e) => {
+        e.stopPropagation();
+        if (e.target !== lockBtn && ev !== 'touchstart' && ev !== 'mousemove') e.preventDefault();
+      }, { passive: false });
+    }
+    window.addEventListener('keydown', (e) => {
+      if (!LOCK.on) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      lockPoke();
+    }, true);
+    window.addEventListener('popstate', () => {
+      if (LOCK.skipPop) { LOCK.skipPop = false; return; }
+      if (LOCK.on) { history.pushState({ smkvLock: 1 }, ''); lockPoke(); }
+    });
 
     selAudio.onchange = () => {
       S.audio = +selAudio.value;
@@ -5245,6 +5292,7 @@
     <canvas id="smkv-pgs"></canvas>
     <div id="smkv-subs"></div>
     <div id="smkv-spinner"></div>
+    <div id="smkv-lock" hidden><button id="smkv-lockbtn" title="Unlock" aria-label="Unlock">🔒</button></div>
     <div id="smkv-controls">
       <div id="smkv-tp" hidden><div class="img"></div><span></span></div>
       <input id="smkv-seek" type="range" min="0" max="0" step="0.1" value="0">
@@ -5254,6 +5302,7 @@
         <button id="smkv-fwd" title="Forward 30s (l)">30↻</button>
         <span id="smkv-time">0:00 / 0:00</span>
         <span class="smkv-sp"></span>
+        <button id="smkv-lk" title="Lock the screen: touches, clicks and keys do nothing until you unlock">🔒</button>
         <button id="smkv-mute" title="Mute (m)">🔊</button>
         <input id="smkv-vol" type="range" min="0" max="1" step="0.05">
         <button id="smkv-fs" title="Fullscreen (f)">⛶</button>
@@ -5908,6 +5957,10 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 #smkv-tp .img{border-radius:6px;border:2px solid rgba(255,255,255,.85);background:#000 no-repeat;box-shadow:0 6px 24px rgba(0,0,0,.6)}
 #smkv-tp span{font:600 12px/1 system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.75);padding:4px 7px;border-radius:5px;font-variant-numeric:tabular-nums}
 #smkv-controls .smkv-row{display:flex;align-items:center;gap:8px;margin-top:4px}
+#smkv-lock{position:fixed;inset:0;z-index:60;touch-action:none;cursor:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+#smkv-lock.hint{cursor:default}
+#smkv-lock #smkv-lockbtn{position:absolute;left:max(5%,calc(env(safe-area-inset-left) + 12px));top:50%;transform:translateY(-50%);width:64px;height:64px;border-radius:50%;border:none;background:rgba(0,0,0,.6);color:#fff;font-size:28px;padding:0;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .2s;box-shadow:0 2px 12px rgba(0,0,0,.4)}
+#smkv-lock.hint #smkv-lockbtn{opacity:1;pointer-events:auto}
 #smkv-watch #smkv-controls button{background:transparent;border:none;color:#fff;font-size:15px;padding:4px 8px}
 #smkv-watch #smkv-controls button:hover{background:rgba(255,255,255,.12)}
 #smkv-time,#smkv-atime{color:#e3e7ed;font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}
