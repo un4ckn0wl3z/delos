@@ -54,7 +54,8 @@ type Server struct {
 	progress    *ProgressStore
 	users       *UserStore
 	conns       *ConnRegistry
-	traffic     *Traffic // bytes in and out, speeds (traffic.go)
+	traffic     *Traffic   // bytes in and out, speeds (traffic.go)
+	snaps       *Snapshots // backups of the data dir (backup.go)
 	limiter     *StreamLimiter
 	settings    *SettingsStore
 	updater     *Updater
@@ -137,6 +138,7 @@ func main() {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		log.Fatal(err)
 	}
+	applyPendingRestore(cfg.DataDir) // a snapshot being restored goes in place before anything loads
 	cfg.Exts = map[string]bool{}
 	for _, e := range strings.Split(exts, ",") {
 		e = strings.ToLower(strings.TrimSpace(e))
@@ -196,6 +198,7 @@ func main() {
 	}
 	s := &Server{cfg: cfg, media: NewMedia(&cfg), progress: NewProgressStore(cfg.DataDir, legacy),
 		users: users, conns: NewConnRegistry(), traffic: NewTraffic(), limiter: NewStreamLimiter(), started: time.Now(), settings: NewSettingsStore(cfg.DataDir), libs: libs}
+	s.snaps = NewSnapshots(s)
 	s.tools = NewTools(s) // first: puts <data>/bin on PATH before anything runs ffmpeg or yt-dlp
 	if migrated {
 		s.progress.PrefixKeys("main/") // paths are now "<library>/<relative path>"
@@ -268,6 +271,7 @@ func main() {
 	s.requestRoutes(mux)
 	s.toolRoutes(mux)
 	s.loginPageRoutes(mux)
+	s.snapshotRoutes(mux)
 
 	s.flushOnExit()
 	srv := &http.Server{

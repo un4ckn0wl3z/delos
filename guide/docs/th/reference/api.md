@@ -72,6 +72,8 @@ GET|POST /api/admin/libraries        PUT|DELETE /api/admin/libraries/{id}
 POST   /api/admin/libraries/{id}/scan[?refresh=1]
 GET|POST /api/admin/loginpage        POST|DELETE /api/admin/loginpage/logo
 GET    /api/admin/update             POST /api/admin/update/check | /api/admin/update/install
+GET|POST /api/admin/snapshots          POST /api/admin/snapshots/settings | /upload | /purge
+GET    /api/admin/snapshots/{name}[/download]   POST /api/admin/snapshots/{name}/restore {"paths":[{from,to}],"tls"}
 POST   /api/requests/{id}/status     {"status":"pending|approved|declined|available","note"}
 ```
 

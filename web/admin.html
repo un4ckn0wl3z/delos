@@ -28,7 +28,7 @@
   button.primary{background:#2b6fd6;border-color:#2b6fd6;color:#fff}
   button.danger{color:var(--bad)}
   button:disabled{opacity:.5;cursor:default}
-  input[type=text],input[type=password],input:not([type]),textarea{background:#0b0d11;border:1px solid #2c3440;border-radius:7px;color:#fff;padding:7px 10px;font:inherit}
+  input[type=text],input[type=password],input[type=number],input:not([type]),textarea{background:#0b0d11;border:1px solid #2c3440;border-radius:7px;color:#fff;padding:7px 10px;font:inherit}
   input:focus{outline:none;border-color:var(--accent)}
   .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:22px}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
@@ -287,6 +287,27 @@
       </div>
       <div style="display:flex;align-items:center;gap:10px"><span class="dim" id="lp-ver" style="font-size:12px"></span><span class="sp" style="flex:1"></span><button class="primary">Save</button></div>
     </form>
+  </section>
+
+  <section data-tab="settings" id="snap-sec">
+    <h2>💾 Snapshots<span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px">all of Delos's data in one file — back up, restore, or move to another server</span><span class="sp"></span><span class="dim" id="snap-info" style="font-weight:normal;font-size:12px"></span></h2>
+    <div style="padding:12px 16px 4px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:13px">
+      <button class="primary" id="snap-make">📸 Make a snapshot</button>
+      <label class="dim" title="Posters and covers: bigger, but nothing has to be fetched again after a restore"><input type="checkbox" id="snap-art" checked> with artwork</label>
+      <span class="sp" style="flex:1"></span>
+      <label style="cursor:pointer;border:1px solid #2c3440;border-radius:7px;padding:6px 10px" title="A snapshot from this or another Delos server">⬆ Upload a snapshot…<input type="file" id="snap-up" accept=".gz,.tar.gz,application/gzip" hidden></label>
+      <button id="snap-purge">🧹 Purge…</button>
+    </div>
+    <form class="add" id="snap-auto" style="border-top:none;font-size:13px;flex-wrap:wrap;gap:8px 16px">
+      <span class="dim">Automatic</span>
+      <label class="dim">every <select name="every"><option value="0">— off —</option><option value="6">6 hours</option><option value="12">12 hours</option><option value="24">day</option><option value="72">3 days</option><option value="168">week</option></select></label>
+      <label class="dim" title="Older automatic snapshots are deleted; the ones you make yourself stay until you delete them">keep the newest <input type="number" name="keep" min="1" max="365" style="width:60px"></label>
+      <label class="dim"><input type="checkbox" name="art"> with artwork</label>
+      <label class="dim" style="display:flex;gap:6px;align-items:center;flex:1;min-width:260px">in <input name="dir" style="flex:1;min-width:0"><button type="button" id="snap-dirbr">Browse…</button></label>
+      <button class="primary">Save</button>
+    </form>
+    <div id="snap-list"></div>
+    <div class="dim" style="font-size:12px;margin:6px 16px 12px">A snapshot has the users (with their password hashes), settings, libraries, watch progress, chat with its files, playlists, requests, metadata edits, certificates and keys — keep it private. It never has your media files: on a new server copy those over, then pick the new folders when you restore.</div>
   </section>
 
   <section data-tab="settings">
@@ -1073,7 +1094,7 @@
         ff.lsrc.disabled = !fe.lyrics;
       }
     }
-    if (!rankLoaded) { rankLoaded = true; loadRank(); loadLp(); }
+    if (!rankLoaded) { rankLoaded = true; loadRank(); loadLp(); loadSnaps(); }
     if (st.chat) {
       const cf = $('#chatf-form');
       if (document.activeElement.form !== cf) { cf.mb.value = st.chat.maxMB; cf.days.value = st.chat.keepDays; }
@@ -1583,6 +1604,140 @@
       toast(f.on.checked ? '🎪 Open house is on — anyone with the link can watch' : 'Open house is off');
     } catch (x) { toast(x.message); }
   };
+  // ---------------------------------------------------------- snapshots (backup.go)
+  const KIND = { manual: ['📸', 'manual'], auto: ['⏱', 'automatic'], 'pre-restore': ['↺', 'before a restore'], uploaded: ['⬆', 'uploaded'] };
+  const when = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  let snapView = null;
+  function renderSnaps(v) {
+    snapView = v;
+    $('#snap-info').textContent = `${v.items.length} snapshot${v.items.length === 1 ? '' : 's'} · ${size(v.items.reduce((a, x) => a + x.size, 0))}${v.free ? ' · ' + size(v.free) + ' free' : ''}`;
+    $('#snap-make').disabled = !!v.busy; if (v.busy) $('#snap-make').textContent = '⏳ ' + v.busy + '…'; else $('#snap-make').textContent = '📸 Make a snapshot';
+    const f = $('#snap-auto');
+    if (document.activeElement.form !== f) {
+      f.every.value = String(v.every || 0);
+      if (![...f.every.options].some((o) => o.value === String(v.every || 0))) f.every.insertAdjacentHTML('beforeend', `<option value="${v.every}">${v.every} hours</option>`), f.every.value = String(v.every);
+      f.keep.value = v.keep; f.art.checked = !!v.artwork; f.dir.value = v.dir === v.defaultDir ? '' : v.dir; f.dir.placeholder = v.defaultDir;
+    }
+    $('#snap-list').innerHTML = v.items.length ? `<table><tr><th>Made</th><th>Kind</th><th class="h-m">From</th><th class="h-m">Content</th><th>Size</th><th></th></tr>${v.items.map((x) => {
+      const k = KIND[x.kind] || ['•', x.kind];
+      return `<tr data-n="${esc(x.name)}"><td>${esc(when(x.created))}<div class="dim" style="font-size:11.5px">${ago(x.created)}</div></td>
+        <td><span class="badge" title="${esc(k[1])}">${k[0]} ${esc(k[1])}</span></td>
+        <td class="h-m dim">${esc(x.host || '?')}<div style="font-size:11.5px">Delos ${esc(x.version)}</div></td>
+        <td class="h-m dim">${x.users} user${x.users === 1 ? '' : 's'} · ${(x.libraries || []).length} libraries · ${x.files} files${x.artwork ? ' · 🖼' : ''}</td>
+        <td>${size(x.size)}</td>
+        <td><div class="actions"><button data-a="dl" title="Download to this computer">⬇</button><button data-a="restore">↺ Restore…</button><button class="danger" data-a="del" title="Delete">🗑</button></div></td></tr>`;
+    }).join('')}</table>` : '<div class="empty">No snapshots yet. Make one now, or turn on automatic snapshots.</div>';
+    $('#snap-list').querySelectorAll('[data-a]').forEach((b) => b.onclick = () => snapAction(b.dataset.a, b.closest('tr').dataset.n));
+  }
+  async function loadSnaps() { try { renderSnaps(await api('admin/snapshots')); } catch {} }
+  $('#snap-make').onclick = async () => {
+    const b = $('#snap-make'); b.disabled = true; b.textContent = '⏳ Making a snapshot…';
+    try { const r = await api('admin/snapshots', { method: 'POST', body: { artwork: $('#snap-art').checked } }); renderSnaps(r.view); toast(`Snapshot made — ${size(r.made.size)}`); }
+    catch (x) { toast(x.message); loadSnaps(); }
+  };
+  $('#snap-auto').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      renderSnaps(await api('admin/snapshots/settings', { method: 'POST', body: { every: +f.every.value, keep: Math.max(1, +f.keep.value || 7), artwork: f.art.checked, dir: f.dir.value.trim() } }));
+      document.activeElement.blur(); toast(+f.every.value ? 'Automatic snapshots on' : 'Automatic snapshots off');
+    } catch (x) { toast(x.message); }
+  };
+  $('#snap-dirbr').onclick = () => browse($('#snap-auto').dir.value || (snapView && snapView.dir) || '', (p) => { $('#snap-auto').dir.value = p; });
+  $('#snap-up').onchange = async (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    toast(`Uploading ${file.name} (${size(file.size)})…`, 60000);
+    try {
+      const r = await fetch(BASE + 'api/admin/snapshots/upload', { method: 'POST', credentials: 'same-origin', body: file });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || r.statusText);
+      renderSnaps(j.view); toast('Snapshot uploaded — ↺ Restore it when you\'re ready');
+    } catch (x) { toast(x.message); }
+  };
+  $('#snap-purge').onclick = () => modal(`<h3>Purge snapshots</h3>
+      <label style="display:block;margin:6px 0"><input type="radio" name="k" value="auto" checked> automatic snapshots</label>
+      <label style="display:block;margin:6px 0"><input type="radio" name="k" value="pre-restore"> “before a restore” snapshots</label>
+      <label style="display:block;margin:6px 0"><input type="radio" name="k" value="all"> every snapshot</label>
+      <label class="dim" style="display:block;margin:10px 0">older than <input type="number" id="d" min="0" value="0" style="width:64px"> days <span style="font-size:12px">(0 = all of them)</span></label>
+      <div class="err" id="e"></div><div class="row"><button data-close>Cancel</button><button class="danger" id="ok">Delete</button></div>`,
+    (b, close) => {
+      b.querySelector('#ok').onclick = async () => {
+        try {
+          const r = await api('admin/snapshots/purge', { method: 'POST', body: { kind: b.querySelector('input[name=k]:checked').value, olderThanDays: Math.max(0, +b.querySelector('#d').value || 0) } });
+          close(); renderSnaps(r.view); toast(`Deleted ${r.deleted} snapshot${r.deleted === 1 ? '' : 's'}`);
+        } catch (x) { b.querySelector('#e').textContent = x.message; }
+      };
+    });
+  async function snapAction(a, name) {
+    if (a === 'dl') { location.href = BASE + 'api/admin/snapshots/' + encodeURIComponent(name) + '/download'; return; }
+    if (a === 'del') {
+      return confirmBox(`Delete the snapshot ${name}?`, 'Delete', async () => { try { renderSnaps(await api('admin/snapshots/' + encodeURIComponent(name), { method: 'DELETE' })); toast('Deleted'); } catch (x) { toast(x.message); } });
+    }
+    let info;
+    try { info = await api('admin/snapshots/' + encodeURIComponent(name)); } catch (x) { return toast(x.message); }
+    restoreDialog(name, info, (info.folders || []).map((f) => f.path), true);
+  }
+  // the restore dialog; vals = the new folder for each old one (kept when the folder picker comes back)
+  function restoreDialog(name, info, vals, tls) {
+    const m = info.manifest;
+    modal(`<h3>↺ Restore this snapshot?</h3>
+      <div class="dim" style="font-size:13px;line-height:1.6">Made ${esc(when(m.created))} on <b>${esc(m.host || '?')}</b> with Delos ${esc(m.version)} — ${m.users} user${m.users === 1 ? '' : 's'}, ${(m.libraries || []).length} libraries.</div>
+      <div style="margin:12px 0 6px;font-weight:600">Where are the media folders on this server?</div>
+      <div class="dim" style="font-size:12px;margin-bottom:6px">Your media isn't in the snapshot. If you moved it, pick each folder's new place — progress, playlists and edits follow.</div>
+      <div id="maps" style="display:grid;gap:10px">${(info.folders || []).map((f, i) => `<div data-i="${i}" style="display:grid;gap:4px">
+        <div style="font-size:12px"><span class="dim">${esc(f.libs.join(', '))}</span><br><code>${esc(f.path)}</code>${vals[i] === f.path ? (f.exists ? ' <span title="This folder is on this server">✓</span>' : ' <span title="Not on this server">⚠ not here</span>') : ''}</div>
+        <div style="display:flex;gap:6px;align-items:center"><span>→</span><input class="to" value="${esc(vals[i])}" style="flex:1;min-width:0"><button type="button" class="br">Browse…</button></div></div>`).join('') || '<div class="dim">No library folders.</div>'}</div>
+      <label style="display:block;margin:12px 0 4px"><input type="checkbox" id="tls" ${tls ? 'checked' : ''}> also restore the HTTPS certificates and keys <span class="dim" style="font-size:12px">(untick when this server has another address)</span></label>
+      <div style="margin-top:10px;padding:10px;border:1px solid #5a3b2a;border-radius:8px;background:rgba(240,120,60,.08);font-size:13px;line-height:1.5">
+        Everything on this server — users, settings, progress, chat… — is replaced by the snapshot. The current state is saved first as a <b>“before a restore”</b> snapshot.
+        ${info.restart ? 'The server restarts (a few seconds) and you sign in with an account from the snapshot.' : '<b>Restart the server yourself</b> to finish — this platform can\'t restart from here.'}
+      </div>
+      <div class="err" id="e" style="white-space:pre-line"></div>
+      <div class="row"><button data-close>Cancel</button><button class="danger" id="ok">↺ Restore</button></div>`,
+    (b, close) => {
+      let force = false;
+      const cur = () => [...b.querySelectorAll('#maps .to')].map((x) => x.value.trim());
+      b.querySelectorAll('#maps [data-i]').forEach((row) => {
+        const i = +row.dataset.i;
+        row.querySelector('.br').onclick = () => {
+          const v = cur(), t = b.querySelector('#tls').checked;
+          browse(v[i], (p) => { v[i] = p; restoreDialog(name, info, v, t); });
+        };
+        row.querySelector('.to').oninput = () => { force = false; };
+      });
+      b.querySelector('#ok').onclick = async () => {
+        const v = cur();
+        const paths = (info.folders || []).map((f, i) => ({ from: f.path, to: v[i] })).filter((x) => x.to && x.to !== x.from);
+        const ok = b.querySelector('#ok'); ok.disabled = true; ok.textContent = '⏳ Saving the current state…';
+        try {
+          const r = await fetch(BASE + 'api/admin/snapshots/' + encodeURIComponent(name) + '/restore', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ paths, tls: b.querySelector('#tls').checked, force }) });
+          const j = await r.json().catch(() => ({}));
+          if (r.status === 409 && j.missing) {
+            force = true; ok.disabled = false; ok.textContent = '↺ Restore anyway';
+            b.querySelector('#e').textContent = 'These folders aren\'t on this server:\n' + j.missing.join('\n') + '\n\nCopy the media there or pick the right folders — or restore anyway and fix the libraries later.';
+            return;
+          }
+          if (!r.ok) throw new Error(j.error || r.statusText);
+          close();
+          if (!j.restart) return confirmBox('The snapshot is ready. Restart the server to finish the restore.', 'OK', () => {}, false);
+          restoringOverlay();
+        } catch (x) { ok.disabled = false; ok.textContent = '↺ Restore'; b.querySelector('#e').textContent = x.message; }
+      };
+    });
+  }
+  // after a restore the server restarts with other accounts: wait, then sign in again
+  function restoringOverlay() {
+    modal(`<h3>↺ Restoring…</h3><div class="dim">The server is restarting with the snapshot. This page reloads when it's back.</div>`);
+    const t0 = Date.now();
+    const poll = async () => {
+      try { const r = await fetch(BASE + 'api/loginpage', { cache: 'no-store' }); if (r.ok && Date.now() - t0 > 2500) { location.reload(); return; } } catch {}
+      if (Date.now() - t0 > 120000) { $('#modal-box').innerHTML = '<h3>Still restoring?</h3><div class="dim">The server hasn\'t answered for two minutes — check its log, then reload this page.</div>'; return; }
+      setTimeout(poll, 1500);
+    };
+    setTimeout(poll, 2000);
+  }
+
   // ---------------------------------------------------------- sign-in page (loginpage.go)
   let lpData = null;
   function renderLp(d) {

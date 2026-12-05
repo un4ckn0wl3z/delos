@@ -69,4 +69,7 @@
     [Open house](../admin/open-house.md)
 
 ??? question "backup อย่างไร"
-    copy โฟลเดอร์ data — ดู[อัปเดต ข้อมูล และการสำรอง](../admin/maintenance.md#backups)
+    **⚙ Settings → 💾 Snapshots** — สร้างเอง หรือเปิด snapshot อัตโนมัติ ดู [Snapshot](../admin/snapshots.md)
+
+??? question "ย้าย Delos ไป server อื่นอย่างไร"
+    สร้าง snapshot → ดาวน์โหลด → ติดตั้ง Delos บน server ใหม่ → copy ไฟล์สื่อ → อัปโหลด snapshot → restore แล้ว map โฟลเดอร์ ดูทีละขั้นที่ [ย้ายไป server ใหม่](../admin/snapshots.md#move-to-a-new-server)

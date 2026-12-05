@@ -13,7 +13,7 @@ The dashboard has six tabs and remembers the last one (`/admin#users` opens a ta
 | 🙋 **Requests** | Everyone's [requests](../together/requests.md), with status, notes, votes and filters |
 | ⬇ **Downloads** | [Downloads, rtorrent, torrents, seeding rule, speed limits](downloads.md) |
 | 👥 **Users & roles** | [Roles and users](users-roles.md) |
-| ⚙ **Settings** | [Open house, sign-in page, tools, features, chat files, ranking data, FTP, Discord, HTTPS](settings.md) |
+| ⚙ **Settings** | [Open house](open-house.md), [snapshots](snapshots.md), [sign-in page, tools, features, chat files, ranking data, FTP, Discord, HTTPS](settings.md) |
 
 ## Overview
 

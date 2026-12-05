@@ -6,6 +6,10 @@
 
 เปิดให้ทุกคนดูบนเว็บได้โดยไม่ต้อง login ชั่วคราว มีหน้าแยก: [Open house](open-house.md)
 
+## Snapshot {#snapshots}
+
+backup และ restore ข้อมูลทั้งหมดของ Delos ตั้งเวลาอัตโนมัติได้ และใช้ย้าย server: [Snapshot และการย้าย server](snapshots.md)
+
 ## หน้า login {#sign-in-page}
 
 สิ่งที่คนเห็นก่อน login เข้าเว็บแอป:

@@ -30,6 +30,10 @@ This part is for **admins** — whoever looks after the Delos server.
 
     Let anyone watch without an account for a while.
 
+-   :material-backup-restore: **[Snapshots & moving servers](snapshots.md)**
+
+    Back up everything in one file, restore it, schedule it, or move to a new server.
+
 -   :material-wrench: **[Updates, data & backups](maintenance.md)**
 
     Self-update, where data lives, backups, moving servers.

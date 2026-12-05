@@ -30,6 +30,10 @@
 
     เปิดให้ทุกคนดูได้โดยไม่ต้องมี account ชั่วคราว
 
+-   :material-backup-restore: **[Snapshot และการย้าย server](snapshots.md)**
+
+    backup ทุกอย่างเป็นไฟล์เดียว restore ตั้งเวลาอัตโนมัติ หรือย้ายไป server ใหม่
+
 -   :material-wrench: **[อัปเดต ข้อมูล และการสำรอง](maintenance.md)**
 
     การอัปเดตตัวเอง ข้อมูลเก็บที่ไหน การ backup และการย้าย server

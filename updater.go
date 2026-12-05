@@ -323,6 +323,11 @@ type ServerSettings struct {
 	LoginLogo      int64                    `json:"loginLogo,omitempty"` // when the admin's logo was uploaded (ms), 0 = none
 	LoginLogoType  string                   `json:"loginLogoType,omitempty"`
 	LoginDownloads map[string]LoginDownload `json:"loginDownloads,omitempty"`
+	// Snapshots (backup.go): every N hours (0 = off), keep the newest N, where, with artwork.
+	BackupEvery   int    `json:"backupEvery,omitempty"`
+	BackupKeep    int    `json:"backupKeep,omitempty"`
+	BackupDir     string `json:"backupDir,omitempty"`
+	BackupArtwork bool   `json:"backupArtwork,omitempty"`
 }
 
 type SettingsStore struct {

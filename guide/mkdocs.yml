@@ -132,6 +132,7 @@ nav:
       - admin/downloads.md
       - admin/settings.md
       - admin/open-house.md
+      - admin/snapshots.md
       - admin/maintenance.md
   - Reference:
       - reference/index.md

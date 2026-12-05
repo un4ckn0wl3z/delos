@@ -36,7 +36,9 @@ Most changes are written at once; busy ones are batched (watch progress every 2 
 
 ## Backups
 
-Stop the server (or not — files are written atomically) and copy the data folder, except `index/`, `covers/` and `bin/`, which can be rebuilt. To move to a new server, install Delos there, copy the data folder over and point the libraries at the new paths (*Libraries → Edit*).
+Use **[Snapshots](snapshots.md)** — the whole data folder in one file, on demand or on a schedule, restorable with one click, and the way to move to a new server.
+
+By hand: copy the data folder (files are written atomically, so it's safe while the server runs), except `bin/`, `tmp/` and the caches.
 
 ## Speed and size
 

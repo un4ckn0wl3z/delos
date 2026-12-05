@@ -13,7 +13,7 @@
 | 🙋 **Requests** | [คำขอหนัง](../together/requests.md)ของทุกคน พร้อมสถานะ โน้ต โหวต และตัวกรอง |
 | ⬇ **Downloads** | [การดาวน์โหลด rtorrent torrent กฎการ seed และลิมิตความเร็ว](downloads.md) |
 | 👥 **Users & roles** | [Role และผู้ใช้](users-roles.md) |
-| ⚙ **Settings** | [Open house, หน้า login, tools, features, ไฟล์ในแชท, ข้อมูลอันดับ, FTP, Discord, HTTPS](settings.md) |
+| ⚙ **Settings** | [Open house](open-house.md), [snapshot](snapshots.md), [หน้า login, tools, features, ไฟล์ในแชท, ข้อมูลอันดับ, FTP, Discord, HTTPS](settings.md) |
 
 ## Overview {#overview}
 

@@ -6,6 +6,10 @@ Most of these are in the dashboard's **⚙ Settings** tab. Changes apply at once
 
 Let anyone watch on the web without signing in, for a while. It has its own page: [Open house](open-house.md).
 
+## Snapshots
+
+Back up and restore all of Delos's data, on a schedule too, and move servers: [Snapshots & moving servers](snapshots.md).
+
 ## Sign-in page
 
 What people see before they sign in to the web app:

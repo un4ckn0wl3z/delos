@@ -69,4 +69,7 @@
     [Open house](../admin/open-house.md).
 
 ??? question "How do I back up?"
-    Copy the data folder — see [Updates, data & backups](../admin/maintenance.md#backups).
+    **⚙ Settings → 💾 Snapshots** — make one, or turn on automatic snapshots. See [Snapshots](../admin/snapshots.md).
+
+??? question "How do I move Delos to another server?"
+    Snapshot → download → install Delos on the new server → copy the media → upload the snapshot → restore and map the folders. Step by step: [Move to a new server](../admin/snapshots.md#move-to-a-new-server).
