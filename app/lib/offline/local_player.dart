@@ -8,12 +8,14 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../api.dart';
 import '../ass_view.dart';
+import '../boost.dart';
 import '../enhance.dart';
 import '../fullscreen.dart';
 import '../mkv.dart';
 import '../pgs_view.dart';
 import '../settings.dart';
 import '../social.dart';
+import '../text_subs.dart';
 import '../tray.dart';
 import '../util.dart';
 import '../volume.dart';
@@ -61,6 +63,8 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
   }
 
   double _subDelay = 0;
+  late double _gain = boostOf(widget.settings?.boostFor(_boostKey)); // volume boost (boost.dart)
+  String get _boostKey => it.isServer ? it.serverPath : it.file;
   final _focus = FocusNode();
 
   // Subtitles read straight out of the file and drawn here, as VLC does: PGS and VobSub
@@ -197,7 +201,9 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
     await _enhance.attach();
     _savedPos = it.pos;
     final start = widget.startOver ? 0.0 : it.pos;
+    await clearBoost(_player);
     await _player.open(Media(it.file, start: start > 5 ? Duration(milliseconds: (start * 1000).round()) : null));
+    unawaited(_applyBoost());
     if (start > 5 && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text('Resumed at ${fmtTime(start)}'),
@@ -300,6 +306,20 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
     await AppFullscreen.instance.toggle();
   }
 
+  Future<void> _applyBoost() async {
+    final g = _gain;
+    final ok = await applyBoost(_player, g);
+    if (!ok && g > 1 && g == _gain && mounted) _toast("Volume boost isn't available on this device");
+  }
+
+  void _setBoost(double g) {
+    if (g == _gain) return;
+    _gain = g;
+    widget.settings?.setBoost(_boostKey, g);
+    unawaited(_applyBoost());
+    if (mounted) setState(() {});
+  }
+
   Future<void> _setSubDelay(double d) async {
     _subDelay = double.parse(d.toStringAsFixed(1));
     await _mpv('sub-delay', _subDelay.toString());
@@ -325,6 +345,10 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
       LogicalKeyboardKey.arrowUp: () => vol(5),
       LogicalKeyboardKey.arrowDown: () => vol(-5),
       LogicalKeyboardKey.keyM: () => vol(_player.state.volume > 0 ? -100 : 100),
+      LogicalKeyboardKey.keyB: () {
+        _setBoost(boostNext(_gain));
+        _toast(_gain > 1 ? 'Volume boost ${boostLabel(_gain)}' : 'Volume boost off');
+      },
       LogicalKeyboardKey.keyF: _toggleFullscreen,
       LogicalKeyboardKey.keyZ: () => _setSubDelay(_subDelay - .1).then((_) => _toast('Subtitle delay ${_subDelay.toStringAsFixed(1)}s')),
       LogicalKeyboardKey.keyX: () => _setSubDelay(_subDelay + .1).then((_) => _toast('Subtitle delay ${_subDelay.toStringAsFixed(1)}s')),
@@ -519,10 +543,10 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
             ),
             const _SheetTitle('Subtitle position'),
             Slider(
-              value: widget.settings!.subRaise.clamp(-10, 40).toDouble(),
+              value: widget.settings!.subRaise.clamp(-10, 60).toDouble(),
               min: -10,
-              max: 40,
-              divisions: 25,
+              max: 60,
+              divisions: 35,
               label: '${widget.settings!.subRaise > 0 ? '+' : ''}${widget.settings!.subRaise.round()}%',
               onChanged: (v) {
                 widget.settings!.subRaise = v;
@@ -541,6 +565,21 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
               _player.setVolume(v);
               setSheet(() {});
             },
+          ),
+          const _SheetTitle('Volume boost'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final g in boostSteps)
+                ChoiceChip(
+                  label: Text(boostLabel(g)),
+                  selected: _gain == g,
+                  onSelected: (_) {
+                    _setBoost(g);
+                    setSheet(() {});
+                  },
+                ),
+            ]),
           ),
           const _SheetTitle('Video'),
           SwitchListTile(
@@ -601,8 +640,12 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
         controller: _video,
         controls: NoVideoControls,
         fit: _fit,
-        subtitleViewConfiguration: SubtitleViewConfiguration(
-          textScaler: const TextScaler.linear(1),
+        subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false), // drawn by TextSubs below
+      ),
+      Positioned.fill(
+        child: TextSubs(
+          player: _player,
+          bottom: 28 + (widget.settings?.subRaise ?? 0) / 100 * box.maxHeight,
           style: TextStyle(
             fontSize: 22 * _subScale,
             height: 1.3,
@@ -611,7 +654,6 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
             backgroundColor: const Color(0x66000000),
             shadows: const [Shadow(blurRadius: 3, color: Colors.black), Shadow(blurRadius: 6, color: Colors.black)],
           ),
-          padding: EdgeInsets.fromLTRB(24, 0, 24, 28 + (widget.settings?.subRaise ?? 0) / 100 * box.maxHeight),
         ),
       ),
       if (_pgs != null)

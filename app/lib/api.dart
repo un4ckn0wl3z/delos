@@ -191,7 +191,7 @@ class Api {
   }
 
   Future<void> saveProgress(String path,
-      {double? pos, double? duration, int? audio, int? sub, bool done = false}) async {
+      {double? pos, double? duration, int? audio, int? sub, double? gain, bool done = false}) async {
     try {
       await _req('POST', 'progress', body: {
         'path': path,
@@ -199,6 +199,7 @@ class Api {
         if (duration != null) 'duration': duration,
         if (audio != null) 'audio': audio,
         if (sub != null) 'sub': sub,
+        if (gain != null) 'gain': gain,
         if (done) 'done': true,
       });
     } catch (_) {/* best effort */}

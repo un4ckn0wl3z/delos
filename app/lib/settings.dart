@@ -245,6 +245,10 @@ class Settings {
   set subScale(double v) => _p.setDouble('subScale', v);
 
   /// Subtitles raised by this % of the picture height (negative: lower).
+  /// Volume boost of a film played from this device (offline player; boost.dart).
+  double boostFor(String key) => _p.getDouble('boost:$key') ?? 1;
+  void setBoost(String key, double g) => g > 1 ? _p.setDouble('boost:$key', g) : _p.remove('boost:$key');
+
   double get subRaise => _p.getDouble('subRaise') ?? 0;
   set subRaise(double v) => _p.setDouble('subRaise', v);
 

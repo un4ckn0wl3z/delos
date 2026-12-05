@@ -9,6 +9,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../api.dart';
 import '../ass_view.dart';
+import '../boost.dart';
 import '../enhance.dart';
 import '../fullscreen.dart';
 import '../social.dart';
@@ -17,6 +18,7 @@ import '../offline/save_button.dart';
 import '../party.dart';
 import '../pgs_view.dart';
 import '../offline/store.dart';
+import '../text_subs.dart';
 import '../tray.dart';
 import '../util.dart';
 import '../volume.dart';
@@ -161,6 +163,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
   int _audio = 0;
   int? _sub;
   double _subDelay = 0;
+  double _gain = 1; // volume boost for this film (boost.dart)
   bool _tracksApplied = false;
   final _vttCache = <int, String>{};
 
@@ -449,6 +452,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
       _info = info;
       _audio = pick.audio;
       _sub = pick.sub;
+      _gain = boostOf(prog['gain']);
       _transcode = s.quality == 'transcode';
       _maxh = s.maxh;
       var start = (prog['pos'] as num?)?.toDouble() ?? 0;
@@ -543,6 +547,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
     _seekTimer?.cancel();
     _tracksApplied = false;
     final info = _info!;
+    await clearBoost(_player);
     if (!_transcode) {
       _offset = 0;
       _pendingSeek = null;
@@ -559,6 +564,21 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
         play: autoplay,
       );
     }
+    if (mounted) setState(() {});
+    unawaited(_applyBoost());
+  }
+
+  Future<void> _applyBoost() async {
+    final g = _gain;
+    final ok = await applyBoost(_player, g);
+    if (!ok && g > 1 && g == _gain && mounted) _toast("Volume boost isn't available on this device");
+  }
+
+  void _setBoost(double g) {
+    if (g == _gain) return;
+    _gain = g;
+    api.saveProgress(path, gain: g);
+    unawaited(_applyBoost());
     if (mounted) setState(() {});
   }
 
@@ -687,6 +707,10 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
       LogicalKeyboardKey.arrowUp: () => vol(5),
       LogicalKeyboardKey.arrowDown: () => vol(-5),
       LogicalKeyboardKey.keyM: () => vol(_player.state.volume > 0 ? -100 : 100),
+      LogicalKeyboardKey.keyB: () {
+        _setBoost(boostNext(_gain));
+        _toast(_gain > 1 ? 'Volume boost ${boostLabel(_gain)}' : 'Volume boost off');
+      },
       LogicalKeyboardKey.keyF: _toggleFullscreen,
       LogicalKeyboardKey.keyA: _cycleAudio,
       LogicalKeyboardKey.keyC: _cycleSub,
@@ -978,10 +1002,10 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
           ),
           const _SheetTitle('Subtitle position'),
           Slider(
-            value: api.settings.subRaise.clamp(-10, 40).toDouble(),
+            value: api.settings.subRaise.clamp(-10, 60).toDouble(),
             min: -10,
-            max: 40,
-            divisions: 25,
+            max: 60,
+            divisions: 35,
             label: '${api.settings.subRaise > 0 ? '+' : ''}${api.settings.subRaise.round()}%',
             onChanged: (v) {
               api.settings.subRaise = v;
@@ -999,6 +1023,21 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
               _player.setVolume(v);
               setSheet(() {});
             },
+          ),
+          const _SheetTitle('Volume boost'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final g in boostSteps)
+                ChoiceChip(
+                  label: Text(boostLabel(g)),
+                  selected: _gain == g,
+                  onSelected: (_) {
+                    _setBoost(g);
+                    setSheet(() {});
+                  },
+                ),
+            ]),
           ),
           const _SheetTitle('Video'),
           SwitchListTile(
@@ -1062,8 +1101,12 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
         controller: _video,
         controls: NoVideoControls,
         fit: _fit,
-        subtitleViewConfiguration: SubtitleViewConfiguration(
-          textScaler: const TextScaler.linear(1),
+        subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false), // drawn by TextSubs below
+      ),
+      Positioned.fill(
+        child: TextSubs(
+          player: _player,
+          bottom: 28 + api.settings.subRaise / 100 * box.maxHeight,
           style: TextStyle(
             fontSize: 22 * scale,
             height: 1.3,
@@ -1072,7 +1115,6 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
             backgroundColor: const Color(0x66000000),
             shadows: const [Shadow(blurRadius: 3, color: Colors.black), Shadow(blurRadius: 6, color: Colors.black)],
           ),
-          padding: EdgeInsets.fromLTRB(24, 0, 24, 28 + api.settings.subRaise / 100 * box.maxHeight),
         ),
       ),
       if (_ass != null)

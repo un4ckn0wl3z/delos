@@ -59,6 +59,8 @@ class StreamMkvApp extends StatelessWidget {
         useMaterial3: true,
         scaffoldBackgroundColor: const Color(0xFF0D0F13),
         appBarTheme: const AppBarTheme(backgroundColor: Color(0xFF11141A)),
+        // every message bar at the bottom gets an ✕ — no need to swipe it away
+        snackBarTheme: const SnackBarThemeData(showCloseIcon: true),
       ),
       // F11: full screen for the whole app (desktop)
       builder: (context, child) => AppFullscreen.supported
