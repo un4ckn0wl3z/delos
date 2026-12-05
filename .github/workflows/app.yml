@@ -59,6 +59,13 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/**/gradle-wrapper.properties', 'app/pubspec.lock') }}
           restore-keys: gradle-${{ runner.os }}-
+      - name: Unit tests (session check before each song)
+        working-directory: app
+        run: |
+          # flutter test builds the host's native assets (cnativeapi needs GTK / X11 / Xi headers)
+          sudo apt-get update -q
+          sudo apt-get install -y -q pkg-config libgtk-3-dev libx11-dev libxi-dev
+          flutter test test/api_session_test.dart
       - name: Build APK
         working-directory: app
         run: |
@@ -129,7 +136,7 @@ jobs:
           go-version: '1.24'
       - name: Test server for the music check
         run: bash tools/ci-music-server.sh
-      - name: Start the app on an emulator (+ background music check)
+      - name: Start the app on an emulator (+ background music and queue checks)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -137,13 +144,21 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim
-          script: bash tools/android-launch-test.sh dist/streammkv-android-x86_64.apk && bash tools/android-music-test.sh
+          # the queue check runs even when the music check fails, so both results are there
+          script: bash tools/android-launch-test.sh dist/streammkv-android-x86_64.apk && { bash tools/android-music-test.sh; m=$?; bash tools/android-queue-test.sh; q=$?; exit $((m | q)); }
       - name: Music check results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: music-test
           path: music-test/
+          if-no-files-found: ignore
+      - name: Queue check results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: queue-test
+          path: queue-test/
           if-no-files-found: ignore
       - name: Attach to release
         if: inputs.tag != ''

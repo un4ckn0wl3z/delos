@@ -64,6 +64,9 @@ class MusicSession extends BaseAudioHandler with QueueHandler, SeekHandler {
   void _sync() {
     final c = _c;
     if (c == null) return;
+    // between two songs the player is stopped for a moment: still "playing" to the OS, so the
+    // service stays in the foreground (and keeps its network) while the next song opens
+    final playing = c.playing || c.loading;
     final t = c.current;
     if (t == null) {
       if (_lastPath != null) {
@@ -98,7 +101,7 @@ class MusicSession extends BaseAudioHandler with QueueHandler, SeekHandler {
     // Loading the next song stops the player for a moment. Telling the OS "paused" then
     // "playing" within milliseconds can make Android drop the media notification (and with
     // it the lock-screen controls), so a pause is only reported once it has lasted a bit.
-    if (!c.playing && _lastPlaying == true) {
+    if (!playing && _lastPlaying == true) {
       if (_pauseTimer == null) {
         _pauseTimer = Timer(const Duration(milliseconds: 900), () {
           _pauseTimer = null;
@@ -115,22 +118,22 @@ class MusicSession extends BaseAudioHandler with QueueHandler, SeekHandler {
     }
     // state changes right away; position only every few seconds (the OS interpolates)
     final now = DateTime.now();
-    if (c.playing == _lastPlaying && c.index == _lastIndex && now.difference(_lastPush).inSeconds < 5) return;
-    if (_lastPlaying != c.playing) debugPrint('media session: playing=${c.playing}');
-    _lastPlaying = c.playing;
+    if (playing == _lastPlaying && c.index == _lastIndex && now.difference(_lastPush).inSeconds < 5) return;
+    if (_lastPlaying != playing) debugPrint('media session: playing=$playing');
+    _lastPlaying = playing;
     _lastIndex = c.index;
     _lastPush = now;
     playbackState.add(PlaybackState(
       controls: [
         MediaControl.skipToPrevious,
-        c.playing ? MediaControl.pause : MediaControl.play,
+        playing ? MediaControl.pause : MediaControl.play,
         MediaControl.skipToNext,
         MediaControl.stop,
       ],
       systemActions: const {MediaAction.seek, MediaAction.skipToQueueItem},
       androidCompactActionIndices: const [0, 1, 2],
       processingState: AudioProcessingState.ready,
-      playing: c.playing,
+      playing: playing,
       updatePosition: c.position,
       speed: 1.0,
       queueIndex: c.index,

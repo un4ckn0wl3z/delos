@@ -43,7 +43,8 @@ class AudioController extends ChangeNotifier with WidgetsBindingObserver {
       player.stream.completed.listen((done) {
         if (done) _onCompleted();
       }),
-      player.stream.playing.listen((_) {
+      player.stream.playing.listen((p) {
+        if (p) loadError = null;
         notifyListeners();
         if (current != null) _report(now: true);
       }),
@@ -148,22 +149,64 @@ class AudioController extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  /// Why the last song couldn't start (shown in the mini player); cleared once something plays.
+  String? loadError;
+  int _loadSeq = 0;
+
+  /// The next song is being opened. The media session reports this as "playing": between
+  /// two songs the player is stopped, and a "paused" there let Android take the service out of
+  /// the foreground (androidStopForegroundOnPause) — with the screen off the app then lost its
+  /// network, the session check / song request hung, and the queue stopped mid-way.
+  bool loading = false;
+
+  /// Opens [current]. Never throws: next / previous / "song ended" call this without
+  /// waiting, so an error here used to escape as an uncaught exception (a crash report).
   Future<void> _load() async {
     _quiet = false;
     final t = current;
     if (t == null) return;
-    final local = localFile(t);
-    if (local != null) {
-      await player.open(Media(local), play: true); // saved on this device: no server needed
-    } else {
-      await api.ensureSession();
-      await player.open(Media(api.rawUrl(t.path)), play: true);
-      // save while playing: the song is on its way here for next time
-      if (canPlaySave && (saveQueue || _saveOnly.remove(t.path) || api.settings.playSaveAll)) {
-        unawaited(OfflineStore.instance.downloadMusic(api, [t]).catchError((Object e) => 0));
+    final seq = ++_loadSeq;
+    loadError = null;
+    loading = true;
+    notifyListeners(); // the media session sees "loading" before it would report a pause
+    try {
+      await _open(t, seq);
+    } finally {
+      if (seq == _loadSeq) {
+        loading = false;
+        notifyListeners();
       }
     }
-    notifyListeners();
+  }
+
+  Future<void> _open(Item t, int seq) async {
+    try {
+      final local = localFile(t);
+      if (local != null) {
+        await player.open(Media(local), play: true); // saved on this device: no server needed
+      } else {
+        try {
+          await api.ensureSession();
+        } on ApiException catch (e) {
+          // signed out / account gone: the server would refuse the song as well
+          if (e.unauthorized) rethrow;
+          // slow or no network: the token in the URL is most likely still good, so let mpv
+          // try (it waits for the network on its own) instead of giving up on the song
+          debugPrint('music: session check failed ($e), playing anyway');
+        }
+        if (seq != _loadSeq) return; // another song was picked while we waited
+        await player.open(Media(api.rawUrl(t.path)), play: true);
+        // save while playing: the song is on its way here for next time
+        if (canPlaySave && (saveQueue || _saveOnly.remove(t.path) || api.settings.playSaveAll)) {
+          unawaited(OfflineStore.instance.downloadMusic(api, [t]).catchError((Object e) => 0));
+        }
+      }
+    } catch (e) {
+      if (seq != _loadSeq) return;
+      loadError = e is ApiException ? e.message : '$e';
+      debugPrint('music: ${t.name}: $loadError');
+      return;
+    }
     _report(now: true);
   }
 
@@ -364,8 +407,12 @@ class MiniPlayer extends StatelessWidget {
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text(t.title.isNotEmpty ? t.title : t.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          Text([t.artist, t.album].where((e) => e.isNotEmpty).join(' · '),
-                              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Color(0xFF8B95A5))),
+                          if (audio.loadError != null)
+                            Text("Couldn't play: ${audio.loadError}",
+                                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Color(0xFFE57373)))
+                          else
+                            Text([t.artist, t.album].where((e) => e.isNotEmpty).join(' · '),
+                                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Color(0xFF8B95A5))),
                         ]),
                       ),
                       if (desktopVolume) VolumeControl(player: audio.player, width: 80),
