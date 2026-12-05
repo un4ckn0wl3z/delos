@@ -23,6 +23,7 @@
 | `settings.json` | การตั้งค่าในหน้า admin |
 | `libraries.json` | library |
 | `progress.json` | ตำแหน่งที่ดูค้าง track ที่เลือก และ volume boost ของทุกคน |
+| `crashes/` | [crash report](crash-reports.md) จากแอป |
 | `secret.key` | key ที่ใช้ sign token การ login |
 | `index/`, `covers/` | ผลการสแกนและภาพ (สร้างใหม่ได้) |
 | `tls/` | ใบรับรอง (ในตัวและ Let's Encrypt) |

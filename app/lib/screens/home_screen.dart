@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../autotest.dart';
+import '../crash.dart';
 import '../audio.dart';
 import '../item_menu.dart';
 import '../library.dart';
@@ -249,6 +250,7 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       });
     }
+    CrashReporter.instance.attach(widget.api); // send crash reports kept from before
     app.social = Social(widget.api, app.audio)..start();
     app.party = PartyController(widget.api, app.audio, app.social!, app.repo);
     app.party!.openVideo = _partyOpenVideo;

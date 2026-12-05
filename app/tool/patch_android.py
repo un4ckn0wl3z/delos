@@ -77,6 +77,98 @@ for act in root.glob("android/app/src/main/**/MainActivity.kt"):
         act.write_text(k)
         print("patched", act)
 
+# Crash reports (lib/crash.dart): a crash that kills the app can't be sent then, so on the
+# next start Dart asks here for what Android kept (ApplicationExitInfo, Android 11+; the
+# tombstone with the backtrace on Android 12+). A Java crash has no trace there, so the
+# stack is written to a file on the way down.
+CRASH_KT = r"""
+    private val crashFile by lazy { java.io.File(filesDir, "java-crash.txt") }
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                val sw = java.io.StringWriter()
+                e.printStackTrace(java.io.PrintWriter(sw))
+                crashFile.writeText("${System.currentTimeMillis()}\nthread ${t.name}\n$sw".take(256 * 1024))
+            } catch (ignored: Throwable) {}
+            prev?.uncaughtException(t, e)
+        }
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun configureFlutterEngine(flutterEngine: io.flutter.embedding.engine.FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        io.flutter.plugin.common.MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "delos/crash").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "device" -> result.success(mapOf(
+                    "maker" to android.os.Build.MANUFACTURER, "model" to android.os.Build.MODEL,
+                    "release" to android.os.Build.VERSION.RELEASE, "sdk" to android.os.Build.VERSION.SDK_INT))
+                "exits" -> {
+                    val since = (call.argument<Number>("since") ?: 0).toLong()
+                    Thread {
+                        val out = ArrayList<Map<String, Any?>>()
+                        var javaStack: String? = null
+                        try {
+                            if (crashFile.exists()) { javaStack = crashFile.readText(); crashFile.delete() }
+                        } catch (ignored: Throwable) {}
+                        if (android.os.Build.VERSION.SDK_INT >= 30) {
+                            try {
+                                val am = getSystemService(android.app.ActivityManager::class.java)
+                                for (e in am.getHistoricalProcessExitReasons(packageName, 0, 16)) {
+                                    if (e.timestamp <= since) continue
+                                    val kind = when (e.reason) {
+                                        android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "native"
+                                        android.app.ApplicationExitInfo.REASON_CRASH -> "java"
+                                        android.app.ApplicationExitInfo.REASON_ANR -> "anr"
+                                        else -> null
+                                    } ?: continue
+                                    var trace: ByteArray? = null
+                                    try {
+                                        e.traceInputStream?.use { s ->
+                                            val buf = java.io.ByteArrayOutputStream()
+                                            val chunk = ByteArray(65536)
+                                            while (buf.size() < (24 shl 20)) {
+                                                val n = s.read(chunk)
+                                                if (n < 0) break
+                                                buf.write(chunk, 0, n)
+                                            }
+                                            trace = buf.toByteArray()
+                                        }
+                                    } catch (ignored: Throwable) {}
+                                    val stack = if (kind == "java") javaStack.also { javaStack = null } else null
+                                    out.add(mapOf(
+                                        "kind" to kind, "time" to e.timestamp, "description" to e.description,
+                                        "reasonName" to kind, "status" to e.status, "importanceName" to "importance ${e.importance}",
+                                        "pss" to e.pss, "rss" to e.rss, "process" to e.processName, "trace" to trace, "stack" to stack))
+                                }
+                            } catch (ignored: Throwable) {}
+                        }
+                        // older Android: just the Java crash we wrote ourselves
+                        javaStack?.let { js ->
+                            val t = js.substringBefore("\n").toLongOrNull() ?: 0L
+                            if (t > since) out.add(mapOf("kind" to "java", "time" to t, "description" to "", "reasonName" to "java",
+                                "status" to 0, "importanceName" to "", "pss" to 0L, "rss" to 0L, "process" to packageName,
+                                "trace" to null, "stack" to js.substringAfter("\n")))
+                        }
+                        runOnUiThread { result.success(out) }
+                    }.start()
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+"""
+for act in root.glob("android/app/src/main/**/MainActivity.kt"):
+    k = act.read_text()
+    if '"delos/crash"' not in k:
+        # `class MainActivity : AudioServiceActivity()` (maybe with an empty body) → with a body
+        k = re.sub(r"(class\s+MainActivity\s*:\s*\w+\(\))\s*(\{\s*\})?\s*$", lambda m: m.group(1) + " {" + CRASH_KT + "}\n", k.rstrip() + "\n")
+        if '"delos/crash"' not in k:
+            sys.exit(f"couldn't add crash reports to {act}:\n{k}")
+        act.write_text(k)
+        print("patched (crash reports)", act)
+
 # Release builds shrink resources, and audio_service looks its notification / lock-screen
 # button icons up by name — so they were stripped and every media-session update failed
 # ("You must specify an icon resource id to build a CustomAction"): no notification, no

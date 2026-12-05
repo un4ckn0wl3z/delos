@@ -71,4 +71,4 @@ subtitle ทุกแบบแสดงได้: ตัวอักษร, ASS/
 | **TV** | **Share to TV (DLNA)** — แอป desktop ดู[ทีวี](tv-dlna.md) |
 | **Desktop** | **Keep running in the tray when closed** Delos เปิดได้ทีละหน้าต่าง: เปิดซ้ำจะเรียกหน้าต่างเดิมขึ้นมา |
 | **Discord** | **Show on my Discord profile** — ดู[สถานะบน Discord](discord.md) |
-| **About** | เวอร์ชันแอป, **Check for app updates** |
+| **About** | เวอร์ชันแอป, **Check for app updates**, **Send crash reports** ([ส่งอะไรบ้าง](../admin/crash-reports.md)) |

@@ -34,6 +34,10 @@
 
     backup ทุกอย่างเป็นไฟล์เดียว restore ตั้งเวลาอัตโนมัติ หรือย้ายไป server ใหม่
 
+-   :material-bug-outline: **[Crash reports](crash-reports.md)**
+
+    แอปเด้งหรือเจอ error แอปจะส่งรายงานพร้อม backtrace มาให้ — รวมกลุ่มและนับจำนวนให้
+
 -   :material-wrench: **[อัปเดต ข้อมูล และการสำรอง](maintenance.md)**
 
     การอัปเดตตัวเอง ข้อมูลเก็บที่ไหน การ backup และการย้าย server

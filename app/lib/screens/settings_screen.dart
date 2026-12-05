@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../crash.dart';
 import '../discord.dart';
 import '../dlna/dlna_host.dart';
 import '../dlna/dlna_screen.dart';
@@ -312,6 +313,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             leading: const Icon(Icons.system_update),
             title: const Text('Check for app updates'),
             onTap: () => checkForUpdate(context, s, manual: true),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.bug_report_outlined),
+            title: const Text('Send crash reports'),
+            subtitle: const Text('When the app crashes or hits an error, send the details to your server so its admin '
+                'can fix it: the error, the app\'s last log lines, the app version and the phone model.'),
+            value: CrashReporter.instance.enabled,
+            onChanged: (v) => setState(() => CrashReporter.instance.enabled = v),
           ),
         ],
       ),

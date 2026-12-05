@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import 'api.dart';
 import 'apply_update.dart';
 import 'autotest.dart';
+import 'crash.dart';
 import 'discord.dart';
 import 'dlna/dlna_host.dart';
 import 'fullscreen.dart';
@@ -23,6 +24,7 @@ Future<void> main(List<String> args) async {
   // Windows self-update: this is the new Delos copying itself over the install (no window)
   if (args.contains(applyUpdateFlag)) await applyUpdate(args);
   WidgetsFlutterBinding.ensureInitialized();
+  await CrashReporter.instance.init();
   // desktop: one Delos at a time — a second start brings the running one forward and quits
   if (!await SingleInstance.claim(onShow: () => AppTray.instance.show())) exit(0);
   MediaKit.ensureInitialized();

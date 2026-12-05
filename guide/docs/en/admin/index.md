@@ -34,6 +34,10 @@ This part is for **admins** — whoever looks after the Delos server.
 
     Back up everything in one file, restore it, schedule it, or move to a new server.
 
+-   :material-bug-outline: **[Crash reports](crash-reports.md)**
+
+    Crashes and errors the apps send in, with the backtrace — grouped and counted.
+
 -   :material-wrench: **[Updates, data & backups](maintenance.md)**
 
     Self-update, where data lives, backups, moving servers.

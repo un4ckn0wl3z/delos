@@ -71,4 +71,4 @@ Every subtitle type is drawn: text, ASS/SSA with their styles, PGS and VobSub.
 | **TV** | **Share to TV (DLNA)** — desktop apps, see [Your TV](tv-dlna.md). |
 | **Desktop** | **Keep running in the tray when closed**. Delos runs as one instance: opening it again brings the window back. |
 | **Discord** | **Show on my Discord profile** — see [Discord status](discord.md). |
-| **About** | App version, **Check for app updates**. |
+| **About** | App version, **Check for app updates**, **Send crash reports** ([what's sent](../admin/crash-reports.md)). |

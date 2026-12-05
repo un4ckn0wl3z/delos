@@ -74,6 +74,7 @@ type Server struct {
 	clients     *Clients
 	remotes     *Remotes
 	ann         *Announcements
+	crashes     *Crashes
 	requests    *Requests
 	started     time.Time
 }
@@ -216,6 +217,7 @@ func main() {
 	s.clients = NewClients(cfg.DataDir)
 	s.avatars = NewAvatars(cfg.DataDir)
 	s.ann = NewAnnouncements(s)
+	s.crashes = NewCrashes(cfg.DataDir)
 	s.requests = NewRequests(s)
 	s.playlists = NewPlaylists(cfg.DataDir)
 	s.stats = NewStats(cfg.DataDir)
@@ -278,6 +280,7 @@ func main() {
 	s.loginPageRoutes(mux)
 	s.snapshotRoutes(mux)
 	s.watchedRoutes(mux)
+	s.crashRoutes(mux)
 
 	s.flushOnExit()
 	srv := &http.Server{

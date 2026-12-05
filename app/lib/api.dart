@@ -190,6 +190,9 @@ class Api {
     }
   }
 
+  /// A crash report (crash.dart → crash.go).
+  Future<void> sendCrash(Map<String, dynamic> r) => _req('POST', 'crash', body: r);
+
   /// ✓ watched marks: put on or take off for files (POST /api/watched).
   Future<void> setWatched(List<String> paths, bool on) => _req('POST', 'watched', body: {'paths': paths, 'on': on});
 
