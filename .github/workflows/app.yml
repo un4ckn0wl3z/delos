@@ -129,7 +129,7 @@ jobs:
           go-version: '1.24'
       - name: Test server for the music check
         run: bash tools/ci-music-server.sh
-      - name: Start the app on an emulator (+ background music check)
+      - name: Start the app on an emulator (+ background music and queue checks)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -137,13 +137,21 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim
-          script: bash tools/android-launch-test.sh dist/streammkv-android-x86_64.apk && bash tools/android-music-test.sh
+          # the queue check runs even when the music check fails, so both results are there
+          script: bash tools/android-launch-test.sh dist/streammkv-android-x86_64.apk && { bash tools/android-music-test.sh; m=$?; bash tools/android-queue-test.sh; q=$?; exit $((m | q)); }
       - name: Music check results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: music-test
           path: music-test/
+          if-no-files-found: ignore
+      - name: Queue check results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: queue-test
+          path: queue-test/
           if-no-files-found: ignore
       - name: Attach to release
         if: inputs.tag != ''

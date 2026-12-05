@@ -94,6 +94,9 @@ class Api {
   /// Makes sure the token is valid (re-logs in if needed). Call before handing URLs to the player.
   Future<void> ensureSession() => _req('GET', 'me');
 
+  /// For the emulator test (autotest.dart): the next [ensureSession] really asks the server.
+  void resetSessionCheck() {}
+
   /// {"user","admin","version"} — version is missing on servers older than 1.2.
   Future<Map<String, dynamic>> me() async => Map<String, dynamic>.from(await _req('GET', 'me') as Map);
 

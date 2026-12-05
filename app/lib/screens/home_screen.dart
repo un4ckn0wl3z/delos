@@ -250,6 +250,9 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       });
     }
+    if (AutoTest.config?['play'] == 'queue') {
+      Future.delayed(const Duration(seconds: 3), () => AutoTest.queue(app.audio, app.api, app.repo));
+    }
     CrashReporter.instance.attach(widget.api); // send crash reports kept from before
     app.social = Social(widget.api, app.audio)..start();
     app.party = PartyController(widget.api, app.audio, app.social!, app.repo);
