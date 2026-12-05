@@ -507,12 +507,8 @@ func (us *UserStore) Delete(name string) error {
 
 func runUserCLI(args []string) {
 	dataDir := os.Getenv("STREAMMKV_DATA")
-	if dataDir == "" {
-		dataDir = os.Getenv("STREAMMKV_CACHE")
-	}
-	if dataDir == "" {
-		d, _ := os.UserCacheDir()
-		dataDir = filepath.Join(d, "streammkv")
+	if dataDir == "" { // the same as the server's default (platform.go)
+		dataDir = defaultDataDir(envOr("STREAMMKV_CACHE", defaultCacheDir()))
 	}
 	usage := func() {
 		fmt.Fprintln(os.Stderr, `usage: streammkv user <command>

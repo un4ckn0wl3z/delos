@@ -16,7 +16,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -98,7 +97,7 @@ func main() {
 	var cfg Config
 	var exts, secret string
 	var maxStreams int
-	flag.StringVar(&cfg.Root, "root", envOr("STREAMMKV_ROOT", "."), "media root for the first library (later libraries are managed in /admin)")
+	flag.StringVar(&cfg.Root, "root", envOr("STREAMMKV_ROOT", defaultMediaRoot()), "media root for the first library (later libraries are managed in /admin)")
 	flag.StringVar(&cfg.Listen, "listen", envOr("STREAMMKV_LISTEN", ":8090"), "listen address")
 	flag.StringVar(&cfg.User, "user", envOr("STREAMMKV_USER", ""), "initial admin username (used only when no users exist yet)")
 	flag.StringVar(&cfg.Pass, "pass", envOr("STREAMMKV_PASS", ""), "initial admin password (used only when no users exist yet)")
@@ -106,7 +105,7 @@ func main() {
 	flag.StringVar(&cfg.FFmpeg, "ffmpeg", envOr("STREAMMKV_FFMPEG", "ffmpeg"), "ffmpeg binary")
 	flag.StringVar(&cfg.FFprobe, "ffprobe", envOr("STREAMMKV_FFPROBE", "ffprobe"), "ffprobe binary")
 	flag.StringVar(&cfg.CacheDir, "cache", envOr("STREAMMKV_CACHE", ""), "subtitle cache dir (default: user cache dir)")
-	flag.StringVar(&cfg.DataDir, "data", envOr("STREAMMKV_DATA", ""), "data dir for watch progress (default: cache dir)")
+	flag.StringVar(&cfg.DataDir, "data", envOr("STREAMMKV_DATA", ""), "data dir for users, settings, progress… (default: the cache dir on Linux, the config dir on Windows / macOS)")
 	flag.StringVar(&cfg.TLSCert, "tls-cert", envOr("STREAMMKV_TLS_CERT", ""), "TLS certificate (optional)")
 	flag.StringVar(&cfg.TLSKey, "tls-key", envOr("STREAMMKV_TLS_KEY", ""), "TLS key (optional)")
 	flag.StringVar(&tlsMode, "tls", envOr("STREAMMKV_TLS", "on"), "HTTPS on the same port: on (built-in certificate unless -tls-cert is set) or off")
@@ -123,17 +122,13 @@ func main() {
 	}
 	cfg.Root = root
 	if cfg.CacheDir == "" {
-		d, err := os.UserCacheDir()
-		if err != nil {
-			d = os.TempDir()
-		}
-		cfg.CacheDir = filepath.Join(d, "streammkv")
+		cfg.CacheDir = defaultCacheDir()
 	}
 	if err := os.MkdirAll(cfg.CacheDir, 0o755); err != nil {
 		log.Fatal(err)
 	}
 	if cfg.DataDir == "" {
-		cfg.DataDir = cfg.CacheDir
+		cfg.DataDir = defaultDataDir(cfg.CacheDir)
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		log.Fatal(err)
@@ -174,13 +169,23 @@ func main() {
 		log.Fatal(err)
 	}
 	if users.Count() == 0 {
-		if cfg.User == "" || cfg.Pass == "" {
-			log.Fatal("no users yet: set -user and -pass (STREAMMKV_USER / STREAMMKV_PASS) for the first admin, or run `streammkv user add NAME --admin`")
+		shown := false
+		if cfg.User == "" {
+			cfg.User = "admin"
+		}
+		if cfg.Pass == "" { // first start without -pass (e.g. a double-click on Windows): make one up and show it
+			b := make([]byte, 9)
+			rand.Read(b)
+			cfg.Pass = base64.RawURLEncoding.EncodeToString(b)
+			shown = true
 		}
 		if err := users.AddBootstrap(cfg.User, cfg.Pass); err != nil {
 			log.Fatalf("create admin %q: %v", cfg.User, err)
 		}
 		log.Printf("created admin user %q", cfg.User)
+		if shown {
+			fmt.Printf("\n  ┌───────────────────────────────────────────────\n  │ First admin — sign in at http://localhost%s/admin\n  │   user:     %s\n  │   password: %s\n  │ (shown once — change it in the dashboard)\n  └───────────────────────────────────────────────\n\n", portOf(cfg.Listen), cfg.User, cfg.Pass)
+		}
 	}
 	go users.Watch()
 	legacy := cfg.User
@@ -280,7 +285,7 @@ func main() {
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 	log.Printf("Delos %s on %s (%d libraries, %d users)", version, cfg.Listen, len(libs.List()), users.Count())
-	ln, err := net.Listen("tcp", cfg.Listen)
+	ln, err := listenRetry(cfg.Listen)
 	if err != nil {
 		log.Fatal(err)
 	}

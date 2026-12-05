@@ -1062,11 +1062,12 @@
   async function browse(start, pick) {
     let d;
     try { d = await api('admin/browse?path=' + encodeURIComponent(start || '')); } catch (x) { if (start) return browse('', pick); return toast(x.message); }
-    modal(`<h3>Choose a folder</h3><div class="dim file">${esc(d.path)}</div>
+    modal(`<h3>Choose a folder</h3>${(d.drives || []).length ? `<div class="drives" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${d.drives.map((x) => `<button type="button" data-d="${esc(x)}">💽 ${esc(x)}</button>`).join('')}</div>` : ''}<div class="dim file">${esc(d.path)}</div>
       <div class="folders">${d.path !== d.parent ? '<div data-p="..">⬆ ..</div>' : ''}${d.dirs.map((x) => `<div data-p="${esc(x)}">📁 ${esc(x)}</div>`).join('') || '<div class="dim">(no sub-folders)</div>'}</div>
       <div class="row"><button data-close>Cancel</button><button class="primary" id="use">Use this folder</button></div>`,
       (b, close) => {
-        b.querySelectorAll('.folders div[data-p]').forEach((el) => el.onclick = () => browse(el.dataset.p === '..' ? d.parent : (d.path.replace(/\/$/, '') + '/' + el.dataset.p), pick));
+        b.querySelectorAll('.folders div[data-p]').forEach((el) => el.onclick = () => browse(el.dataset.p === '..' ? d.parent : (d.path.replace(/[\\/]$/, '') + (d.path.includes('\\') ? '\\' : '/') + el.dataset.p), pick));
+        b.querySelectorAll('.drives [data-d]').forEach((el) => el.onclick = () => browse(el.dataset.d, pick));
         b.querySelector('#use').onclick = () => { close(); pick(d.path); };
       });
   }

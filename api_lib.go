@@ -299,7 +299,7 @@ func (s *Server) handleAdminBrowse(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sort.Slice(dirs, func(i, j int) bool { return strings.ToLower(dirs[i]) < strings.ToLower(dirs[j]) })
-	writeJSON(w, 200, map[string]any{"path": p, "parent": filepath.Dir(p), "dirs": dirs})
+	writeJSON(w, 200, map[string]any{"path": p, "parent": filepath.Dir(p), "dirs": dirs, "drives": drives()})
 }
 
 // POST /api/admin/match {"lib","path"|"show","tmdbId"} — fix a wrong / missing TMDB match (0 = automatic)

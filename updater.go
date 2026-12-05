@@ -145,9 +145,7 @@ func (u *Updater) Status() UpdateStatus {
 	return st
 }
 
-func (u *Updater) assetName() string {
-	return fmt.Sprintf("streammkv-%s-%s", runtime.GOOS, runtime.GOARCH)
-}
+func (u *Updater) assetName() string { return serverAsset() }
 
 func (u *Updater) download(url string, w io.Writer) error {
 	req, _ := http.NewRequest("GET", url, nil)

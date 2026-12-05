@@ -252,7 +252,7 @@ func ffmpegPlatform() string {
 		return "linux64"
 	case "linux/arm64":
 		return "linuxarm64"
-	case "windows/amd64":
+	case "windows/amd64", "windows/arm64": // Windows on ARM runs the x64 build
 		return "win64"
 	}
 	return ""

@@ -348,6 +348,12 @@ type PathMap struct {
 	To   string `json:"to"`
 }
 
+// underDir: p is dir or inside it (either separator — the snapshot may come from another OS).
+func underDir(p, dir string) bool {
+	dir = strings.TrimRight(dir, "/\\")
+	return dir != "" && (p == dir || strings.HasPrefix(p, dir+"/") || strings.HasPrefix(p, dir+"\\"))
+}
+
 // mapPath rewrites p by the longest matching From prefix (whole path components only).
 func mapPath(p string, maps []PathMap) string {
 	best, bestLen := "", -1
@@ -356,7 +362,7 @@ func mapPath(p string, maps []PathMap) string {
 		if from == "" || m.To == "" {
 			continue
 		}
-		if p == from || strings.HasPrefix(p, from+"/") || strings.HasPrefix(p, from+"\\") {
+		if underDir(p, from) {
 			if len(from) > bestLen {
 				best, bestLen = strings.TrimRight(m.To, "/\\")+p[len(from):], len(from)
 			}
@@ -759,7 +765,7 @@ func (s *Server) handleSnapshotInfo(w http.ResponseWriter, r *http.Request) {
 		folders = append(folders, folder{Path: p, Exists: err == nil, Libs: []string{lib}})
 	}
 	for _, l := range m.Libraries {
-		if l.Owner != "" && m.UserLibRoot != "" && strings.HasPrefix(l.Path, strings.TrimRight(m.UserLibRoot, "/")+"/") {
+		if l.Owner != "" && m.UserLibRoot != "" && underDir(l.Path, m.UserLibRoot) {
 			continue // follows the personal-library root
 		}
 		add(l.Path, l.Name)

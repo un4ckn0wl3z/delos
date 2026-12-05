@@ -1,0 +1,47 @@
+# The server on Windows and macOS (Linux is tested by release.yml / docker.yml): build it, start it
+# with a fresh data folder, sign in, make a snapshot, restart it from the API and see it come back.
+name: server-smoke
+on:
+  push:
+    branches: [main]
+    paths: ['*.go', 'go.mod', 'web/**', '.github/workflows/server-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+      - name: Build
+        run: go build -o delos-test${{ runner.os == 'Windows' && '.exe' || '' }} .
+      - name: Start, sign in, snapshot, restart
+        run: |
+          set -euo pipefail
+          exe=./delos-test; [ "$RUNNER_OS" = Windows ] && exe=./delos-test.exe
+          mkdir -p media/Films data cache
+          "$exe" -root media -listen 127.0.0.1:8099 -data data -cache cache -tls off -pass smoke-pass-123 > server.log 2>&1 &
+          up() { for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8099/api/loginpage >/dev/null 2>&1 && return 0; sleep 0.5; done; return 1; }
+          up || { cat server.log; exit 1; }
+          curl -fsS -c jar -H 'content-type: application/json' -d '{"username":"admin","password":"smoke-pass-123"}' http://127.0.0.1:8099/api/login > /dev/null
+          curl -fsS -b jar http://127.0.0.1:8099/api/libraries
+          curl -fsS -b jar -H 'content-type: application/json' -d '{"artwork":false}' http://127.0.0.1:8099/api/admin/snapshots | head -c 300; echo
+          curl -fsS -b jar "http://127.0.0.1:8099/api/admin/browse?path=" | head -c 300; echo
+          before=$(curl -fsS -b jar http://127.0.0.1:8099/api/admin/overview | python3 -c "import json,sys;print(json.load(sys.stdin)['started'])")
+          curl -fsS -b jar -X POST http://127.0.0.1:8099/api/admin/restart; echo
+          sleep 3
+          up || { echo "did not come back"; cat server.log; exit 1; }
+          after=$(curl -fsS -b jar http://127.0.0.1:8099/api/admin/overview | python3 -c "import json,sys;print(json.load(sys.stdin)['started'])")
+          echo "started $before → $after"
+          [ "$before" != "$after" ] || { echo "not restarted"; cat server.log; exit 1; }
+          cat server.log

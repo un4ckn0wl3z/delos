@@ -11,3 +11,5 @@ func diskUsage(path string) (total, free uint64, ok bool) {
 	}
 	return st.Blocks * uint64(st.Bsize), st.Bavail * uint64(st.Bsize), true
 }
+
+func drives() []string { return nil }

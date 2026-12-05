@@ -51,6 +51,15 @@ jobs:
               -ldflags="-s -w -X main.version=${{ needs.meta.outputs.version }}" \
               -o dist/streammkv-linux-$arch .
           done
+          # the server for Windows and macOS (Linux keeps its old names: the installers and the updater use them)
+          for t in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64; do
+            os=${t%/*}; arch=${t#*/}; name=$os; ext=
+            [ $os = darwin ] && name=macos
+            [ $os = windows ] && ext=.exe
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags="-s -w -X main.version=${{ needs.meta.outputs.version }}" \
+              -o dist/delos-server-$name-$arch$ext .
+          done
           # Delos Bridge: Discord status for the web app (bridge/) — small, no dependencies
           go test ./bridge
           for t in windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
@@ -61,7 +70,7 @@ jobs:
               -ldflags="-s -w $flags -X main.version=${{ needs.meta.outputs.version }}" \
               -o dist/delos-bridge-$name-$arch$ext ./bridge
           done
-          (cd dist && sha256sum streammkv-linux-* delos-bridge-* > SHA256SUMS && cat SHA256SUMS)
+          (cd dist && sha256sum streammkv-linux-* delos-server-* delos-bridge-* > SHA256SUMS && cat SHA256SUMS)
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,6 +81,7 @@ jobs:
           - **Seedbox:** run \`deploy/deploy.cmd\` (Windows) or \`deploy/deploy.sh\` from your PC, or on the seedbox:
             \`curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/deploy/install.sh | MEDIA_ROOT=~/torrents bash\`
             Servers with auto-update enabled install this release by themselves.
+          - **Server on Windows / macOS:** \`delos-server-windows-amd64.exe\` (or \`-arm64\`) / \`delos-server-macos-arm64\` (Apple Silicon) or \`-amd64\` (Intel) — run it, sign in at http://localhost:8090/admin with the password it prints. Needs ffmpeg (Windows: Delos installs it from Settings → Tools; macOS: \`brew install ffmpeg\`).
           - **Android:** \`streammkv-android-arm64-v8a.apk\` (most phones). The app offers updates automatically.
           - **iOS:** add this source in SideStore / AltStore: \`https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/altstore-source.json\` (or sideload \`streammkv-ios.ipa\`).
           - **Windows / Linux:** unzip \`streammkv-windows-x64.zip\` / \`streammkv-linux-x64.tar.gz\` and run Delos (Linux needs \`libmpv2\`, e.g. \`sudo apt install libmpv2\`).
