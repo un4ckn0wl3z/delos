@@ -76,6 +76,7 @@ type Server struct {
 	ann         *Announcements
 	crashes     *Crashes
 	guestLive   *GuestLive
+	trafficHist *TrafficHistory
 	requests    *Requests
 	started     time.Time
 }
@@ -136,6 +137,7 @@ func main() {
 		log.Fatal(err)
 	}
 	applyPendingRestore(cfg.DataDir) // a snapshot being restored goes in place before anything loads
+	applyPendingEdits(cfg.DataDir)   // so do the data manager's changes
 	cfg.Exts = map[string]bool{}
 	for _, e := range strings.Split(exts, ",") {
 		e = strings.ToLower(strings.TrimSpace(e))
@@ -220,6 +222,7 @@ func main() {
 	s.ann = NewAnnouncements(s)
 	s.crashes = NewCrashes(cfg.DataDir)
 	s.guestLive = NewGuestLive()
+	s.trafficHist = NewTrafficHistory(cfg.DataDir)
 	s.requests = NewRequests(s)
 	s.playlists = NewPlaylists(cfg.DataDir)
 	s.stats = NewStats(cfg.DataDir)
@@ -284,11 +287,13 @@ func main() {
 	s.watchedRoutes(mux)
 	s.crashRoutes(mux)
 	mux.HandleFunc("POST /api/guest/now", s.auth(s.handleGuestNow))
+	s.trafficHistoryRoutes(mux)
+	s.dataRoutes(mux)
 
 	s.flushOnExit()
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           logRequests(gzipJSON(mux)),
+		Handler:           s.countTraffic(logRequests(gzipJSON(mux))),
 		ReadHeaderTimeout: 15 * time.Second,
 	}
 	log.Printf("Delos %s on %s (%d libraries, %d users)", version, cfg.Listen, len(libs.List()), users.Count())
@@ -430,6 +435,7 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 					httpErr(w, http.StatusForbidden, "sign in to use this — you're visiting as a guest")
 					return
 				}
+				noteTrafficUser(r.Context(), g)
 				h(w, r.WithContext(guestContext(r.Context(), g)))
 				return
 			}
@@ -439,6 +445,7 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 		if r.Header.Get("X-Delos-Client") != "" {
 			s.clients.Seen(user, r)
 		}
+		noteTrafficUser(r.Context(), user)
 		ctx := context.WithValue(context.WithValue(r.Context(), ctxUser, user), ctxAdmin, admin)
 		h(w, r.WithContext(ctx))
 	}

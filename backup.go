@@ -46,7 +46,7 @@ type SnapshotManifest struct {
 	Version     string            `json:"version"`
 	Created     int64             `json:"created"`
 	Host        string            `json:"host"`
-	Kind        string            `json:"kind"` // manual | auto | pre-restore
+	Kind        string            `json:"kind"` // manual | auto | pre-restore | pre-edit
 	Artwork     bool              `json:"artwork"`
 	Users       int               `json:"users"`
 	Libraries   []SnapshotLibrary `json:"libraries"`
@@ -65,7 +65,7 @@ var reSnapshotName = regexp.MustCompile(`^delos-[A-Za-z0-9._-]+\.tar\.gz$`)
 
 // what a snapshot leaves out: caches that are rebuilt, programs, the snapshots themselves,
 // the Docker image's rtorrent session (rtorrent runs beside us), half-written files
-var snapshotSkipDirs = map[string]bool{"bin": true, "tmp": true, "backups": true, ".restore": true, "rtorrent": true,
+var snapshotSkipDirs = map[string]bool{"bin": true, "tmp": true, "backups": true, ".restore": true, ".edits": true, "rtorrent": true,
 	"lyrics": true, "previews": true, "trailers": true, "trickplay": true}
 
 func snapshotSkipFile(name string) bool {
@@ -329,7 +329,7 @@ func (b *Snapshots) prune() {
 	}
 	n := map[string]int{}
 	for _, x := range b.List() { // newest first
-		limit := map[string]int{"auto": keep, "pre-restore": 3}[x.Kind]
+		limit := map[string]int{"auto": keep, "pre-restore": 3, "pre-edit": 5}[x.Kind]
 		if limit == 0 {
 			continue // manual and uploaded ones stay until deleted
 		}

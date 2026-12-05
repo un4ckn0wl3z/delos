@@ -122,6 +122,22 @@
   #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#1d232d;border:1px solid #2c3440;padding:9px 16px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:30}
   #toast.show{opacity:1}
   @media (max-width:760px){th.h-m,td.h-m{display:none} main{padding:12px} td,th{padding:8px 10px}}
+.th-sub{display:none;font-size:11.5px;font-weight:normal;margin-top:2px}
+@media (max-width:760px){.th-sub{display:block}}
+.dm-wrap{display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:0;border-top:1px solid #252c36}
+.dm-files{border-right:1px solid #252c36;padding:10px;max-height:75vh;overflow:auto}
+.dm-files input{width:100%;margin-bottom:8px}
+.dm-file{padding:7px 8px;border-radius:7px;cursor:pointer;font-size:13px;line-height:1.35}
+.dm-file:hover{background:#1b212b}.dm-file.on{background:#1d2a3d}
+.dm-file small{display:block;color:#7d8696;font-size:11.5px}
+.dm-file .st{font-size:11px;padding:1px 6px;border-radius:9px;margin-left:4px;background:#6b5a1f;color:#ffe08a}
+.dm-pane{padding:10px 14px;min-width:0}
+.dm-pane textarea{width:100%;height:62vh;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#0b0d11;color:#d7dde8;border:1px solid #252c36;border-radius:8px;padding:10px;resize:vertical;white-space:pre;tab-size:2}
+.dm-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.dm-tbl{max-height:62vh;overflow:auto;border:1px solid #252c36;border-radius:8px}
+.dm-tbl table{font-size:12.5px}.dm-tbl td{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dm-tbl th{position:sticky;top:0;background:#151a22;z-index:1}
+@media (max-width:760px){.dm-wrap{grid-template-columns:1fr}.dm-files{border-right:none;max-height:none}}
 </style>
 </head>
 <body>
@@ -145,7 +161,21 @@
     <button data-t="downloads">⬇ Downloads</button>
     <button data-t="users">👥 Users &amp; roles</button>
     <button data-t="settings">⚙ Settings</button>
+    <button data-t="data">🗂 Data</button>
   </nav>
+
+  <section data-tab="data" id="data-sec">
+    <h2>🗂 Data<span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px">the JSON files Delos keeps everything in</span><span class="sp"></span>
+      <button id="dm-reload" title="Reload">↻</button></h2>
+    <div id="dm-pending" style="display:none;margin:10px 16px;padding:10px 12px;border:1px solid #6b5a1f;background:#2a2410;border-radius:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <span>✎ <b id="dm-npend">0</b> change(s) staged, not applied yet.</span><span class="sp"></span>
+      <button id="dm-discard">Discard all</button><button class="primary" id="dm-apply">Apply &amp; restart…</button></div>
+    <div class="dm-wrap">
+      <div class="dm-files"><input type="search" id="dm-q" placeholder="Filter files…" autocomplete="off"><div id="dm-list"><div class="empty">Loading…</div></div></div>
+      <div class="dm-pane" id="dm-pane"><div class="empty">Pick a file on the left.</div></div>
+    </div>
+    <div class="dim" style="font-size:12px;margin:6px 16px 12px">The server keeps this data in memory and writes it back, so a change is <b>staged</b> first; <b>Apply &amp; restart</b> takes a snapshot of how things are now (“before a data edit”, under Snapshots), restarts the server and puts the changes in place before anything loads. A mistake can be undone by restoring that snapshot. Large files (over 16 MB) can only be downloaded.</div>
+  </section>
 
   <section data-tab="requests" id="req-sec">
     <h2>🙋 Requests <span class="count" id="n-req">0</span><span class="sp"></span>
@@ -425,6 +455,17 @@
       <label class="toggle"><input type="checkbox" name="admin"> admin</label>
       <button class="primary">Add user</button>
     </form>
+  </section>
+
+  <section data-tab="overview" id="th-sec">
+    <h2>📈 Traffic history<span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px" id="th-since"></span><span class="sp"></span>
+      <span class="chips" id="th-range" style="margin:0"><button data-r="today">Today</button><button data-r="7">7 days</button><button data-r="30" class="on">30 days</button><button data-r="month">This month</button><button data-r="lastmonth">Last month</button><button data-r="months">13 months</button></span>
+      <button id="th-reload" title="Reload" style="margin-left:6px">↻</button></h2>
+    <div id="th-chart" style="padding:10px 16px 0"></div>
+    <div id="th-table"></div>
+    <div class="dim" style="font-size:12px;margin:6px 16px 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <span>What the server sent, per user: <b style="color:#5aa7ff">video</b> (playback, subtitles, previews), <b style="color:#c792ea">music</b>, <b style="color:#3ec27a">download</b> (saving files), <b style="color:#8a94a6">other</b> (pictures, the library, the web app). Counted as it's sent; days are server time; 13 months kept. "—" is before signing in.</span>
+      <span class="sp"></span><button class="danger" id="th-clear" style="font-size:12px">🗑 Clear history…</button></div>
   </section>
 
   <section data-tab="overview">
@@ -1772,7 +1813,7 @@
   $('#crash-reload').onclick = loadCrashes;
   $('#crash-clear').onclick = () => confirmBox('Delete every crash report?', 'Delete all', async () => { const r = await api('admin/crashes', { method: 'DELETE' }); toast(`Deleted ${r.deleted}`); loadCrashes(); });
   // ---------------------------------------------------------- snapshots (backup.go)
-  const KIND = { manual: ['📸', 'manual'], auto: ['⏱', 'automatic'], 'pre-restore': ['↺', 'before a restore'], uploaded: ['⬆', 'uploaded'] };
+  const KIND = { manual: ['📸', 'manual'], auto: ['⏱', 'automatic'], 'pre-restore': ['↺', 'before a restore'], 'pre-edit': ['✎', 'before a data edit'], uploaded: ['⬆', 'uploaded'] };
   const when = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   let snapView = null;
   function renderSnaps(v) {
@@ -1825,6 +1866,7 @@
   $('#snap-purge').onclick = () => modal(`<h3>Purge snapshots</h3>
       <label style="display:block;margin:6px 0"><input type="radio" name="k" value="auto" checked> automatic snapshots</label>
       <label style="display:block;margin:6px 0"><input type="radio" name="k" value="pre-restore"> “before a restore” snapshots</label>
+      <label style="display:block;margin:6px 0"><input type="radio" name="k" value="pre-edit"> “before a data edit” snapshots</label>
       <label style="display:block;margin:6px 0"><input type="radio" name="k" value="all"> every snapshot</label>
       <label class="dim" style="display:block;margin:10px 0">older than <input type="number" id="d" min="0" value="0" style="width:64px"> days <span style="font-size:12px">(0 = all of them)</span></label>
       <div class="err" id="e"></div><div class="row"><button data-close>Cancel</button><button class="danger" id="ok">Delete</button></div>`,
@@ -2186,8 +2228,279 @@
     loadTools();
   };
 
+  // ---------------------------------------------------------- traffic history (traffichist.go)
+  const TH_KINDS = [['video', '#5aa7ff'], ['music', '#c792ea'], ['download', '#3ec27a'], ['other', '#8a94a6']];
+  let thData = null, thRange = '30';
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  async function loadTrafficHistory() {
+    try { thData = await api('admin/traffic/history'); } catch { return; }
+    $('#th-since').textContent = thData.since ? '· counting since ' + thData.since : '';
+    drawTrafficHistory();
+  }
+  function drawTrafficHistory() {
+    if (!thData) return;
+    const today = new Date(thData.today + 'T12:00:00');
+    let from, to = thData.today, byMonth = false, buckets = [];
+    const back = (n) => { const d = new Date(today); d.setDate(d.getDate() - n); return ymd(d); };
+    if (thRange === 'today') from = to;
+    else if (thRange === '7' || thRange === '30') from = back(+thRange - 1);
+    else if (thRange === 'month') from = thData.today.slice(0, 8) + '01';
+    else if (thRange === 'lastmonth') { const d = new Date(today.getFullYear(), today.getMonth() - 1, 1); from = ymd(d); to = ymd(new Date(today.getFullYear(), today.getMonth(), 0)); }
+    else { byMonth = true; const d = new Date(today.getFullYear(), today.getMonth() - 12, 1); from = ymd(d); }
+    // the bars: days (or months) from..to
+    if (byMonth) { for (let i = 12; i >= 0; i--) { const d = new Date(today.getFullYear(), today.getMonth() - i, 1); buckets.push(ymd(d).slice(0, 7)); } }
+    else { for (let d = new Date(from + 'T12:00:00'); ymd(d) <= to; d.setDate(d.getDate() + 1)) buckets.push(ymd(d)); }
+    const per = {}, users = {};
+    buckets.forEach((b) => per[b] = { video: 0, music: 0, download: 0, other: 0 });
+    for (const [day, us] of Object.entries(thData.days || {})) {
+      if (day < from || day > to) continue;
+      const b = byMonth ? day.slice(0, 7) : day;
+      for (const [u, ks] of Object.entries(us)) {
+        const row = users[u] || (users[u] = { video: 0, music: 0, download: 0, other: 0 });
+        for (const [k, v] of Object.entries(ks)) { row[k] = (row[k] || 0) + v; if (per[b]) per[b][k] = (per[b][k] || 0) + v; }
+      }
+    }
+    // chart: stacked bars
+    const W = 900, H = 150, n = buckets.length, gap = n > 40 ? 1 : 3, bw = Math.max(2, (W - gap * n) / n);
+    const tot = (o) => TH_KINDS.reduce((a, [k]) => a + (o[k] || 0), 0);
+    const max = Math.max(1, ...buckets.map((b) => tot(per[b])));
+    let bars = '';
+    buckets.forEach((b, i) => {
+      let y = H; const x = i * (bw + gap);
+      for (const [k, c] of TH_KINDS) {
+        const h = (per[b][k] || 0) / max * (H - 4);
+        if (h > 0) { y -= h; bars += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${c}"><title>${esc(b)} · ${k} ${esc(size(per[b][k]))}</title></rect>`; }
+      }
+      bars += `<rect x="${x.toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${H}" fill="transparent"><title>${esc(b)}: ${esc(size(tot(per[b])))}</title></rect>`;
+    });
+    const lab = (b) => byMonth ? b.slice(2).replace('-', '/') : b.slice(8);
+    const every = Math.ceil(n / 15);
+    const labels = buckets.map((b, i) => i % every === 0 || i === n - 1 ? `<text x="${(i * (bw + gap) + bw / 2).toFixed(1)}" y="${H + 14}" fill="#7d8696" font-size="10.5" text-anchor="middle">${esc(lab(b))}</text>` : '').join('');
+    $('#th-chart').innerHTML = n > 1 ? `<div class="dim" style="font-size:11.5px;margin-bottom:2px">peak ${esc(size(max))} a ${byMonth ? 'month' : 'day'}</div><svg viewBox="0 0 ${W} ${H + 18}" style="width:100%;height:auto;display:block">${bars}${labels}</svg>` : '';
+    // table: per user
+    const rows = Object.entries(users).map(([u, o]) => [u, o, tot(o)]).sort((a, b) => b[2] - a[2]);
+    const sum = { video: 0, music: 0, download: 0, other: 0 }; rows.forEach(([, o]) => TH_KINDS.forEach(([k]) => sum[k] += o[k] || 0));
+    const all = tot(sum);
+    $('#th-table').innerHTML = rows.length ? `<table><tr><th>User</th>${TH_KINDS.map(([k, c]) => `<th class="h-m" style="color:${c}">${k}</th>`).join('')}<th>Total</th><th class="h-m">Share</th></tr>
+      ${rows.map(([u, o, t]) => `<tr><td>${esc(u)}</td>${TH_KINDS.map(([k]) => `<td class="h-m">${o[k] ? esc(size(o[k])) : '<span class="dim">—</span>'}</td>`).join('')}<td><b>${esc(size(t))}</b><div class="th-sub dim">${TH_KINDS.filter(([k]) => o[k]).map(([k, c]) => `<span style="color:${c}">${k}</span> ${esc(size(o[k]))}`).join(' · ')}</div></td>
+        <td class="h-m"><div style="display:flex;align-items:center;gap:6px"><div style="width:70px;height:6px;border-radius:3px;background:#252c36;overflow:hidden"><div style="height:100%;width:${(t / all * 100).toFixed(1)}%;background:#5aa7ff"></div></div><span class="dim" style="font-size:12px">${(t / all * 100).toFixed(t / all < 0.1 ? 1 : 0)}%</span></div></td></tr>`).join('')}
+      <tr style="border-top:2px solid #252c36"><td><b>All</b></td>${TH_KINDS.map(([k]) => `<td class="h-m"><b>${esc(size(sum[k]))}</b></td>`).join('')}<td><b>${esc(size(all))}</b></td><td class="h-m"></td></tr></table>`
+      : '<div class="empty">Nothing sent in this period.</div>';
+  }
+  $('#th-range').querySelectorAll('button').forEach((b) => b.onclick = () => {
+    thRange = b.dataset.r; $('#th-range').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); drawTrafficHistory();
+  });
+  $('#th-reload').onclick = loadTrafficHistory;
+  $('#th-clear').onclick = () => confirmBox('Clear the whole traffic history? Counting starts again from now.', 'Clear', async () => { await api('admin/traffic/history', { method: 'DELETE' }); loadTrafficHistory(); });
+
+  // ---------------------------------------------------------- data manager (datamgr.go)
+  const DM = { files: [], cur: null, doc: null, text: '', view: 'table', coll: '', dirty: false, q: '', rowq: '', limit: 200 };
+  // the file's text goes as it is (no JSON.parse round trip: big numbers stay exact)
+  async function dmStage(path, rawContent, extra) {
+    const body = rawContent != null ? `{"path":${JSON.stringify(path)},"content":${rawContent}}` : JSON.stringify(Object.assign({ path }, extra));
+    const r = await fetch(BASE + 'api/admin/data/stage', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return j;
+  }
+  async function loadData() {
+    let v; try { v = await api('admin/data'); } catch (x) { return toast(x.message); }
+    DM.files = v.files || []; DM.restart = v.restart;
+    $('#dm-pending').style.display = v.pending ? 'flex' : 'none'; $('#dm-npend').textContent = v.pending;
+    drawDataList();
+  }
+  function drawDataList() {
+    const q = DM.q.toLowerCase();
+    const l = DM.files.filter((f) => !q || f.path.toLowerCase().includes(q) || (f.desc || '').toLowerCase().includes(q));
+    $('#dm-list').innerHTML = l.length ? l.map((f) => `<div class="dm-file${DM.cur && DM.cur.path === f.path ? ' on' : ''}" data-p="${esc(f.path)}">${esc(f.path)}${f.staged ? `<span class="st">${f.staged === 'delete' ? 'to delete' : 'edited'}</span>` : ''}
+      <small>${f.size || f.modified ? esc(size(f.size)) + ' · ' + esc(ago(f.modified)) : 'new'}${f.desc ? ' · ' + esc(f.desc) : ''}</small></div>`).join('') : '<div class="empty">No files.</div>';
+    $('#dm-list').querySelectorAll('.dm-file').forEach((el) => el.onclick = () => openDataFile(el.dataset.p));
+  }
+  $('#dm-q').oninput = (e) => { DM.q = e.target.value; drawDataList(); };
+  $('#dm-reload').onclick = loadData;
+  $('#dm-discard').onclick = () => confirmBox('Drop every staged change? The files stay as they are.', 'Discard', async () => { await api('admin/data/discard', { method: 'POST' }); if (DM.cur) DM.cur.staged = ''; await loadData(); if (DM.cur) openDataFile(DM.cur.path, true); });
+  $('#dm-apply').onclick = () => {
+    const l = DM.files.filter((f) => f.staged);
+    modal(`<h3>Apply ${l.length} change(s)?</h3><div style="font-size:13px;line-height:1.6;margin:6px 0">${l.map((f) => (f.staged === 'delete' ? '🗑 ' : '✎ ') + esc(f.path)).join('<br>')}</div>
+      <div class="dim" style="font-size:12.5px">A snapshot of how things are now is made first (“before a data edit”), then the server restarts — everyone is cut off for a few seconds — and the changes go in place.${DM.restart ? '' : ' <b>This server can\'t restart itself:</b> they go in place the next time you start it.'}</div>
+      <div class="err" id="e"></div><div class="row"><button data-close>Cancel</button><button class="primary" id="ok">Apply &amp; restart</button></div>`, (b, close) => {
+      b.querySelector('#ok').onclick = async () => {
+        b.querySelector('#ok').disabled = true;
+        try {
+          const r = await api('admin/data/apply', { method: 'POST' });
+          close(); toast(r.restart ? `Snapshot ${r.snapshot} made — restarting…` : 'Staged — restart the server to apply', 6000);
+          if (r.restart) setTimeout(() => location.reload(), 5000);
+        } catch (x) { b.querySelector('#e').textContent = x.message; b.querySelector('#ok').disabled = false; }
+      };
+    });
+  };
+  async function openDataFile(path, keepView) {
+    if (DM.dirty && DM.cur && DM.cur.path !== path && !confirm('Leave this file? Changes you haven\'t staged are lost.')) return;
+    const f = DM.files.find((x) => x.path === path) || { path };
+    DM.cur = f; DM.dirty = false; DM.doc = null; DM.text = ''; DM.rowq = ''; DM.limit = 200;
+    if (!keepView) DM.view = 'table';
+    drawDataList();
+    const pane = $('#dm-pane');
+    if (f.staged === 'delete') return drawDataPane();
+    if (!f.editable) { pane.innerHTML = `<h3 style="margin:4px 0">${esc(f.path)}</h3><div class="dim">${esc(size(f.size))} — too big to open here.</div><div class="dm-bar"><a class="btn" href="${BASE}api/admin/data/file?download=1&path=${encodeURIComponent(f.path)}">⬇ Download</a></div>`; return; }
+    pane.innerHTML = '<div class="empty">Loading…</div>';
+    try {
+      const r = await fetch(`${BASE}api/admin/data/file?staged=1&path=${encodeURIComponent(path)}`, { credentials: 'same-origin' });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+      DM.text = await r.text();
+    } catch (x) { pane.innerHTML = `<div class="err">${esc(x.message)}</div>`; return; }
+    try { DM.doc = JSON.parse(DM.text); } catch { DM.doc = null; DM.view = 'json'; }
+    DM.colls = DM.doc ? dataCollections(DM.doc) : [];
+    if (!DM.colls.some((c) => c.key === DM.coll)) DM.coll = DM.colls.length ? DM.colls[0].key : '';
+    if (!DM.colls.length && DM.view === 'table') DM.view = 'json';
+    drawDataPane();
+  }
+  // where the rows are: objects/arrays whose entries are mostly objects; "a.*" flattens one more level
+  function dataCollections(doc) {
+    const out = [], isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+    const objish = (v) => { const vals = Array.isArray(v) ? v : Object.values(v); return vals.length > 0 && vals.filter((x) => x && typeof x === 'object').length / vals.length >= 0.5; };
+    const walk = (v, path, depth) => {
+      if (!v || typeof v !== 'object' || depth > 3) return;
+      const n = Array.isArray(v) ? v.length : Object.keys(v).length;
+      if (objish(v)) {
+        const vals0 = Array.isArray(v) ? v : Object.values(v);
+        out.push({ pure: vals0.every((x) => x && typeof x === 'object'), n, key: JSON.stringify(path), path, flat: false, label: (path.join(' › ') || '(whole file)') + ` — ${n} entr${n === 1 ? 'y' : 'ies'}` });
+        const vals = Array.isArray(v) ? v : Object.values(v);
+        if (isObj(v) && vals.every((x) => isObj(x) && objish(x) && !Array.isArray(x))) {
+          const m = vals.reduce((a, x) => a + Object.keys(x).length, 0);
+          out.push({ pure: true, n: m, key: JSON.stringify(path) + '*', path, flat: true, label: (path.join(' › ') || '(whole file)') + ` › * — ${m} entries, flattened` });
+        }
+      }
+      if (isObj(v)) for (const [k, x] of Object.entries(v)) if (x && typeof x === 'object' && depth < 3 && Object.keys(v).length <= 50) walk(x, [...path, k], depth + 1);
+    };
+    walk(doc, [], 0);
+    // flattened views first where they exist (users › files reads better than users)
+    // then lists made only of records, then the bigger ones; the whole file (with its "version" etc.) last
+    return out.sort((a, b) => (b.flat - a.flat) || (b.pure - a.pure) || (b.n - a.n) || (a.path.length - b.path.length));
+  }
+  const getAt = (doc, path) => path.reduce((x, k) => (x == null ? x : x[k]), doc);
+  function dataRows() {
+    const c = DM.colls.find((x) => x.key === DM.coll); if (!c) return [];
+    const base = getAt(DM.doc, c.path), rows = [];
+    const add = (path, keyLabel, v) => rows.push({ path, keyLabel, v });
+    if (Array.isArray(base)) base.forEach((v, i) => add([...c.path, i], '#' + i, v));
+    else if (c.flat) for (const [k1, inner] of Object.entries(base || {})) for (const [k2, v] of Object.entries(inner || {})) add([...c.path, k1, k2], [k1, k2], v);
+    else for (const [k, v] of Object.entries(base || {})) add([...c.path, k], k, v);
+    return rows;
+  }
+  const cell = (v) => v === null || v === undefined ? '<span class="dim">—</span>' : typeof v === 'object' ? `<span class="dim">${Array.isArray(v) ? `[${v.length}]` : `{${Object.keys(v).length}}`}</span>` : esc(String(v));
+  function drawDataPane() {
+    const f = DM.cur, pane = $('#dm-pane');
+    const head = `<div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap"><h3 style="margin:4px 0;word-break:break-all">${esc(f.path)}</h3>
+      ${f.staged ? `<span class="badge" style="background:#6b5a1f;color:#ffe08a">${f.staged === 'delete' ? 'staged to delete' : 'staged edit — not applied yet'}</span>` : ''}${DM.dirty ? '<span class="badge" style="background:#5a2a2a;color:#ffb4b4">unsaved changes</span>' : ''}</div>
+      ${f.desc ? `<div class="dim" style="font-size:12.5px">${esc(f.desc)}</div>` : ''}`;
+    const bar = `<div class="dm-bar">${DM.doc && DM.colls.length ? `<span class="chips" style="margin:0"><button data-v="table" class="${DM.view === 'table' ? 'on' : ''}">Table</button><button data-v="json" class="${DM.view === 'json' ? 'on' : ''}">JSON</button></span>` : ''}
+      <span class="sp"></span>${f.staged ? '<button id="dm-unstage">Unstage</button>' : ''}<a class="btn" href="${BASE}api/admin/data/file?download=1&path=${encodeURIComponent(f.path)}">⬇ Download</a>
+      ${f.staged !== 'delete' ? '<button class="danger" id="dm-del">🗑 Delete file…</button>' : ''}<button class="primary" id="dm-save"${DM.dirty ? '' : ' disabled'}>Stage changes</button></div>`;
+    if (f.staged === 'delete') { pane.innerHTML = head + bar + '<div class="empty">This file is staged to be deleted. Unstage to keep it.</div>'; return bindDataPane(); }
+    if (DM.view === 'json') {
+      pane.innerHTML = head + bar + `<textarea id="dm-text" spellcheck="false"></textarea><div class="dm-bar"><button id="dm-fmt">Format</button><span class="err" id="dm-err"></span></div>`;
+      const ta = $('#dm-text'); ta.value = DM.text;
+      ta.oninput = () => { DM.text = ta.value; if (!DM.dirty) { DM.dirty = true; drawDataPane(); const t = $('#dm-text'); t.focus(); t.setSelectionRange(ta.selectionStart, ta.selectionEnd); } };
+      $('#dm-fmt').onclick = () => { try { DM.text = JSON.stringify(JSON.parse(DM.text), null, 2); ta.value = DM.text; DM.dirty = true; $('#dm-err').textContent = ''; drawDataPane(); } catch (x) { $('#dm-err').textContent = x.message; } };
+      return bindDataPane();
+    }
+    const c = DM.colls.find((x) => x.key === DM.coll);
+    let rows = dataRows();
+    const q = DM.rowq.toLowerCase();
+    if (q) rows = rows.filter((r) => JSON.stringify([r.keyLabel, r.v]).toLowerCase().includes(q));
+    // columns: the scalar fields most rows have
+    const freq = {};
+    rows.slice(0, 500).forEach((r) => { if (r.v && typeof r.v === 'object' && !Array.isArray(r.v)) Object.keys(r.v).forEach((k) => freq[k] = (freq[k] || 0) + 1); });
+    const cols = Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 7).map(([k]) => k);
+    const keyHeads = c.flat ? `<th>${esc(c.path[c.path.length - 1] || 'key')}</th><th>key</th>` : `<th>${Array.isArray(getAt(DM.doc, c.path)) ? '#' : 'key'}</th>`;
+    const shown = rows.slice(0, DM.limit);
+    pane.innerHTML = head + bar + `<div class="dm-bar"><select id="dm-coll" style="max-width:100%">${DM.colls.map((x) => `<option value="${esc(x.key)}"${x.key === DM.coll ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
+        <input type="search" id="dm-rowq" placeholder="Filter rows…" value="${esc(DM.rowq)}" style="flex:1;min-width:140px"><button id="dm-add">+ Add</button></div>
+      <div class="dm-tbl"><table><tr>${keyHeads}${cols.map((k) => `<th>${esc(k)}</th>`).join('')}<th></th></tr>
+      ${shown.map((r, i) => `<tr data-i="${i}">${c.flat ? `<td title="${esc(r.keyLabel[0])}">${esc(r.keyLabel[0])}</td><td title="${esc(r.keyLabel[1])}">${esc(r.keyLabel[1])}</td>` : `<td title="${esc(r.keyLabel)}"><b>${esc(r.keyLabel)}</b></td>`}
+        ${cols.map((k) => `<td title="${esc(r.v && typeof r.v === 'object' && r.v[k] !== undefined ? JSON.stringify(r.v[k]) + (typeof r.v[k] === 'number' && r.v[k] > 1e9 && r.v[k] < 4e9 ? ' = ' + new Date(r.v[k] * 1000).toLocaleString() : '') : '')}">${cell(r.v && typeof r.v === 'object' ? r.v[k] : (k === cols[0] ? r.v : undefined))}</td>`).join('')}
+        <td style="white-space:nowrap;width:1%"><div style="display:flex;gap:4px"><button data-a="edit" title="Edit">✎</button><button class="danger" data-a="del" title="Delete">🗑</button></div></td></tr>`).join('') || `<tr><td colspan="${cols.length + 3}" class="empty">No rows.</td></tr>`}</table></div>
+      ${rows.length > shown.length ? `<div class="dm-bar"><span class="dim">${shown.length} of ${rows.length}</span><button id="dm-more">Show more</button></div>` : `<div class="dim" style="font-size:12px;margin-top:6px">${rows.length} row(s)</div>`}`;
+    $('#dm-coll').onchange = (e) => { DM.coll = e.target.value; DM.limit = 200; drawDataPane(); };
+    $('#dm-rowq').oninput = (e) => { DM.rowq = e.target.value; const pos = e.target.selectionStart; drawDataPane(); const i = $('#dm-rowq'); i.focus(); i.setSelectionRange(pos, pos); };
+    if ($('#dm-more')) $('#dm-more').onclick = () => { DM.limit += 500; drawDataPane(); };
+    pane.querySelectorAll('.dm-tbl tr[data-i] [data-a]').forEach((b) => b.onclick = () => {
+      const r = shown[+b.closest('tr').dataset.i];
+      if (b.dataset.a === 'del') return confirmBox(`Delete ${Array.isArray(r.keyLabel) ? r.keyLabel.join(' › ') : r.keyLabel}?`, 'Delete', () => { dataSetAt(r.path, undefined); });
+      dataEditRow(r.path, r.keyLabel, r.v);
+    });
+    $('#dm-add').onclick = () => dataAddRow(c);
+    bindDataPane();
+  }
+  function bindDataPane() {
+    const f = DM.cur;
+    $('#dm-pane').querySelectorAll('[data-v]').forEach((b) => b.onclick = () => {
+      if (b.dataset.v === 'table' && DM.view === 'json' && DM.dirty) { try { DM.doc = JSON.parse(DM.text); DM.colls = dataCollections(DM.doc); } catch (x) { return toast('Fix the JSON first: ' + x.message); } }
+      DM.view = b.dataset.v; drawDataPane();
+    });
+    const save = $('#dm-save');
+    if (save) save.onclick = async () => {
+      let content = DM.text;
+      if (DM.view === 'table' || DM.tableEdited) content = DM.text = JSON.stringify(DM.doc, null, DM.text.length > 1 << 20 ? 0 : 1);
+      try { JSON.parse(content); } catch (x) { return toast('Not valid JSON: ' + x.message); }
+      try { await dmStage(f.path, content); } catch (x) { return toast(x.message); }
+      DM.dirty = false; DM.tableEdited = false; f.staged = 'edit'; toast('Staged — apply when you\'re done', 3000);
+      await loadData(); DM.cur = DM.files.find((x) => x.path === f.path) || f; drawDataList(); drawDataPane();
+    };
+    const del = $('#dm-del');
+    if (del) del.onclick = () => confirmBox(`Delete ${f.path}? (Staged — it goes when you apply. Delos starts that part empty, or from its defaults.)`, 'Stage delete', async () => {
+      await dmStage(f.path, null, { delete: true });
+      DM.dirty = false; await loadData(); DM.cur = DM.files.find((x) => x.path === f.path) || f; drawDataList(); drawDataPane();
+    });
+    const un = $('#dm-unstage');
+    if (un) un.onclick = async () => { await dmStage(f.path, null, { unstage: true }); await loadData(); DM.dirty = false; openDataFile(f.path, true); };
+  }
+  function dataSetAt(path, value) {
+    const parent = getAt(DM.doc, path.slice(0, -1)), k = path[path.length - 1];
+    if (Array.isArray(parent)) { if (value === undefined) parent.splice(k, 1); else parent[k] = value; }
+    else if (value === undefined) delete parent[k]; else parent[k] = value;
+    DM.dirty = true; DM.tableEdited = true; drawDataPane();
+  }
+  function dataEditRow(path, keyLabel, v) {
+    modal(`<h3 style="word-break:break-all">✎ ${esc(Array.isArray(keyLabel) ? keyLabel.join(' › ') : keyLabel)}</h3>
+      <textarea id="t" spellcheck="false" style="width:100%;height:50vh;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;background:#0b0d11;color:#d7dde8;border:1px solid #252c36;border-radius:8px;padding:10px;white-space:pre"></textarea>
+      <div class="err" id="e"></div><div class="row"><button data-close>Cancel</button><button class="primary" id="ok">OK</button></div>`, (b, close) => {
+      b.style.width = 'min(820px, 96vw)'; b.style.maxWidth = '96vw';
+      const t = b.querySelector('#t'); t.value = JSON.stringify(v, null, 2);
+      b.querySelector('#ok').onclick = () => { try { dataSetAt(path, JSON.parse(t.value)); close(); } catch (x) { b.querySelector('#e').textContent = x.message; } };
+    });
+  }
+  function dataAddRow(c) {
+    const base = getAt(DM.doc, c.path), arr = Array.isArray(base);
+    const sample = dataRows()[0];
+    const tmpl = sample && sample.v && typeof sample.v === 'object' && !Array.isArray(sample.v) ? Object.fromEntries(Object.keys(sample.v).map((k) => [k, typeof sample.v[k] === 'number' ? 0 : typeof sample.v[k] === 'boolean' ? false : typeof sample.v[k] === 'string' ? '' : null])) : {};
+    modal(`<h3>+ Add to ${esc(c.path.join(' › ') || 'the file')}</h3>
+      ${arr ? '' : `<label class="dim" style="display:block;margin:6px 0">${c.flat ? esc(c.path[c.path.length - 1] || 'key') + ' <input id="k1" style="width:100%">' : ''}key <input id="k" style="width:100%" autocomplete="off"></label>`}
+      <textarea id="t" spellcheck="false" style="width:100%;height:40vh;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;background:#0b0d11;color:#d7dde8;border:1px solid #252c36;border-radius:8px;padding:10px;white-space:pre"></textarea>
+      <div class="err" id="e"></div><div class="row"><button data-close>Cancel</button><button class="primary" id="ok">Add</button></div>`, (b, close) => {
+      b.style.width = 'min(820px, 96vw)'; b.style.maxWidth = '96vw';
+      const t = b.querySelector('#t'); t.value = JSON.stringify(tmpl, null, 2);
+      b.querySelector('#ok').onclick = () => {
+        let v; try { v = JSON.parse(t.value); } catch (x) { b.querySelector('#e').textContent = x.message; return; }
+        if (arr) { base.push(v); DM.dirty = DM.tableEdited = true; drawDataPane(); return close(); }
+        const k = b.querySelector('#k').value.trim(); if (!k) { b.querySelector('#e').textContent = 'A key is needed'; return; }
+        if (c.flat) {
+          const k1 = b.querySelector('#k1').value.trim(); if (!k1) { b.querySelector('#e').textContent = 'Both keys are needed'; return; }
+          if (!base[k1]) base[k1] = {};
+          if (base[k1][k] !== undefined && !confirm('That key is there already — replace it?')) return;
+          base[k1][k] = v;
+        } else {
+          if (base[k] !== undefined && !confirm('That key is there already — replace it?')) return;
+          base[k] = v;
+        }
+        DM.dirty = DM.tableEdited = true; drawDataPane(); close();
+      };
+    });
+  }
+
   // ---------------------------------------------------------- tabs
-  const TABS = ['overview', 'libraries', 'requests', 'downloads', 'users', 'settings'];
+  const TABS = ['overview', 'libraries', 'requests', 'downloads', 'users', 'settings', 'data'];
   function showTab(t) {
     if (!TABS.includes(t)) t = 'overview';
     document.querySelectorAll('#app [data-tab]').forEach((el) => el.classList.toggle('tab-off', el.dataset.tab !== t));
@@ -2196,6 +2509,7 @@
     try { localStorage.setItem('admTab', t); } catch {}
     if (t === 'requests') loadRequests();
     if (t === 'settings') loadTools();
+    if (t === 'data') loadData();
   }
   document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => showTab(b.dataset.t));
   window.addEventListener('hashchange', () => showTab(location.hash.slice(1)));
@@ -2270,7 +2584,8 @@
     await Promise.all([loadOverview(), loadUsers(), loadUpdate(), loadLibs(), loadDownloads(), loadTorrents(), loadAnn(), loadTLS(), api('admin/settings').then(renderMeta).catch(() => {})]);
     clearInterval(timer);
     let n = 0;
-    timer = setInterval(() => { loadOverview(); loadLibs(); loadTorrents(); if (++n % 3 === 0) { loadUsers(); reqCount(); } if (n % 12 === 0) loadUpdate(); }, 5000);
+    loadTrafficHistory();
+    timer = setInterval(() => { loadOverview(); loadLibs(); loadTorrents(); if (++n % 3 === 0) { loadUsers(); reqCount(); } if (n % 12 === 0) { loadUpdate(); loadTrafficHistory(); } }, 5000);
   }
   boot();
 })();

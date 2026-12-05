@@ -24,6 +24,7 @@ Everything Delos keeps is in the **data folder** (`-data` — by default `~/.cac
 | `libraries.json` | libraries |
 | `progress.json` | everyone's watch positions, track choices and volume boost |
 | `crashes/` | [crash reports](crash-reports.md) from the apps |
+| `traffic_history.json` | [traffic history](dashboard.md#traffic-history) per user, per day |
 | `secret.key` | the key that signs sign-in tokens |
 | `index/`, `covers/` | library scans and artwork (can be rebuilt) |
 | `tls/` | certificates (built-in and Let's Encrypt) |

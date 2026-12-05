@@ -54,6 +54,15 @@ The open streams: user, file, **mode** (`direct`, `copy`, `transcode`, `audio-tr
 
 When a limit is reached, the player says why (e.g. *"The server is busy: 2 of 2 transcodes running — try Direct mode"*).
 
+### Traffic history {#traffic-history}
+
+What the server sent, **per user**, split into **video** (playback, subtitles, previews), **music**, **download** (saving files) and **other** (pictures, the library, the web app). Pick **Today**, **7 days**, **30 days**, **This month**, **Last month** or **13 months** (by month): a bar chart of each day (or month) and a table with each user's total and share. On a phone the split shows under each total.
+
+- It's counted as it's sent (one addition per write), kept in memory and saved once a minute in `traffic_history.json` — 13 months are kept. Days are the server's time.
+- Open-house guests count under the guest account; **—** is what was sent before signing in (the web app itself, the sign-in page).
+- It counts what Delos sends, after compression — not FTP, not what the torrent client uploads. The live **Traffic** card above counts the whole connection, so the two can differ a little.
+- **🗑 Clear history…** starts counting again from now.
+
 ### Recently watched
 
 What people watched lately.

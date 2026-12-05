@@ -19,6 +19,7 @@ func (s *Server) flushAll() {
 	s.clients.flush()
 	s.parties.flush()
 	s.musicStates.flush()
+	s.trafficHist.save()
 }
 
 func (s *Server) flushOnExit() {

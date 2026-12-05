@@ -38,6 +38,10 @@ This part is for **admins** — whoever looks after the Delos server.
 
     Crashes and errors the apps send in, with the backtrace — grouped and counted.
 
+-   :material-database-edit-outline: **[Data](data.md)**
+
+    Every JSON file Delos keeps its data in: browse as a table, edit, download, delete — safely.
+
 -   :material-wrench: **[Updates, data & backups](maintenance.md)**
 
     Self-update, where data lives, backups, moving servers.

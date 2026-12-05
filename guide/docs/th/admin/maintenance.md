@@ -24,6 +24,7 @@
 | `libraries.json` | library |
 | `progress.json` | ตำแหน่งที่ดูค้าง track ที่เลือก และ volume boost ของทุกคน |
 | `crashes/` | [crash report](crash-reports.md) จากแอป |
+| `traffic_history.json` | [traffic history](dashboard.md#traffic-history) ต่อ user ต่อวัน |
 | `secret.key` | key ที่ใช้ sign token การ login |
 | `index/`, `covers/` | ผลการสแกนและภาพ (สร้างใหม่ได้) |
 | `tls/` | ใบรับรอง (ในตัวและ Let's Encrypt) |

@@ -134,6 +134,7 @@ nav:
       - admin/open-house.md
       - admin/snapshots.md
       - admin/crash-reports.md
+      - admin/data.md
       - admin/maintenance.md
   - Reference:
       - reference/index.md
