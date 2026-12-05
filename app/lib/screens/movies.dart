@@ -282,6 +282,15 @@ class _MovieScreenState extends State<MovieScreen> {
                         ),
                       const SizedBox(width: 12),
                       Expanded(child: Text('${it.name}\n${fmtSize(it.size)}', maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Color(0xFF9AA3B2)))),
+                      // several files: each its own menu — e.g. "Identify" just this one when it's a different film
+                      if (g.items.length > 1)
+                        IconButton(
+                          tooltip: 'This file…',
+                          icon: const Icon(Icons.more_vert),
+                          onPressed: () => showItemMenu(context, widget.app, widget.data, title: it.name, items: [it], play: it, oneFile: true, onChanged: () {
+                            if (mounted) setState(() {});
+                          }),
+                        ),
                     ]),
                   ),
                 ),

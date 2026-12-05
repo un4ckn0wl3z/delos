@@ -167,14 +167,19 @@ func (t *TMDB) search(kind, title string, yr int) (int, error) {
 		}
 		return r.Results[0].ID, nil
 	}
-	for _, v := range titleVariants(title) {
-		title = v
-		id, err := try(true)
-		if err == nil && id == 0 && yr > 0 {
-			id, err = try(false)
+	// every form of the title with the year first, then without: "Avengers: Age of Ultron"
+	// 2015 must not fall back to plain "Avengers" without a year (The Avengers, 2012)
+	vs := titleVariants(title)
+	for _, withYear := range []bool{true, false} {
+		if !withYear && yr <= 0 {
+			break
 		}
-		if err != nil || id != 0 {
-			return id, err
+		for _, v := range vs {
+			title = v
+			id, err := try(withYear)
+			if err != nil || id != 0 {
+				return id, err
+			}
 		}
 	}
 	return 0, nil

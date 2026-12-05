@@ -1004,7 +1004,7 @@
         <div class="smkv-files">${items.map((it) => `<div class="smkv-file" data-p="${esc(it.path)}">
           <button class="smkv-play">${it.pos ? '▶ Resume ' + fmtTime(it.pos) : '▶ Play'}</button>
           ${it.pos ? '<button class="smkv-restart" title="Start from the beginning">↺</button>' : ''}
-          <span>${esc(it.name)}<br><small>${fmtSize(it.size)}${it.dir ? ' · ' + esc(it.dir) : ''}</small></span>
+          <span>${esc(it.name)}<br><small>${fmtSize(it.size)}${it.dir ? ' · ' + esc(it.dir) : ''}${items.length > 1 && canEditLib(lib) && lib !== '_legacy' ? ' · <a href="#" class="smkv-fixone" title="This file is a different film: match just this one">✎ Not this film? Match this file…</a>' : ''}</small></span>
           ${BR.me && BR.me.offline ? `<a class="smkv-del smkv-save" href="${esc(new URL('api/download?path=' + encodeURIComponent(it.path), BASE).href)}" title="Save to this computer" download>⬇</a>` : ''}
           ${canDelete(lib) ? '<button class="smkv-del" title="Delete this file from the server">🗑</button>' : ''}</div>`).join('')}</div>
         ${libOf(lib).owner ? `<div class="smkv-dim2" style="margin-top:8px">📦 From ${libOf(lib).owner === BR.me.user ? 'your' : esc(libOf(lib).owner) + "'s"} library “${esc(libOf(lib).name)}”</div>` : ''}
@@ -1026,6 +1026,14 @@
             if (r) r.onclick = () => { close(); playVideo(row.dataset.p, { fromStart: true }); };
             const sv = row.querySelector('.smkv-save');
             if (sv) sv.onclick = (e) => e.stopPropagation();
+            const one = row.querySelector('.smkv-fixone');
+            if (one) one.onclick = (e) => {
+              e.preventDefault(); close();
+              const it = items.find((i) => i.path === row.dataset.p);
+              // its own name, not the film it's grouped under, so the search starts from the right title
+              editDialog({ lib, title: it.name, search: 'movie', query: it.title || it.name, year: it.year, target: { path: it.path }, keys: [it.path],
+                fields: { title: it.title || '', year: it.year || '', genres: '', overview: '', director: '', poster: '', backdrop: '' } });
+            };
             const del = row.querySelector('.smkv-del:not(.smkv-save)');
             if (del) del.onclick = async () => { if (await deleteFiles([row.dataset.p], `“${t}” (${row.querySelector('span').firstChild.textContent})`)) close(); };
           });
@@ -1034,7 +1042,7 @@
           const fix = root.querySelector('.smkv-fix');
           if (fix) fix.onclick = (e) => {
             e.preventDefault(); close();
-            editDialog({ lib, title: t, search: 'movie', query: items[0].title || t, year: items[0].year || m?.year, target: { path: items[0].path }, keys: items.map((i) => i.path),
+            editDialog({ lib, title: t, search: 'movie', query: items[0].title || t, year: items[0].year || m?.year, target: { paths: items.map((i) => i.path) }, keys: items.map((i) => i.path),
               fields: { title: m?.title || items[0].title || '', year: m?.year || items[0].year || '', genres: (m?.genres || []).join(', '), overview: m?.overview || '', director: m?.director || '', poster: m?.poster || '', backdrop: m?.backdrop || '' } });
           };
         });

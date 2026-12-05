@@ -12,7 +12,7 @@ var (
 	sepRe      = regexp.MustCompile(`[._]+`)
 	spaceRe    = regexp.MustCompile(`\s+`)
 	yearRe     = regexp.MustCompile(`\(?\b(19[2-9]\d|20[0-4]\d)\b\)?`)
-	qualityRe  = regexp.MustCompile(`(?i)\b(2160p|1080[pi]|720p|576p|480p|4k|uhd|bluray|blu-ray|bdrip|brrip|bdremux|remux|web-?dl|web-?rip|webrip|hdtv|hdrip|dvdrip|dvd|x264|x265|h ?264|h ?265|hevc|avc|xvid|aac\d?|ac3|eac3|ddp?\d?|dts(-hd)?|truehd|atmos|flac|10bit|8bit|hdr10?|dv|dolby|proper|repack|extended|unrated|remastered|imax|limited|internal|multi|dual|subbed|dubbed|mini ?hd)\b`)
+	qualityRe  = regexp.MustCompile(`(?i)\b(2160p|1080[pi]|720p|576p|480p|4k|uhd|bluray|blu-ray|bdrip|brrip|bdremux|remux|web-?dl|web-?rip|webrip|hdtv|hdrip|dvdrip|dvd|x264|x265|h ?264|h ?265|hevc|avc|xvid|aac\d?|ac3|eac3|ddp?\d?|dts(-hd)?|truehd|atmos|flac|10bit|8bit|hdr10?|dv|dolby|proper|repack|extended|unrated|remastered|imax|limited|internal|multi|dual|subbed|dubbed|mini ?hd|\d{2,3} ?fps)\b`)
 	episodeRes = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)^(.*?)[\s._\-\[(]*s(\d{1,2})[\s._-]*e(\d{1,3})`),
 		regexp.MustCompile(`(?i)^(.*?)[\s._\-\[(]+(\d{1,2})x(\d{2,3})\b`),
@@ -22,7 +22,29 @@ var (
 	moreEpRe  = regexp.MustCompile(`(?i)^(?:[\s._]*-[\s._]*|[\s._]*)(?:s\d{1,2}[\s._-]*)?e(\d{1,3})\b`)
 	looseEpRe = regexp.MustCompile(`(?i)(?:^|[\s._\-\[(])(?:e|ep|episode)[\s._-]*(\d{1,3})\b`)
 	seasonDir = regexp.MustCompile(`(?i)^(?:season|series|s)[\s._-]*(\d{1,2})$`)
+	// what may follow "Title (2015)" as the rest of the title: Latin words only (not a
+	// title in another script, which Thai releases often add), no "by <who made the rip>"
+	subtitleRe = regexp.MustCompile(`^[A-Za-z0-9'&!,.\- ]*[A-Za-z][A-Za-z0-9'&!,.\- ]*$`)
+	byRe       = regexp.MustCompile(`(?i)(^|\s)by\s`)
 )
+
+// subtitleAfterYear: "Avengers (2015) Age of Ultron 48FPS by X" → "Age of Ultron".
+func subtitleAfterYear(rest string) string {
+	if loc := byRe.FindStringIndex(rest); loc != nil {
+		rest = rest[:loc[0]]
+	}
+	rest = trimTitle(rest)
+	if rest == "" {
+		return ""
+	}
+	if loc := qualityRe.FindStringIndex(rest); loc != nil {
+		rest = trimTitle(rest[:loc[0]])
+	}
+	if rest == "" || !subtitleRe.MatchString(rest) || len(strings.Fields(rest)) > 8 {
+		return ""
+	}
+	return rest
+}
 
 // cleanName turns "[Group] Some.Movie_Name (2006) [1080p].mkv" into "Some Movie Name (2006)".
 func cleanName(name string) string {
@@ -61,6 +83,12 @@ func parseMovie(file, parent string) (string, int) {
 		for i := len(locs) - 1; i >= 0; i-- {
 			if t := cutQuality(n[:locs[i][0]]); t != "" {
 				y, _ := strconv.Atoi(n[locs[i][2]:locs[i][3]])
+				// "(2015)" in the middle: what follows can be the rest of the title
+				if m := n[locs[i][0]:locs[i][1]]; strings.HasPrefix(m, "(") && strings.HasSuffix(m, ")") {
+					if sub := subtitleAfterYear(n[locs[i][1]:]); sub != "" {
+						t += ": " + sub
+					}
+				}
 				return t, y
 			}
 		}

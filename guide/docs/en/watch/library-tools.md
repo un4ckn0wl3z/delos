@@ -33,6 +33,8 @@ On an album, **✎ Edit album** fixes the album name, album artist, year, genres
 
 Files of the same film (e.g. a 1080p and a 4K copy) are grouped as **versions** on one page. After a download, other copies of the same title are listed as **⚠ Also in the library**.
 
+If a file landed there by mistake — a different film matched to the same TMDB title, like *Avengers (2015) Age of Ultron* under *The Avengers* — fix just that file: on the web, **✎ Not this film? Match this file…** under it; in the app, its **⋮ → Identify…**. It moves to its own page. **✎ Edit / fix match…** at the bottom of the page changes every version at once.
+
 ## Your own libraries
 
 If you may add downloads, you can make **personal libraries** under **⬇ Downloads → My libraries** — see [Downloads](../admin/downloads.md#personal-libraries). There you can:

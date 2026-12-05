@@ -18,6 +18,14 @@ func TestParseMovie(t *testing.T) {
 		{"movie.mkv", "Inception (2010)", "Inception", 2010},
 		{"Parasite.1080p.WEB-DL.mkv", "", "Parasite", 0},
 		{"1917.2019.1080p.mkv", "", "1917", 2019},
+		{"Avengers (2015) Age of Ultron_48FPS by Noctis.IX.mkv", "", "Avengers: Age of Ultron", 2015},
+		{"The Avengers (2012)_48FPS by Noctis.IX.mkv", "", "The Avengers", 2012},
+		{"movie.mkv", "Children of Men (2006) พลิกวิกฤต", "Children of Men", 2006},
+		{"Dune (2021) Part One 2160p.mkv", "", "Dune: Part One", 2021},
+		{"Heat (1995) [1080p] x265.mkv", "", "Heat", 1995},
+		{"Heat (1995) by SomeGroup.mkv", "", "Heat", 1995},
+		{"Alien (1979) Directors Cut 1080p BluRay.mkv", "", "Alien: Directors Cut", 1979},
+		{"Movie (2019) - Extended Cut.mkv", "", "Movie", 2019},
 	}
 	for _, c := range cases {
 		title, year := parseMovie(c.file, c.parent)

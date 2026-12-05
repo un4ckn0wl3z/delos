@@ -304,10 +304,12 @@ func (s *Server) handleAdminBrowse(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"path": p, "parent": filepath.Dir(p), "dirs": dirs, "drives": drives()})
 }
 
-// POST /api/admin/match {"lib","path"|"show","tmdbId"} — fix a wrong / missing TMDB match (0 = automatic)
+// POST /api/admin/match {"lib","path"|"paths"|"show","tmdbId"} — fix a wrong / missing TMDB match (0 = automatic);
+// "paths": every file of a film at once
 func (s *Server) handleAdminMatch(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Lib, Path, Show string
+		Paths           []string
 		TMDBID          int `json:"tmdbId"`
 	}
 	if !decodeJSON(w, r, &b) {
@@ -322,17 +324,29 @@ func (s *Server) handleAdminMatch(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 403, "you are not allowed to edit metadata here")
 		return
 	}
-	key := b.Path
+	if b.Path != "" {
+		b.Paths = append(b.Paths, b.Path)
+	}
 	if b.Show != "" && lib.Type != LibMusic { // a series, in any video library
-		key = "show:" + b.Show
+		s.index.SetManual(lib.ID, "show:"+b.Show, b.TMDBID)
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
 	} else if lib.Type == LibTV {
 		httpErr(w, 400, "show is required for tv libraries")
 		return
-	} else if lib.Type != LibMovies || b.Path == "" {
+	} else if lib.Type != LibMovies || len(b.Paths) == 0 || len(b.Paths) > 500 {
 		httpErr(w, 400, "matching is only for movie and tv libraries")
 		return
 	}
-	s.index.SetManual(lib.ID, key, b.TMDBID)
+	for _, p := range b.Paths {
+		if !strings.HasPrefix(p, lib.ID+"/") {
+			httpErr(w, 400, "a file isn't in this library")
+			return
+		}
+	}
+	for _, p := range b.Paths {
+		s.index.SetManual(lib.ID, p, b.TMDBID)
+	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

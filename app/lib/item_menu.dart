@@ -23,9 +23,10 @@ Future<void> showItemMenu(
   Item? play,
   String? showKey,
   VoidCallback? onChanged,
+  bool oneFile = false, // just this file, not every version of its film
 }) async {
   final type = d.info.type;
-  if (type == 'movies' && items.length == 1 && items.first.movieId != 0) {
+  if (type == 'movies' && items.length == 1 && items.first.movieId != 0 && !oneFile) {
     // a single version from Home → cover every version of that movie
     items = d.items.where((i) => i.movieId == items.first.movieId).toList();
   }
@@ -242,8 +243,9 @@ Future<void> showItemMenu(
         builder: (_) => IdentifyScreen(
           app: app,
           lib: d.info,
-          query: m?.title ?? (items.first.title.isNotEmpty ? items.first.title : items.first.name),
-          year: m?.year ?? items.first.year,
+          // a film: start from the file's own name (the film it's matched to may be the wrong one)
+          query: !series && items.first.title.isNotEmpty ? items.first.title : m?.title ?? (items.first.title.isNotEmpty ? items.first.title : items.first.name),
+          year: !series && items.first.year > 0 ? items.first.year : m?.year ?? items.first.year,
           paths: !series && type == 'movies' ? items.map((i) => i.path).toList() : const [],
           show: series ? showKey : null,
         ),
