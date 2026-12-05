@@ -38,7 +38,7 @@ class Api {
   }
 
   Future<dynamic> _req(String method, String path,
-      {Map<String, String>? q, Object? body, bool retried = false}) async {
+      {Map<String, String>? q, Object? body, bool retried = false, Duration timeout = const Duration(seconds: 45)}) async {
     final uri = _u(path, q);
     final token = settings.token;
     final headers = <String, String>{
@@ -55,7 +55,7 @@ class Api {
         'PUT' => _client.put(uri, headers: headers, body: jsonEncode(body)),
         _ => _client.post(uri, headers: headers, body: jsonEncode(body)),
       };
-      r = await f.timeout(const Duration(seconds: 45));
+      r = await f.timeout(timeout);
     } on TimeoutException {
       throw ApiException(0, 'Server did not respond (timeout)');
     } on SocketException catch (e) {
@@ -91,11 +91,23 @@ class Api {
     settings.token = (res as Map)['token'] as String;
   }
 
+  /// When the token was last confirmed good, and which token that was.
+  DateTime _sessionOk = DateTime.fromMillisecondsSinceEpoch(0);
+  String? _sessionToken;
+
   /// Makes sure the token is valid (re-logs in if needed). Call before handing URLs to the player.
-  Future<void> ensureSession() => _req('GET', 'me');
+  /// A check that passed in the last few minutes counts: every song change used to ask /me,
+  /// and one slow answer held the next song back for 45 s. Tokens live for 30 days.
+  Future<void> ensureSession() async {
+    final token = settings.token;
+    if (token != null && token == _sessionToken && DateTime.now().difference(_sessionOk) < const Duration(minutes: 5)) return;
+    await _req('GET', 'me', timeout: const Duration(seconds: 12));
+    _sessionOk = DateTime.now();
+    _sessionToken = settings.token; // login() may have swapped it
+  }
 
   /// For the emulator test (autotest.dart): the next [ensureSession] really asks the server.
-  void resetSessionCheck() {}
+  void resetSessionCheck() => _sessionToken = null;
 
   /// {"user","admin","version"} — version is missing on servers older than 1.2.
   Future<Map<String, dynamic>> me() async => Map<String, dynamic>.from(await _req('GET', 'me') as Map);

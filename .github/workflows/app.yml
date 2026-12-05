@@ -59,6 +59,9 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/**/gradle-wrapper.properties', 'app/pubspec.lock') }}
           restore-keys: gradle-${{ runner.os }}-
+      - name: Unit tests (session check before each song)
+        working-directory: app
+        run: flutter test test/api_session_test.dart
       - name: Build APK
         working-directory: app
         run: |
