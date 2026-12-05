@@ -161,7 +161,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
         if (mounted) setState(() {});
       }),
       _player.stream.error.listen((e) {
-        if (mounted && e.isNotEmpty) _toast('Playback error: $e');
+        if (mounted && e.isNotEmpty && !isBoostProbeError(e)) _toast('Playback error: $e');
       }),
       _player.stream.track.listen((_) => _adoptMpvSub()),
       _player.stream.tracks.listen((_) => _adoptMpvSub()),

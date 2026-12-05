@@ -285,7 +285,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
         }
       }),
       _player.stream.error.listen((e) async {
-        if (!mounted || e.isEmpty) return;
+        if (!mounted || e.isEmpty || isBoostProbeError(e)) return; // boost.dart says itself when it can't
         // a stream limit (busy server / too many videos at once)? show the server's reason
         var msg = 'Playback error: $e';
         try {

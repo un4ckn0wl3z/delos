@@ -41,6 +41,20 @@ Future<void> clearBoost(Player player) async {
   if ((await _get(p, 'af')).isNotEmpty) await _set(p, 'af', '');
 }
 
+/// mpv's complaint when a filter it was given can't start (it keeps the old one and plays on).
+/// While a boost is being tried that is expected, so players don't show it as a playback error.
+bool isBoostProbeError(String e) => e.toLowerCase().contains('audio filter');
+
+// which of the filter chains below this device's libmpv can run (found once, then reused, so the
+// failing ones aren't tried — and their errors not raised — on every film)
+int? _working;
+
+String _chain(int i, String g) => [
+      'lavfi=[volume=$g,alimiter=limit=0.95:level=0]', // a limiter, no auto-levelling (ffmpeg ≥ 4.4)
+      'lavfi=[volume=$g,alimiter=limit=0.95]', // older ffmpeg: no level option (and no auto-levelling)
+      'lavfi=[volume=$g]', // no alimiter in this build: plain gain
+    ][i];
+
 /// Sets the boost once the file's sound is playing. Tries the filter with a limiter first, then
 /// without one (a libmpv whose ffmpeg lacks it), then mpv's own volume-gain. Returns false when
 /// nothing took.
@@ -57,13 +71,10 @@ Future<bool> applyBoost(Player player, double gain) async {
     await Future<void>.delayed(const Duration(milliseconds: 250));
   }
   final g = gain.toStringAsFixed(2);
-  for (final af in [
-    'lavfi=[volume=$g,alimiter=limit=0.95:level=disabled]',
-    'lavfi=[volume=$g,alimiter=limit=0.95]',
-    'lavfi=[volume=$g]',
-  ]) {
-    await _set(p, 'af', af);
+  for (final i in [if (_working != null) _working!, for (var j = 0; j < 3; j++) if (j != _working) j]) {
+    await _set(p, 'af', _chain(i, g));
     if ((await _get(p, 'af')).contains('volume=$g')) {
+      _working = i;
       await _set(p, 'volume-gain', '0');
       return true;
     }
