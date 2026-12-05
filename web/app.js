@@ -3379,13 +3379,16 @@
           .sort((a, b) => a.r - b.r || (b.text - a.text) || (a.forced - b.forced));
         if (ranked.length) sub = ranked[0].i;
       }
-      return { audio, sub };
+      // volume boost: this film's, from the server (any device) or this browser
+      const local = lsGet('tracks:' + path, null);
+      const gain = server && server.gain ? server.gain : local && local.gain ? local.gain : 1;
+      return { audio, sub, gain };
     }
 
     function saveTracks() {
       if (!S.file) return;
-      lsSet('tracks:' + S.file.path, { audio: S.audio, sub: S.sub ? S.sub.idx : null });
-      pushProgress({ path: S.file.path, audio: S.audio, sub: S.sub ? S.sub.idx : -1 });
+      lsSet('tracks:' + S.file.path, { audio: S.audio, sub: S.sub ? S.sub.idx : null, ...(S.gain > 1 ? { gain: S.gain } : {}) });
+      pushProgress({ path: S.file.path, audio: S.audio, sub: S.sub ? S.sub.idx : -1, gain: S.gain || 1 });
     }
 
     // ------------------------------------------------------------ open file
@@ -3417,6 +3420,7 @@
       const v = info.video;
       const pick = pickTracks(info, f.path, server);
       S.audio = pick.audio;
+      boostSet(pick.gain);
       S.sub = pick.sub != null ? { idx: pick.sub, text: info.subs[pick.sub].text, pic: picKind(info.subs[pick.sub]), ass: isAss(info.subs[pick.sub]) } : null;
       syncPgs();
 
@@ -3502,7 +3506,7 @@
           wp = new m.WasmPlayer(canvas, BASE);
           bindMedia(wp);
           enhEngine();
-          wp.volume = video.volume; wp.muted = video.muted;
+          wp.volume = video.volume; wp.muted = video.muted; wp.boost = S.gain || 1;
         }
         stopServerStream();
         media = wp;
@@ -3707,7 +3711,50 @@
 
     const vol = $('#smkv-vol');
     const setVolume = (v) => { video.volume = v; if (wp) wp.volume = v; vol.value = String(v); lsSet('volume', v); };
-    const setMuted = (m) => { video.muted = m; if (wp) wp.muted = m; $('#smkv-mute').textContent = m ? '🔇' : '🔊'; };
+    const setMuted = (m) => { video.muted = m; if (wp) wp.muted = m; muteIcon(); };
+    const muteIcon = () => { $('#smkv-mute').textContent = video.muted ? '🔇' : S.gain > 1 ? '🔊⁺' : '🔊'; };
+
+    // a limiter: only peaks near full scale are squeezed; off (ratio 1) when there's no boost
+    function limiter(c, on) {
+      c.threshold.value = -2; c.knee.value = 2; c.ratio.value = on ? 20 : 1;
+      c.attack.value = 0.002; c.release.value = 0.15;
+    }
+    // 🔊 boost: some films are mixed too quietly. Up to ×3, then a limiter so loud scenes don't distort.
+    // The in-browser engine has its own gain (player-wasm.mjs); a <video> goes through Web Audio, set
+    // up the first time a boost is wanted (after that its sound always goes through it — at ×1 unchanged).
+    const BOOST = { ac: null, gain: null, lim: null };
+    const BOOSTS = [1, 1.5, 2, 2.5, 3];
+    const boostSel = $('#smkv-boost');
+    function boostGraph() {
+      if (BOOST.ac) return true;
+      try {
+        const ac = new AudioContext({ latencyHint: 'playback' });
+        const src = ac.createMediaElementSource(video);
+        const gain = ac.createGain(), lim = ac.createDynamicsCompressor();
+        src.connect(gain); gain.connect(lim); lim.connect(ac.destination);
+        Object.assign(BOOST, { ac, gain, lim });
+        return true;
+      } catch (e) { console.warn('boost:', e); return false; }
+    }
+    function boostApply() {
+      const g = S.gain || 1;
+      if (wp) wp.boost = g;
+      if (g > 1 && !boostGraph()) return;
+      if (!BOOST.ac) return;
+      BOOST.gain.gain.value = g;
+      limiter(BOOST.lim, g > 1);
+      if (BOOST.ac.state !== 'running') BOOST.ac.resume().catch(() => {});
+    }
+    function boostSet(g) {
+      g = BOOSTS.includes(+g) ? +g : 1;
+      S.gain = g;
+      boostSel.value = String(g);
+      boostApply(); muteIcon();
+    }
+    boostSel.onchange = () => { boostSet(+boostSel.value); saveTracks(); };
+    // a sound graph made before the first click may start paused: any touch / key / play wakes it
+    for (const ev of ['pointerdown', 'keydown']) document.addEventListener(ev, () => { if (BOOST.ac && BOOST.ac.state === 'suspended') BOOST.ac.resume().catch(() => {}); }, true);
+    video.addEventListener('play', () => { if (BOOST.ac && BOOST.ac.state === 'suspended') BOOST.ac.resume().catch(() => {}); });
     video.volume = lsGet('volume', 1);
     vol.value = String(video.volume);
     vol.addEventListener('input', () => { setVolume(+vol.value); setMuted(false); });
@@ -3866,6 +3913,7 @@
         ArrowUp: () => setVolume(Math.min(1, video.volume + 0.05)),
         ArrowDown: () => setVolume(Math.max(0, video.volume - 0.05)),
         f: toggleFs, m: () => $('#smkv-mute').click(),
+        b: () => { boostSet(BOOSTS[(BOOSTS.indexOf(S.gain || 1) + 1) % BOOSTS.length]); saveTracks(); toast(S.gain > 1 ? `🔊 Boost ×${S.gain}` : 'Boost off', 1200); },
         w: () => { fillSet(!FILL.on); toast(FILL.on ? 'Fill screen (crop)' : 'Whole picture', 1200); },
         z: () => $('#smkv-sd-minus').click(), x: () => $('#smkv-sd-plus').click(),
         '[': () => { $('#smkv-ss-minus').click(); toast('Subtitle size ' + S.subSize + '%', 1000); },
@@ -5314,6 +5362,9 @@
     <div id="smkv-meta"></div>
     <div class="smkv-opts">
       <label>Audio <select id="smkv-audio"><option>—</option></select></label>
+      <label title="Louder than 100% for films mixed too quietly — a limiter keeps loud scenes from distorting. Remembered for this film (b)">Boost <select id="smkv-boost">
+        <option value="1">Off</option><option value="1.5">×1.5</option><option value="2">×2</option><option value="2.5">×2.5</option><option value="3">×3</option>
+      </select></label>
       <label>Subtitles <select id="smkv-sub"><option value="">Off</option></select></label>
       <label>Sub delay <span class="smkv-group"><button id="smkv-sd-minus" title="z">−</button><span id="smkv-sd">0.0s</span><button id="smkv-sd-plus" title="x">+</button></span></label>
       <label>Sub size <span class="smkv-group"><button id="smkv-ss-minus" title="Smaller subtitles">−</button><span id="smkv-ss" title="Double-click to reset">100%</span><button id="smkv-ss-plus" title="Bigger subtitles">+</button></span></label>
@@ -5340,7 +5391,7 @@
       <button class="smkv-btn2" id="smkv-picreset">Reset</button>
       <span class="smkv-dim2" id="smkv-picnote"></span>
     </div>
-    <div class="smkv-keys">Keys: space play · ←/→ ±10s · j/l ±30s · a audio · c subs · z/x sub delay · [/] sub size · {/} sub position · f fullscreen · w fill screen · m mute · Esc back</div>
+    <div class="smkv-keys">Keys: space play · ←/→ ±10s · j/l ±30s · a audio · c subs · z/x sub delay · [/] sub size · {/} sub position · f fullscreen · w fill screen · m mute · b boost · Esc back</div>
   </section>
 </div>
 <div id="smkv-abar">

@@ -88,6 +88,9 @@ export class WasmPlayer extends EventTarget {
   set volume(v) { this._volume = Math.max(0, Math.min(1, v)); this._applyGain(); }
   get muted() { return this._muted; }
   set muted(v) { this._muted = !!v; this._applyGain(); }
+  // volume boost for quiet films (×1 … ×3); a limiter keeps the peaks from distorting
+  get boost() { return this._boost || 1; }
+  set boost(v) { this._boost = Math.max(1, Math.min(3, +v || 1)); this._applyGain(); }
   get error() { return this._error ? { message: this._error } : null; }
 
   _emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -189,10 +192,18 @@ export class WasmPlayer extends EventTarget {
     if (this._ac) return;
     this._ac = new AudioContext({ latencyHint: 'playback' });
     this._gain = this._ac.createGain();
-    this._gain.connect(this._ac.destination);
+    this._lim = this._ac.createDynamicsCompressor();
+    this._gain.connect(this._lim);
+    this._lim.connect(this._ac.destination);
     this._applyGain();
   }
-  _applyGain() { if (this._gain) this._gain.gain.value = this._muted ? 0 : this._volume; }
+  _applyGain() {
+    if (!this._gain) return;
+    const b = this.boost;
+    this._gain.gain.value = this._muted ? 0 : this._volume * b;
+    const c = this._lim; // a limiter while boosted; ratio 1 = untouched
+    c.threshold.value = -2; c.knee.value = 2; c.ratio.value = b > 1 ? 20 : 1; c.attack.value = 0.002; c.release.value = 0.15;
+  }
 
   async _restart(t) {
     const gen = ++this._gen;

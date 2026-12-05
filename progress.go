@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ type Progress struct {
 	Duration float64 `json:"duration,omitempty"`
 	Audio    *int    `json:"audio,omitempty"` // audio-relative index (0:a:N)
 	Sub      *int    `json:"sub,omitempty"`   // subtitle-relative index, -1 = off
+	Gain     float64 `json:"gain,omitempty"`  // volume boost for this file (×1.5 … ×3); 0 = none
 	Updated  int64   `json:"updated"`
 }
 
@@ -187,6 +189,7 @@ type progressUpdate struct {
 	Duration float64  `json:"duration"`
 	Audio    *int     `json:"audio"`
 	Sub      *int     `json:"sub"`
+	Gain     *float64 `json:"gain"`
 	Done     bool     `json:"done"`
 }
 
@@ -217,14 +220,28 @@ func (ps *ProgressStore) Update(user string, u progressUpdate) {
 	if u.Sub != nil {
 		p.Sub = u.Sub
 	}
+	if u.Gain != nil {
+		p.Gain = clampGain(*u.Gain)
+	}
 	p.Updated = time.Now().Unix()
 	m[u.Path] = p
 	ps.dirty = true
 }
 
+// clampGain: a volume boost of ×1 … ×3 (stored as 0 when there's none)
+func clampGain(g float64) float64 {
+	if !(g > 1.01) { // also NaN
+		return 0
+	}
+	if g > 3 {
+		return 3
+	}
+	return math.Round(g*100) / 100
+}
+
 // GET  /api/progress            → {"items": {path: Progress}}
 // GET  /api/progress?path=...   → Progress or {}
-// POST /api/progress            {"path","pos","duration","audio","sub","done"}
+// POST /api/progress            {"path","pos","duration","audio","sub","gain","done"}
 func (s *Server) handleProgressGet(w http.ResponseWriter, r *http.Request) {
 	if p := r.URL.Query().Get("path"); p != "" {
 		if pr := s.progress.Get(userOf(r), p); pr != nil {
