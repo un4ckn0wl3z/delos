@@ -45,6 +45,7 @@ POST /api/watched        {"paths":[…],"on":true|false}   ✓ on / off (up to 5
 POST /api/watched/clear  {}                               every ✓ off → {"ok","cleared"}
 POST /api/crash          {"kind":"native|java|anr|dart","time","version","platform","device","os","title","text","traceGz"}   a crash report (traceGz: base64 gzip of the tombstone or ANR dump)
 POST /api/guest/now     {"id","activity"|null}   open-house guests only: what this browser plays (memory only, for Watching now)
+GET  /api/admin/remote/devices   every user's open apps / pages, with what they play · POST /api/admin/remote/{user}/{id}/cmd {cmd,…} (as /api/remote, plus "toast" {message})
 GET  /api/admin/traffic/history?from=&to=   {"days": {day: {user: {video,music,download,other}}}, "since", "today"} · DELETE clears it
 GET  /api/admin/data                         the data files (+ what's staged) · GET /api/admin/data/file?path=[&staged=1][&download=1]
 POST /api/admin/data/stage {"path","content"|"delete":true|"unstage":true} · POST /api/admin/data/discard · POST /api/admin/data/apply (snapshot, restart)

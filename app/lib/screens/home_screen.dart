@@ -167,7 +167,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 0 = Videos, 1 = Music, 2 = Chat, 3 = Downloads, 4 = Offline — separate sides with their own menus
   static int section = 0;
   int _lastMedia = 0;
-  StreamSubscription? _incoming, _announce, _partyNotes, _remoteNotes, _requests;
+  StreamSubscription? _incoming, _announce, _partyNotes, _remoteNotes, _adminNotes, _requests;
 
   /// A party opens a video: find it in the libraries and play it at the party's spot.
   Future<void> _partyOpenVideo(String path, double pos, bool playing) async {
@@ -263,7 +263,14 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
     };
     _remoteNotes = app.remote!.notices.stream.listen((m) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m), duration: const Duration(seconds: 2)));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m), duration: Duration(seconds: m.startsWith('🛡') ? 4 : 2)));
+    });
+    // a message an admin sent to this screen: long enough to read, ✕ to close
+    _adminNotes = app.remote!.adminMessages.stream.listen((m) {
+      if (!mounted) return;
+      final ms = ScaffoldMessenger.of(context);
+      ms.hideCurrentSnackBar();
+      ms.showSnackBar(SnackBar(content: Text(m), showCloseIcon: true, duration: Duration(milliseconds: (6000 + m.length * 60).clamp(6000, 20000))));
     });
     NowPlaying.onParty = (ctx) => openPartyUi(ctx, app);
     _incoming = app.social!.incoming.stream.listen((e) {
@@ -332,6 +339,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _announce?.cancel();
     _partyNotes?.cancel();
     _remoteNotes?.cancel();
+    _adminNotes?.cancel();
     app.remote?.dispose();
     NowPlaying.onParty = null;
     app.party?.dispose();

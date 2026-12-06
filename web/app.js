@@ -151,6 +151,10 @@
     let toastTimer = 0;
     function toast(msg, ms = 3000, action) {
       const t = $('#smkv-toast');
+      // in full screen only what's inside the full-screen element shows: go in there
+      const fs = document.fullscreenElement;
+      if (fs && !fs.contains(t)) { fs.appendChild(t); t.style.zIndex = '2147483647'; }
+      else if (!fs && t.parentNode !== document.body) { document.body.appendChild(t); t.style.zIndex = ''; }
       t.innerHTML = esc(msg) + (action ? ` <button>${esc(action.label)}</button>` : '');
       if (action) t.querySelector('button').onclick = () => { action.fn(); t.classList.remove('show'); };
       t.classList.add('show');
@@ -2613,6 +2617,8 @@
       return null;
     }
     async function heartbeat(force) {
+      // the in-browser engine isn't the <video> the remote listens to: tell it here too (admin's Players, remotes)
+      if (force && !guest()) try { remoteChanged(); } catch (_) { /* not started yet */ }
       const a = myActivity(), key = a ? a.kind + a.path + a.title + a.playing : '';
       discordSend(a);
       if (!force && key === SO.lastAct && heartbeat.at && Date.now() - heartbeat.at < 30000) return;
@@ -5352,8 +5358,19 @@
     ['play', 'pause', 'seeked', 'loadeddata', 'volumechange'].forEach((ev) => { video.addEventListener(ev, remoteChanged); A.el.addEventListener(ev, remoteChanged); });
     setInterval(() => remoteHello(true), 30000);
     window.addEventListener('pagehide', () => { try { navigator.sendBeacon && navigator.sendBeacon(new URL('api/remote/bye', BASE), new Blob([JSON.stringify({ id: RM.id })], { type: 'application/json' })); } catch (_) { /* gone */ } });
+    // what an admin's command looks like on this screen (they always show: nothing happens unexplained)
+    const ADMIN_SAYS = { toggle: '⏯ Play / pause', play: '▶ Played', pause: '⏸ Paused', seek: '⏩ Moved', seekBy: '⏩ Moved', stop: '⏹ Stopped',
+      next: '⏭ Next', previous: '⏮ Previous', volume: '🔉 Volume set', fullscreen: '⛶ Full screen', audio: '🎧 Audio changed', subs: '💬 Subtitles changed',
+      subDelay: '💬 Subtitle timing changed', nextEp: '⏭ Next episode', home: '🏠 Closed the player', open: '▶ Opened' };
     async function remoteCmd(c) {
       const vid = !!S.file;
+      if (c.admin) {
+        if (c.cmd === 'toast') {
+          const m = String(c.message || '');
+          return toast(`📣 ${c.admin}: ${m}`, Math.min(20000, 6000 + m.length * 60));
+        }
+        toast(`🛡 ${ADMIN_SAYS[c.cmd] || c.cmd} by ${c.admin} (admin)${c.cmd === 'volume' ? ' — ' + (+c.volume || 0) + '%' : ''}`, 4000);
+      }
       switch (c.cmd) {
         case 'open': {
           const lib = String(c.path || '').split('/')[0];
@@ -5366,7 +5383,7 @@
             if (A.cur && !A.el.paused) A.el.pause();
             await playVideo(c.path, c.pos != null ? { start: +c.pos } : {});
           }
-          toast(`📱 ${c.from || 'Remote'}: playing here`, 2500);
+          if (!c.admin) toast(`📱 ${c.from || 'Remote'}: playing here`, 2500);
           break;
         }
         case 'toggle': vid ? togglePlay() : aToggle(); break;

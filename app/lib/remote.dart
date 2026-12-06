@@ -150,9 +150,28 @@ class RemoteController extends ChangeNotifier {
   /// "📱 Pixel: playing here" etc. for the UI.
   final notices = StreamController<String>.broadcast();
 
+  // what an admin's command looks like here (it always shows: nothing happens unexplained)
+  static const _adminSays = {
+    'toggle': '⏯ Play / pause', 'play': '▶ Played', 'pause': '⏸ Paused', 'seek': '⏩ Moved', 'seekBy': '⏩ Moved', 'stop': '⏹ Stopped',
+    'next': '⏭ Next', 'previous': '⏮ Previous', 'volume': '🔉 Volume set', 'fullscreen': '⛶ Full screen', 'audio': '🎧 Audio changed',
+    'subs': '💬 Subtitles changed', 'subDelay': '💬 Subtitle timing changed', 'nextEp': '⏭ Next episode', 'home': '🏠 Closed the player',
+    'open': '▶ Opened',
+  };
+
+  /// Messages from an admin ("📣 admin: …"): shown longer than the other notices.
+  final adminMessages = StreamController<String>.broadcast();
+
   Future<void> _run(Map c) async {
     final cmd = '${c['cmd']}';
     final v = party.video;
+    final admin = c['admin'] is String ? c['admin'] as String : null;
+    if (admin != null && !_disposed) {
+      if (cmd == 'toast') {
+        adminMessages.add('📣 $admin: ${c['message'] ?? ''}');
+        return;
+      }
+      notices.add('🛡 ${_adminSays[cmd] ?? cmd} by $admin (admin)${cmd == 'volume' ? ' — ${c['volume']}%' : ''}');
+    }
     switch (cmd) {
       case 'open':
         final path = '${c['path'] ?? ''}';
@@ -175,7 +194,7 @@ class RemoteController extends ChangeNotifier {
           audio.pause();
           await party.openVideo?.call(path, pos < 0 ? (it.pos > 0 ? it.pos : 0) : pos, true);
         }
-        if (!_disposed) notices.add('📱 ${c['from'] ?? 'Remote'}: playing here');
+        if (!_disposed && admin == null) notices.add('📱 ${c['from'] ?? 'Remote'}: playing here');
       case 'toggle':
         if (v != null) {
           await v.partyPlay(!v.playing);

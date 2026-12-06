@@ -40,6 +40,15 @@ Post a message to users — see [Settings → Announcements](settings.md#announc
 
 Everyone with a player open: who, what (🎬 / 🎵), position, ▶ playing or ⏸ paused, and which app. [Open-house](open-house.md#seeing-what-guests-watch) guests are here too, one row per browser (*🎪 guest 1 · address · browser*).
 
+### 🕹 Players {#players}
+
+Every app and web page that's signed in and open right now, whoever it belongs to — what it's playing, where, ▶ / ⏸ and its volume — and you can drive it like a [remote](../apps/remote.md):
+
+- **⏸ / ▶**, **⏪ 10 s**, **⏩ 30 s**, **🔉** (quieter), **⏹** stop, **💬** send a message to that screen.
+- **⋯** for the rest: go to a time, set the volume, change the audio track or subtitles, next episode, full screen, close the player — and a message.
+
+Whatever you do shows on their screen with your name (*“⏸ Paused by admin”*), so nothing happens unexplained; a message shows as *📣 admin: …* for a few seconds (on the apps with ✕ to close). A row that's greyed out hasn't been heard from for a while — the page was probably closed. Open-house guests aren't listed (they aren't signed in). It costs nothing extra: the apps and pages already tell the server what they're playing, and the commands go the way chat does.
+
 ### Connections
 
 The open streams: user, file, **mode** (`direct`, `copy`, `transcode`, `audio-transcode`, `download`…), **Speed** of that connection right now (hover for the data sent), client and how long ago it started.

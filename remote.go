@@ -10,6 +10,7 @@ package main
 //   remote-devices {}                      the device list changed
 
 import (
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -39,6 +40,8 @@ func (s *Server) remoteRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/remote/bye", s.auth(s.handleRemoteBye))
 	mux.HandleFunc("GET /api/remote/devices", s.auth(s.handleRemoteDevices))
 	mux.HandleFunc("POST /api/remote/devices/{id}/cmd", s.auth(s.handleRemoteCmd))
+	mux.HandleFunc("GET /api/admin/remote/devices", s.adminOnly(s.handleAdminRemoteDevices))
+	mux.HandleFunc("POST /api/admin/remote/{user}/{id}/cmd", s.adminOnly(s.handleAdminRemoteCmd))
 }
 
 // POST /api/remote/hello {id, name, platform, kind, state?}
@@ -153,6 +156,86 @@ func (s *Server) handleRemoteCmd(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	b["to"] = id
+	delete(b, "admin") // only the admin route says a command is an admin's
 	s.chat.send(me, "remote-cmd", b)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// ---------------------------------------------------------------- admins
+
+// An admin sees every signed-in user's open players and can drive them like their own
+// remote, and send a message to the screen. The device always says it was an admin
+// ("⏸ Paused by <admin>"). Nothing new runs for this: the devices already say hello
+// (every 30 s and on each change) and take commands through the event stream.
+
+type adminDevice struct {
+	User string `json:"user"`
+	RemoteDevice
+}
+
+// GET /api/admin/remote/devices — every online device of every user
+func (s *Server) handleAdminRemoteDevices(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().Unix()
+	out := []adminDevice{}
+	s.remotes.mu.Lock()
+	for u, m := range s.remotes.by {
+		for id, d := range m {
+			if now-d.Seen > remoteAlive {
+				delete(m, id)
+				continue
+			}
+			out = append(out, adminDevice{User: u, RemoteDevice: *d})
+		}
+	}
+	s.remotes.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		pi, pj := out[i].State != nil && out[i].State["path"] != nil, out[j].State != nil && out[j].State["path"] != nil
+		if pi != pj {
+			return pi // the ones playing something first
+		}
+		if out[i].User != out[j].User {
+			return out[i].User < out[j].User
+		}
+		return out[i].Name < out[j].Name
+	})
+	writeJSON(w, 200, map[string]any{"devices": out})
+}
+
+// POST /api/admin/remote/{user}/{id}/cmd {cmd, …} — as the user's own remote, plus "toast" {message}
+func (s *Server) handleAdminRemoteCmd(w http.ResponseWriter, r *http.Request) {
+	var b map[string]any
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	cmd, _ := b["cmd"].(string)
+	if !remoteCmds[cmd] && cmd != "toast" {
+		httpErr(w, 400, "unknown command")
+		return
+	}
+	user, id := r.PathValue("user"), r.PathValue("id")
+	s.remotes.mu.Lock()
+	d := s.remotes.by[user][id]
+	alive := d != nil && time.Now().Unix()-d.Seen <= remoteAlive
+	s.remotes.mu.Unlock()
+	if !alive {
+		httpErr(w, 404, "that device isn't online any more")
+		return
+	}
+	if cmd == "toast" {
+		m, _ := b["message"].(string)
+		if m = strings.TrimSpace(m); m == "" {
+			httpErr(w, 400, "the message is empty")
+			return
+		}
+		b["message"] = clip(m, 500)
+	}
+	if p, _ := b["path"].(string); cmd == "open" && (p == "" || !s.canOpen(user, p)) {
+		httpErr(w, 403, "they can't open that file")
+		return
+	}
+	admin := userOf(r)
+	b["to"], b["admin"], b["from"] = id, admin, admin
+	s.chat.send(user, "remote-cmd", b)
+	log.Printf("admin %s → %s's %s: %s", admin, user, d.Name, cmd)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

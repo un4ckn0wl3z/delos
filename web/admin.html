@@ -196,6 +196,12 @@
     <div id="watching"></div>
   </section>
 
+  <section data-tab="overview" id="pl-sec">
+    <h2>🕹 Players <span class="count" id="n-pl">0</span><span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px">every signed-in app and web page open now — drive it like a remote</span></h2>
+    <div id="players"></div>
+    <div class="dim" style="font-size:12px;margin:6px 16px 12px">Each command shows on their screen with your name (e.g. “⏸ Paused by admin”), and 💬 puts a message there. Open-house guests aren't here (they aren't signed in).</div>
+  </section>
+
   <section data-tab="overview">
     <h2>Connections <span class="count" id="n-conn">0</span><span class="sp"></span><span class="dim" style="font-weight:normal;font-size:12px" id="tx"></span></h2>
     <div id="conns"></div>
@@ -2228,6 +2234,72 @@
     loadTools();
   };
 
+  // ---------------------------------------------------------- players: admins drive anyone's player (remote.go)
+  let plDevs = [];
+  async function loadPlayers() {
+    let v; try { v = await api('admin/remote/devices'); } catch { return; }
+    plDevs = v.devices || [];
+    $('#n-pl').textContent = plDevs.length;
+    $('#players').innerHTML = plDevs.length ? `<table><tr><th>Who</th><th>Playing</th><th class="h-m">Volume</th><th></th></tr>${plDevs.map((d, i) => {
+      const st = d.state || {}, on = !!st.path, playing = st.playing;
+      const icon = d.kind === 'web' ? '🌐' : '📱';
+      const quiet = Date.now() / 1000 - (d.seen || 0) > 40; // no word for a while: maybe closed without saying so
+      return `<tr data-i="${i}"${quiet ? ' style="opacity:.55"' : ''}><td>${esc(d.user)}<div class="dim" style="font-size:11.5px">${icon} ${esc(d.name || d.platform || d.kind)}${quiet ? ` · last heard ${esc(ago(d.seen))}` : ''}</div></td>
+        <td class="file">${on ? `${st.kind === 'music' ? '🎵' : '🎬'} ${esc(st.title || base(st.path))}${st.sub ? `<div class="dim" style="font-size:11.5px">${esc(st.sub)}</div>` : ''}
+          <div style="font-size:12px;margin-top:2px">${playing ? '▶' : '⏸'} ${st.dur ? `<span class="mini"><i style="width:${Math.min(100, (st.pos || 0) / st.dur * 100).toFixed(1)}%"></i></span>${tm(st.pos || 0)} / ${tm(st.dur)}` : tm(st.pos || 0)}</div>` : '<span class="dim">— nothing playing</span>'}</td>
+        <td class="h-m">${st.volume != null ? esc(st.volume + '%') : '<span class="dim">—</span>'}</td>
+        <td><div style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end">${on ? `<button data-c="toggle" title="Play / pause">${playing ? '⏸' : '▶'}</button><button data-c="back" title="Back 10 s" class="h-m">⏪</button><button data-c="fwd" title="Forward 30 s" class="h-m">⏩</button>
+          <button data-c="quieter" title="Quieter">🔉</button><button data-c="stop" title="Stop / close the player">⏹</button>` : ''}<button data-c="msg" title="Send a message to this screen">💬</button><button data-c="more" title="More…">⋯</button></div></td></tr>`;
+    }).join('')}</table>` : '<div class="empty">No app or web page is open right now.</div>';
+    $('#players').querySelectorAll('[data-c]').forEach((b) => b.onclick = () => plAction(plDevs[+b.closest('tr').dataset.i], b.dataset.c));
+  }
+  async function plCmd(d, body, quiet) {
+    try { await api(`admin/remote/${encodeURIComponent(d.user)}/${encodeURIComponent(d.id)}/cmd`, { method: 'POST', body }); if (!quiet) toast('Sent'); setTimeout(loadPlayers, 1200); return true; }
+    catch (x) { toast(x.message); return false; }
+  }
+  function plAction(d, c) {
+    const st = d.state || {};
+    if (c === 'toggle') return plCmd(d, { cmd: st.playing ? 'pause' : 'play' });
+    if (c === 'back') return plCmd(d, { cmd: 'seekBy', by: -10 });
+    if (c === 'fwd') return plCmd(d, { cmd: 'seekBy', by: 30 });
+    if (c === 'quieter') return plCmd(d, { cmd: 'volume', volume: Math.max(0, Math.round((st.volume ?? 100) * 0.6)) });
+    if (c === 'stop') return confirmBox(`Stop what ${d.user} is playing on ${d.name || 'this device'}?`, 'Stop', () => plCmd(d, { cmd: 'stop' }));
+    if (c === 'msg') return plMessage(d);
+    plPanel(d);
+  }
+  function plMessage(d) {
+    modal(`<h3 data-plmodal>💬 Message to ${esc(d.user)}</h3><div class="dim" style="font-size:12.5px;margin-bottom:6px">${esc(d.name || '')} — it shows on their screen for a few seconds, with your name.</div>
+      <textarea id="m" maxlength="500" rows="3" style="width:100%" placeholder="e.g. The server restarts in 5 minutes"></textarea>
+      <div class="err" id="e"></div><div class="row"><button data-close>Cancel</button><button class="primary" id="ok">Send</button></div>`, (b, close) => {
+      const t = b.querySelector('#m'); setTimeout(() => t.focus(), 50);
+      b.querySelector('#ok').onclick = async () => { if (!t.value.trim()) return; if (await plCmd(d, { cmd: 'toast', message: t.value.trim() })) close(); };
+    });
+  }
+  function plPanel(d) {
+    const st = d.state || {}, on = !!st.path, vid = on && st.kind !== 'music';
+    modal(`<h3 data-plmodal>🕹 ${esc(d.user)} · ${esc(d.name || d.kind)}</h3>
+      <div class="dim" style="font-size:12.5px;margin-bottom:10px">${on ? `${st.playing ? '▶' : '⏸'} ${esc(st.title || base(st.path))}${st.sub ? ' · ' + esc(st.sub) : ''}` : 'Nothing playing'}</div>
+      ${on ? `<div class="row" style="justify-content:flex-start;flex-wrap:wrap;gap:6px;margin:0 0 10px">
+          <button data-c="pause">⏸ Pause</button><button data-c="play">▶ Play</button><button data-c="b10">⏪ 10 s</button><button data-c="f30">⏩ 30 s</button>
+          ${vid && st.next ? `<button data-c="nextEp" title="${esc(st.next)}">⏭ Next episode</button>` : ''}${!vid ? '<button data-c="previous">⏮</button><button data-c="next">⏭</button>' : ''}
+          ${vid ? '<button data-c="fullscreen">⛶ Full screen</button>' : ''}<button data-c="stop">⏹ Stop</button><button data-c="home">🏠 Close the player</button></div>
+        ${st.dur ? `<label class="dim" style="display:block;font-size:12.5px">Go to <input id="pos" type="range" min="0" max="${Math.floor(st.dur)}" value="${Math.floor(st.pos || 0)}" style="width:100%"><span id="posv">${tm(st.pos || 0)}</span> / ${tm(st.dur)}</label>` : ''}
+        <label class="dim" style="display:block;font-size:12.5px;margin-top:8px">Volume <input id="vol" type="range" min="0" max="100" value="${st.volume ?? 100}" style="width:100%"><span id="volv">${st.volume ?? 100}%</span></label>
+        ${vid && (st.audios || []).length > 1 ? `<label class="dim" style="display:block;font-size:12.5px;margin-top:8px">Audio <select id="aud" style="width:100%">${st.audios.map((a, i) => `<option value="${i}"${i === st.audioSel ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></label>` : ''}
+        ${vid && st.subs ? `<label class="dim" style="display:block;font-size:12.5px;margin-top:8px">Subtitles <select id="sub" style="width:100%"><option value="-1">Off</option>${st.subs.map((a, i) => `<option value="${i}"${i === st.subSel ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></label>` : ''}` : ''}
+      <label class="dim" style="display:block;font-size:12.5px;margin-top:10px">Message <textarea id="m" maxlength="500" rows="2" style="width:100%" placeholder="shows on their screen with your name"></textarea></label>
+      <div class="err" id="e"></div><div class="row"><button data-close>Close</button><button class="primary" id="send">💬 Send message</button></div>`, (b, close) => {
+      const cmds = { pause: { cmd: 'pause' }, play: { cmd: 'play' }, b10: { cmd: 'seekBy', by: -10 }, f30: { cmd: 'seekBy', by: 30 }, nextEp: { cmd: 'nextEp' }, previous: { cmd: 'previous' },
+        next: { cmd: 'next' }, fullscreen: { cmd: 'fullscreen' }, stop: { cmd: 'stop' }, home: { cmd: 'home' } };
+      b.querySelectorAll('[data-c]').forEach((x) => x.onclick = () => plCmd(d, cmds[x.dataset.c]));
+      const pos = b.querySelector('#pos'); if (pos) { pos.oninput = () => b.querySelector('#posv').textContent = tm(+pos.value); pos.onchange = () => plCmd(d, { cmd: 'seek', pos: +pos.value }); }
+      const vol = b.querySelector('#vol'); if (vol) { vol.oninput = () => b.querySelector('#volv').textContent = vol.value + '%'; vol.onchange = () => plCmd(d, { cmd: 'volume', volume: +vol.value }); }
+      const aud = b.querySelector('#aud'); if (aud) aud.onchange = () => plCmd(d, { cmd: 'audio', index: +aud.value });
+      const sub = b.querySelector('#sub'); if (sub) sub.onchange = () => plCmd(d, { cmd: 'subs', index: +sub.value });
+      b.querySelector('#send').onclick = async () => { const m = b.querySelector('#m'); if (!m.value.trim()) return; if (await plCmd(d, { cmd: 'toast', message: m.value.trim() })) m.value = ''; };
+    });
+  }
+
   // ---------------------------------------------------------- traffic history (traffichist.go)
   const TH_KINDS = [['video', '#5aa7ff'], ['music', '#c792ea'], ['download', '#3ec27a'], ['other', '#8a94a6']];
   let thData = null, thRange = '30';
@@ -2584,8 +2656,8 @@
     await Promise.all([loadOverview(), loadUsers(), loadUpdate(), loadLibs(), loadDownloads(), loadTorrents(), loadAnn(), loadTLS(), api('admin/settings').then(renderMeta).catch(() => {})]);
     clearInterval(timer);
     let n = 0;
-    loadTrafficHistory();
-    timer = setInterval(() => { loadOverview(); loadLibs(); loadTorrents(); if (++n % 3 === 0) { loadUsers(); reqCount(); } if (n % 12 === 0) { loadUpdate(); loadTrafficHistory(); } }, 5000);
+    loadTrafficHistory(); loadPlayers();
+    timer = setInterval(() => { loadOverview(); loadPlayers(); loadLibs(); loadTorrents(); if (++n % 3 === 0) { loadUsers(); reqCount(); } if (n % 12 === 0) { loadUpdate(); loadTrafficHistory(); } }, 5000);
   }
   boot();
 })();
