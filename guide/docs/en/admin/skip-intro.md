@@ -19,6 +19,12 @@ It listens instead of guessing times. It reads the sound of each episode's **fir
 - An episode where nothing matches (a special, a pilot without the theme) gets nothing, and simply has no button.
 - Cost: ffmpeg reads only the sound of those 16 minutes, one episode at a time, at the **lowest CPU and disk priority**, so people watching don't notice. About 5–10 seconds per episode.
 
+## Find one episode again {#one-episode}
+
+**🔍** on an episode's row finds just that one: it reads that episode and up to four around it (two before, two after; more from one side at the start or end of a series), compares them, and changes only that episode. Use it for an episode added later, or one that came out wrong.
+
+It replaces that episode's times, also ones set by hand. If nothing matches, it keeps what the episode had.
+
 ## Fix one by hand {#by-hand}
 
 In the table, type the times as **minutes:seconds** (`1:05`, or `1:05.5`) and click **Save**. Leave a box empty for *none*. **✕** clears that episode.

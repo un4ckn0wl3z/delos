@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -97,6 +98,7 @@ type introJob struct {
 	Lib      string   `json:"lib"`
 	Show     string   `json:"show"`
 	Title    string   `json:"title"`
+	Path     string   `json:"path,omitempty"` // one episode only (the others nearby are just compared with)
 	Total    int      `json:"total"`
 	Done     int      `json:"done"`
 	Phase    string   `json:"phase"` // reading | comparing | done | cancelled | failed
@@ -192,11 +194,13 @@ type introEp struct {
 	credits   []fpSpan
 }
 
-// POST /api/admin/intro/detect {"lib","show","redoManual"}
+// POST /api/admin/intro/detect {"lib","show","redoManual"[,"path"]}: with a path, only that episode,
+// compared with up to four episodes around it (the same as a whole series would; it is redone even
+// when it was set by hand — the admin asked for this one)
 func (s *Server) handleIntroDetect(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Lib, Show  string
-		RedoManual bool `json:"redoManual"`
+		Lib, Show, Path string
+		RedoManual      bool `json:"redoManual"`
 	}
 	if !decodeJSON(w, r, &b) {
 		return
@@ -211,6 +215,19 @@ func (s *Server) handleIntroDetect(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, "it needs at least two episodes")
 		return
 	}
+	sortEps(eps)
+	label := ""
+	if b.Path != "" {
+		i := slices.IndexFunc(eps, func(it Item) bool { return it.Path == b.Path })
+		if i < 0 {
+			httpErr(w, 404, "that episode isn't in this series")
+			return
+		}
+		label = introEpName(eps[i])
+		// up to two each side; at the start or end of the series, more from the other side
+		from := max(0, min(i-2, len(eps)-5))
+		eps = eps[from:min(len(eps), from+5)]
+	}
 	title := b.Show
 	if sh := s.index.Snapshot(b.Lib).Shows[b.Show]; sh != nil && sh.Title != "" {
 		title = sh.Title
@@ -222,10 +239,14 @@ func (s *Server) handleIntroDetect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	j := &introJob{Lib: b.Lib, Show: b.Show, Title: title, Total: len(eps), Phase: "reading", Started: time.Now().Unix(), Log: []string{}, cancel: cancel}
+	j := &introJob{Lib: b.Lib, Show: b.Show, Title: title, Path: b.Path, Total: len(eps), Phase: "reading", Started: time.Now().Unix(), Log: []string{}, cancel: cancel}
 	s.introRun.job = j
 	s.introRun.mu.Unlock()
-	log.Printf("intro: %s finds the intros of %s (%d episodes)", userOf(r), title, len(eps))
+	if label != "" {
+		log.Printf("intro: %s finds the intro of %s %s", userOf(r), title, label)
+	} else {
+		log.Printf("intro: %s finds the intros of %s (%d episodes)", userOf(r), title, len(eps))
+	}
 	go s.runIntroJob(ctx, j, eps, b.RedoManual)
 	writeJSON(w, 202, map[string]any{"ok": true})
 }
@@ -233,15 +254,7 @@ func (s *Server) handleIntroDetect(w http.ResponseWriter, r *http.Request) {
 func (s *Server) runIntroJob(ctx context.Context, j *introJob, items []Item, redoManual bool) {
 	upd := func(f func()) { s.introRun.mu.Lock(); f(); s.introRun.mu.Unlock() }
 	defer j.cancel()
-	sort.Slice(items, func(a, b int) bool {
-		if items[a].Season != items[b].Season {
-			return items[a].Season < items[b].Season
-		}
-		if items[a].Episode != items[b].Episode {
-			return items[a].Episode < items[b].Episode
-		}
-		return items[a].Path < items[b].Path
-	})
+	sortEps(items)
 	var eps []*introEp
 	for _, it := range items {
 		if ctx.Err() != nil {
@@ -266,8 +279,12 @@ func (s *Server) runIntroJob(ctx context.Context, j *introJob, items []Item, red
 	upd(func() { j.Phase, j.Current = "comparing", "" })
 	// each episode against the next two (across a new season too: the theme often stays). The one
 	// after next too, so one odd episode (a special without the theme) leaves no neighbour unpaired
+	near := 2
+	if j.Path != "" { // a handful of episodes: every pair
+		near = len(eps)
+	}
 	for i := 0; i+1 < len(eps); i++ {
-		for k := i + 1; k <= i+2 && k < len(eps); k++ {
+		for k := i + 1; k <= i+near && k < len(eps); k++ {
 			s.introPair(eps[i], eps[k])
 		}
 	}
@@ -297,7 +314,10 @@ func (s *Server) runIntroJob(ctx context.Context, j *introJob, items []Item, red
 	mi, mc := median(func(e *introEp) []fpSpan { return e.intros }), median(func(e *introEp) []fpSpan { return e.credits })
 	now := time.Now().Unix()
 	for _, e := range eps {
-		if old, ok := s.intros.Get(e.it.Path); ok && old.Source == "manual" && !redoManual {
+		if j.Path != "" && e.it.Path != j.Path {
+			continue // only compared with
+		}
+		if old, ok := s.intros.Get(e.it.Path); ok && old.Source == "manual" && !redoManual && j.Path == "" {
 			upd(func() { j.Kept++; j.logf("• %s kept: set by hand", introEpName(e.it)) })
 			continue
 		}
@@ -313,6 +333,11 @@ func (s *Server) runIntroJob(ctx context.Context, j *introJob, items []Item, red
 			if e.dur <= 0 || cs > e.dur*0.6 {
 				m.CreditsStart = math.Round(cs*10) / 10
 			}
+		}
+		if _, had := s.intros.Get(e.it.Path); had && j.Path != "" && m.IntroEnd == 0 && m.CreditsStart == 0 {
+			// one episode asked for and nothing matched its neighbours: keep what it had
+			upd(func() { j.logf("• %s nothing found — kept what it had", introEpName(e.it)) })
+			continue
 		}
 		s.intros.Set(e.it.Path, m)
 		upd(func() {
@@ -336,7 +361,9 @@ func (s *Server) runIntroJob(ctx context.Context, j *introJob, items []Item, red
 		})
 	}
 	upd(func() { j.Phase, j.Finished = "done", time.Now().Unix() })
-	log.Printf("intro: %s — intro in %d of %d, credits in %d", j.Title, j.Found, j.Total, j.Credits)
+	if j.Path == "" {
+		log.Printf("intro: %s — intro in %d of %d, credits in %d", j.Title, j.Found, j.Total, j.Credits)
+	}
 }
 
 func fmtClock(sec float64) string {
@@ -441,4 +468,16 @@ func introEpName(it Item) string {
 		return fmt.Sprintf("S%02dE%02d", it.Season, it.Episode)
 	}
 	return it.Name
+}
+
+func sortEps(items []Item) {
+	sort.Slice(items, func(a, b int) bool {
+		if items[a].Season != items[b].Season {
+			return items[a].Season < items[b].Season
+		}
+		if items[a].Episode != items[b].Episode {
+			return items[a].Episode < items[b].Episode
+		}
+		return items[a].Path < items[b].Path
+	})
 }

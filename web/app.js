@@ -1231,7 +1231,7 @@
     const mmss = (t) => t > 0 ? `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}${t % 1 >= 0.05 ? '.' + Math.round((t % 1) * 10) : ''}` : '';
     const parseMmss = (v) => { v = String(v || '').trim(); if (!v) return 0; const p = v.split(':').map(Number); if (p.some(isNaN)) return NaN; return p.reduce((a, x) => a * 60 + x, 0); };
     function introDialog(lib, key, title, done) {
-      let timer = null, closed = false;
+      let timer = null, closed = false, busy = false;
       detailModal(`<h2>⏭ Skip intro — ${esc(title)}</h2>
         <p class="smkv-dim2">Finds where each episode's intro and end credits are by comparing the sound of the episodes: the theme they share near the start is the intro, near the end the credits. It reads each episode's first 10 and last 6 minutes, one episode at a time, at the lowest priority. Times you set by hand are kept unless you tick the box.</p>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0"><button class="smkv-primary" id="in-go">Find intros &amp; credits</button>
@@ -1248,7 +1248,7 @@
             <td>${e.episode ? epLabel(e) : esc(e.name)}<div class="smkv-dim2">${e.duration ? fmtTime(e.duration) : ''}${e.introSource === 'manual' ? ' · set by hand' : e.introSource ? ' · found' : ''}</div></td>
             <td><input class="in-a" value="${e.introEnd ? mmss(e.introStart) || '0:00' : ''}" placeholder="—" size="6"></td><td><input class="in-b" value="${mmss(e.introEnd)}" placeholder="—" size="6"></td>
             <td><input class="in-c" value="${mmss(e.creditsStart)}" placeholder="—" size="6"></td>
-            <td style="white-space:nowrap"><button class="smkv-btn2 in-save" title="Save these times (as set by hand)">Save</button> <button class="smkv-btn2 in-clr" title="Clear">✕</button></td></tr>`).join('')}</table>
+            <td style="white-space:nowrap"><button class="smkv-btn2 in-one" title="Find this episode's intro &amp; credits again: compares it with the episodes around it. Replaces its times, also ones set by hand (unless nothing is found)"${busy ? ' disabled' : ''}>🔍</button> <button class="smkv-btn2 in-save" title="Save these times (as set by hand)">Save</button> <button class="smkv-btn2 in-clr" title="Clear">✕</button></td></tr>`).join('')}</table>
             <div class="smkv-dim2" style="margin-top:6px">Times as minutes:seconds (e.g. 1:05). Empty: none. Try one: play the episode and watch for the ⏭ Skip intro button.</div>`;
           res.querySelectorAll('tr[data-i]').forEach((tr) => {
             const e = eps[+tr.dataset.i];
@@ -1262,6 +1262,7 @@
               send(a, b, c);
             };
             tr.querySelector('.in-clr').onclick = () => send(0, 0, 0);
+            tr.querySelector('.in-one').onclick = () => start({ path: e.path });
           });
         }
         async function poll() {
@@ -1269,13 +1270,16 @@
           if (gone()) { closed = true; if (done) done(); return; }
           let j = null; try { j = (await api('admin/intro/status')).job; } catch (_) {}
           const mine = j && j.lib === lib && j.show === key, running = j && !j.finished;
-          root.querySelector('#in-go').disabled = !!running;
+          busy = !!running;
+          root.querySelector('#in-go').disabled = busy;
+          root.querySelectorAll('.in-one').forEach((b) => { b.disabled = busy; });
           root.querySelector('#in-stop').hidden = !(running && mine);
           if (!j) st.innerHTML = '';
           else if (!mine) st.innerHTML = running ? `<div class="smkv-dim2">Busy with ${esc(j.title)} — this one can start when it's done.</div>` : '';
           else {
             const pct = j.total ? Math.round(j.done / j.total * 100) : 0;
-            st.innerHTML = `<div class="smkv-dim2">${j.phase === 'reading' ? `Reading ${j.done} of ${j.total}${j.current ? ' — ' + esc(j.current) : ''}` : j.phase === 'comparing' ? 'Comparing…' : j.phase === 'done' ? `Done — intro in ${j.found} of ${j.total}, credits in ${j.credits}${j.kept ? `, ${j.kept} set by hand kept` : ''}` : esc(j.phase)}</div>
+            const one = j.path ? ' (this episode and the ones around it)' : '';
+            st.innerHTML = `<div class="smkv-dim2">${j.phase === 'reading' ? `Reading ${j.done} of ${j.total}${one}${j.current ? ' — ' + esc(j.current) : ''}` : j.phase === 'comparing' ? 'Comparing…' : j.phase === 'done' ? (j.path ? `Done — ${esc((j.log || []).slice(-1)[0] || '')}` : `Done — intro in ${j.found} of ${j.total}, credits in ${j.credits}${j.kept ? `, ${j.kept} set by hand kept` : ''}`) : esc(j.phase)}</div>
               ${running ? `<div class="smkv-pbar" style="position:relative;height:6px;border-radius:3px;margin:6px 0"><i style="width:${pct}%"></i></div>` : ''}
               ${j.log && j.log.length ? `<details${running ? '' : ' open'} style="margin:6px 0"><summary class="smkv-dim2" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:160px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}`;
             if (!running && poll.wasRunning) results();
@@ -1283,10 +1287,11 @@
           poll.wasRunning = running && mine;
           timer = setTimeout(poll, running ? 1500 : 1000);
         }
-        root.querySelector('#in-go').onclick = async () => {
-          try { await apiPost('admin/intro/detect', { lib, show: key, redoManual: root.querySelector('#in-redo').checked }); } catch (x) { return toast(x.message); }
+        async function start(extra) {
+          try { await apiPost('admin/intro/detect', Object.assign({ lib, show: key, redoManual: root.querySelector('#in-redo').checked }, extra)); } catch (x) { return toast(x.message); }
           clearTimeout(timer); poll();
-        };
+        }
+        root.querySelector('#in-go').onclick = () => start({});
         root.querySelector('#in-stop').onclick = async () => { try { await apiPost('admin/intro/cancel', {}); } catch (_) {} clearTimeout(timer); poll(); };
         results(); poll();
       });
