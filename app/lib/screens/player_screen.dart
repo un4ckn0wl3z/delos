@@ -37,6 +37,9 @@ class PlayerScreen extends StatefulWidget {
       required this.file,
       this.nextLabel,
       this.onPlayNext,
+      this.introStart = 0,
+      this.introEnd = 0,
+      this.creditsStart = 0,
       this.onProgress,
       this.startOver = false,
       this.saveInfo,
@@ -60,6 +63,8 @@ class PlayerScreen extends StatefulWidget {
   /// Next episode (TV): offered when this one ends.
   final String? nextLabel;
   final VoidCallback? onPlayNext;
+  /// ⏭ skip intro: the intro and where the end credits start (0 = none; found by an admin)
+  final double introStart, introEnd, creditsStart;
   /// Called with the saved position so lists can update without reloading.
   final void Function(double pos)? onProgress;
 
@@ -243,7 +248,9 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
     _subs.addAll([
       rememberVolume(_player, widget.api.settings, music: false),
       _player.stream.position.listen((_) {
-        if (mounted && _drag == null) setState(() {});
+        if (!mounted || _drag != null) return;
+        _skipTick();
+        setState(() {});
       }),
       _player.stream.playing.listen((playing) {
         if (!mounted) return;
@@ -666,6 +673,44 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
   }
 
   void _seekBy(double d) => _seekTo(_position + d);
+
+  // ---- ⏭ skip intro / next episode
+  String _skip = ''; // what the button offers: '' | 'intro' | 'next'
+  bool _autoSkipped = false; // once per file
+  bool get _follower => widget.party?.party != null && !(widget.party?.isHost ?? false);
+  void _skipTick() {
+    final t = _position;
+    var what = '';
+    if (_info != null && _pendingSeek == null && !_locked && !_follower) {
+      if (widget.introEnd > widget.introStart && t >= widget.introStart && t < widget.introEnd - 2) {
+        what = 'intro';
+      } else if (widget.creditsStart > 0 && t >= widget.creditsStart && (_duration <= 0 || t < _duration - 1) && widget.onPlayNext != null) {
+        what = 'next';
+      }
+    }
+    if (what == 'intro' && !_autoSkipped && api.settings.autoSkipIntro) {
+      _autoSkipped = true;
+      final back = t;
+      _seekTo(widget.introEnd);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 6),
+        content: const Text('⏭ Skipped the intro'),
+        action: SnackBarAction(label: 'Watch it', onPressed: () => _seekTo(back)),
+      ));
+      what = '';
+    }
+    _skip = what;
+  }
+
+  void _skipPressed() {
+    if (_skip == 'intro') {
+      _seekTo(widget.introEnd);
+    } else if (_skip == 'next' && widget.onPlayNext != null) {
+      final go = widget.onPlayNext!;
+      Navigator.of(context).pop();
+      go();
+    }
+  }
 
   Future<void> _toggleFullscreen() async {
     if (!_desktop) return;
@@ -1285,6 +1330,25 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
           ]),
         ),
       ),
+      if (_skip.isNotEmpty)
+        Positioned(
+          right: 24,
+          bottom: 96,
+          child: SafeArea(
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                backgroundColor: const Color(0xC8141A22),
+                side: const BorderSide(color: Colors.white70),
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              icon: const Icon(Icons.skip_next),
+              label: Text(_skip == 'intro' ? 'Skip intro' : 'Next: ${(widget.nextLabel ?? '').split(' · ').first}'),
+              onPressed: _skipPressed,
+            ),
+          ),
+        ),
       if (_locked)
         Align(
           alignment: const Alignment(-.85, 0),

@@ -204,6 +204,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           SwitchListTile(
+            title: const Text('Skip intros by itself'),
+            subtitle: const Text('In series where the admin found the intros: jump over them, instead of showing a ⏭ Skip intro button.'),
+            value: s.autoSkipIntro,
+            onChanged: (v) => setState(() => s.autoSkipIntro = v),
+          ),
+          SwitchListTile(
             title: const Text('Smooth motion (experimental)'),
             subtitle: const Text("Blends frames to the screen's refresh rate: smoother pans, no judder. Not frame generation."),
             value: s.smoothMotion,

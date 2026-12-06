@@ -34,6 +34,10 @@
 
     backup ทุกอย่างเป็นไฟล์เดียว restore ตั้งเวลาอัตโนมัติ หรือย้ายไป server ใหม่
 
+-   :material-skip-next: **[⏭ Skip intro](skip-intro.md)**
+
+    หา intro และ end credits ของแต่ละตอนจากเสียง ทีละซีรีส์
+
 -   :material-bug-outline: **[Crash reports](crash-reports.md)**
 
     แอปเด้งหรือเจอ error แอปจะส่งรายงานพร้อม backtrace มาให้ — รวมกลุ่มและนับจำนวนให้

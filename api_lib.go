@@ -72,6 +72,11 @@ type itemOut struct {
 	Pos     float64 `json:"pos,omitempty"`
 	Watched int64   `json:"watched,omitempty"` // last progress update (for "continue watching")
 	Done    int64   `json:"done,omitempty"`    // ✓ watched to the end or marked watched (watched.go)
+	// skip intro (intro.go): where the intro and the end credits are, in seconds
+	IntroStart   float64 `json:"introStart,omitempty"`
+	IntroEnd     float64 `json:"introEnd,omitempty"`
+	CreditsStart float64 `json:"creditsStart,omitempty"`
+	IntroSource  string  `json:"introSource,omitempty"`
 }
 
 // GET /api/lib/{id} → every item of a library + movie/show metadata + this user's progress
@@ -88,6 +93,9 @@ func (s *Server) handleLib(w http.ResponseWriter, r *http.Request) {
 	items := make([]itemOut, 0, len(snap.Items))
 	for _, it := range snap.Items {
 		o := itemOut{Item: it, Done: done[it.Path]}
+		if m, ok := s.intros.Get(it.Path); ok {
+			o.IntroStart, o.IntroEnd, o.CreditsStart, o.IntroSource = m.IntroStart, m.IntroEnd, m.CreditsStart, m.Source
+		}
 		if p, ok := prog[it.Path]; ok {
 			o.Pos, o.Watched = p.Pos, p.Updated
 			if o.Duration == 0 {

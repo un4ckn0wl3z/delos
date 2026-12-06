@@ -280,6 +280,9 @@ class Settings {
   }
 
   /// Save what you play from the server to this device while it plays (off by default).
+  /// Jump over intros an admin found, instead of showing the ⏭ Skip intro button.
+  bool get autoSkipIntro => _p.getBool('autoSkipIntro') ?? false;
+  set autoSkipIntro(bool v) => _p.setBool('autoSkipIntro', v);
   bool get playSaveAll => _p.getBool('playSaveAll') ?? false;
   set playSaveAll(bool v) => _p.setBool('playSaveAll', v);
   /// The server lets this user save while playing (offline permission + not turned off).

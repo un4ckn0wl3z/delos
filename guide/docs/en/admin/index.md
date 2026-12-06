@@ -34,6 +34,10 @@ This part is for **admins** — whoever looks after the Delos server.
 
     Back up everything in one file, restore it, schedule it, or move to a new server.
 
+-   :material-skip-next: **[⏭ Skip intro](skip-intro.md)**
+
+    Find each episode's intro and end credits from their sound, a series at a time.
+
 -   :material-bug-outline: **[Crash reports](crash-reports.md)**
 
     Crashes and errors the apps send in, with the backtrace — grouped and counted.

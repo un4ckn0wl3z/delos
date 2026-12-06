@@ -49,6 +49,9 @@ GET  /api/admin/remote/devices   every user's open apps / pages, with what they 
 GET  /api/admin/traffic/history?from=&to=   {"days": {day: {user: {video,music,download,other}}}, "since", "today"} · DELETE clears it
 GET  /api/admin/data                         the data files (+ what's staged) · GET /api/admin/data/file?path=[&staged=1][&download=1]
 POST /api/admin/data/stage {"path","content"|"delete":true|"unstage":true} · POST /api/admin/data/discard · POST /api/admin/data/apply (snapshot, restart)
+POST /api/admin/intro/detect {"lib","show","redoManual"}   find a series' intros & credits (one series at a time; 409 while one runs)
+GET  /api/admin/intro/status   {"job": {lib,show,title,total,done,phase,current,found,credits,kept,log,started,finished}|null} · POST /api/admin/intro/cancel
+POST /api/admin/intro {"path","introStart","introEnd","creditsStart"}   set one episode by hand (all 0: clear). Items in /api/lib carry introStart/introEnd/creditsStart/introSource
 GET  /api/admin/crashes  · GET/DELETE /api/admin/crashes/{id} (?download=1: the text) · DELETE /api/admin/crashes   admin; each group has "who": [{user,device,os,version,count,last}]
 # GET /api/lib/{id} items carry "done": when they were marked ✓ (unix time)
 ```

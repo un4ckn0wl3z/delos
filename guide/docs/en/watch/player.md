@@ -68,6 +68,14 @@ To unlock, **tap the screen** — a 🔒 appears on the left for 3 seconds — a
 
 Hover the seek bar (or drag it on a phone) to see a small picture of that moment. The first time a video is played the server prepares them; until then the bubble says *preparing previews · N %*. (Admins can turn previews off.)
 
+## ⏭ Skip intro {#skip-intro}
+
+In series where an admin [found the intros](../admin/skip-intro.md):
+
+- During the intro a **⏭ Skip intro** button shows at the bottom right; it jumps to where the intro ends.
+- From the end credits on, **⏭ Next: S1E5** plays the next episode straight away.
+- **Skip intros by itself** (under the player in the browser; **Settings → Playback** in the apps) jumps over the intro without a button, once per episode, with **Watch it** to go back. Off by default.
+
 ## Next episode, trailers and more
 
 - When an episode ends you get **Up next: S1E5 …** with **▶ Play next**.

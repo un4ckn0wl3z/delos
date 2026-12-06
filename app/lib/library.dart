@@ -72,6 +72,10 @@ class Item {
   }
   String get epLabel => episode == 0 ? '' : episodeEnd > episode ? 'E$episode–$episodeEnd' : 'E$episode';
   String get episodeTitle => _s(j['episodeTitle']);
+  /// ⏭ skip intro: where an admin found (or set) this episode's intro and end credits (0 = none)
+  double get introStart => _d(j['introStart']);
+  double get introEnd => _d(j['introEnd']);
+  double get creditsStart => _d(j['creditsStart']);
   String get episodeOverview => _s(j['episodeOverview']);
   String get still => _s(j['still']);
   String get artist => _s(j['artist']);

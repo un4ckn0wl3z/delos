@@ -1227,6 +1227,71 @@
       const selfApart = noMerge.includes(key);
       return { auto, hand, apart, selfApart, any: auto.size > 0 || hand.length > 0 || apart.length > 0 || selfApart };
     }
+    // ⏭ skip intro (intro.go): an admin finds a series' intros and credits, then checks / fixes them
+    const mmss = (t) => t > 0 ? `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}${t % 1 >= 0.05 ? '.' + Math.round((t % 1) * 10) : ''}` : '';
+    const parseMmss = (v) => { v = String(v || '').trim(); if (!v) return 0; const p = v.split(':').map(Number); if (p.some(isNaN)) return NaN; return p.reduce((a, x) => a * 60 + x, 0); };
+    function introDialog(lib, key, title, done) {
+      let timer = null, closed = false;
+      detailModal(`<h2>⏭ Skip intro — ${esc(title)}</h2>
+        <p class="smkv-dim2">Finds where each episode's intro and end credits are by comparing the sound of the episodes: the theme they share near the start is the intro, near the end the credits. It reads each episode's first 10 and last 6 minutes, one episode at a time, at the lowest priority. Times you set by hand are kept unless you tick the box.</p>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0"><button class="smkv-primary" id="in-go">Find intros &amp; credits</button>
+          <label class="smkv-check"><input type="checkbox" id="in-redo"> also redo the ones set by hand</label><span style="flex:1"></span><button class="smkv-btn2" id="in-stop" hidden>Cancel</button></div>
+        <div id="in-status"></div><div id="in-res"></div>`, (root, close) => {
+        const st = root.querySelector('#in-status'), res = root.querySelector('#in-res');
+        // closing only hides the box (or another one replaces it): then stop, and redraw the series
+        const gone = () => !root.isConnected || !$('#smkv-detail').classList.contains('show');
+        async function results() {
+          delete BR.data[lib];
+          const d = await libData(lib);
+          const eps = d.items.filter((it) => it.show === key).sort(epSort);
+          res.innerHTML = `<table class="smkv-intro-t"><tr><th>Episode</th><th>Intro from</th><th>to</th><th>Credits from</th><th></th></tr>${eps.map((e, i) => `<tr data-i="${i}">
+            <td>${e.episode ? epLabel(e) : esc(e.name)}<div class="smkv-dim2">${e.duration ? fmtTime(e.duration) : ''}${e.introSource === 'manual' ? ' · set by hand' : e.introSource ? ' · found' : ''}</div></td>
+            <td><input class="in-a" value="${e.introEnd ? mmss(e.introStart) || '0:00' : ''}" placeholder="—" size="6"></td><td><input class="in-b" value="${mmss(e.introEnd)}" placeholder="—" size="6"></td>
+            <td><input class="in-c" value="${mmss(e.creditsStart)}" placeholder="—" size="6"></td>
+            <td style="white-space:nowrap"><button class="smkv-btn2 in-save" title="Save these times (as set by hand)">Save</button> <button class="smkv-btn2 in-clr" title="Clear">✕</button></td></tr>`).join('')}</table>
+            <div class="smkv-dim2" style="margin-top:6px">Times as minutes:seconds (e.g. 1:05). Empty: none. Try one: play the episode and watch for the ⏭ Skip intro button.</div>`;
+          res.querySelectorAll('tr[data-i]').forEach((tr) => {
+            const e = eps[+tr.dataset.i];
+            const send = async (a, b, c) => {
+              try { await apiPost('admin/intro', { path: e.path, introStart: a, introEnd: b, creditsStart: c }); toast('Saved', 1500); results(); } catch (x) { toast(x.message); }
+            };
+            tr.querySelector('.in-save').onclick = () => {
+              const a = parseMmss(tr.querySelector('.in-a').value), b = parseMmss(tr.querySelector('.in-b').value), c = parseMmss(tr.querySelector('.in-c').value);
+              if ([a, b, c].some(isNaN)) return toast('Use minutes:seconds, like 1:05');
+              if (b && b <= a) return toast('The intro has to end after it starts');
+              send(a, b, c);
+            };
+            tr.querySelector('.in-clr').onclick = () => send(0, 0, 0);
+          });
+        }
+        async function poll() {
+          if (closed) return;
+          if (gone()) { closed = true; if (done) done(); return; }
+          let j = null; try { j = (await api('admin/intro/status')).job; } catch (_) {}
+          const mine = j && j.lib === lib && j.show === key, running = j && !j.finished;
+          root.querySelector('#in-go').disabled = !!running;
+          root.querySelector('#in-stop').hidden = !(running && mine);
+          if (!j) st.innerHTML = '';
+          else if (!mine) st.innerHTML = running ? `<div class="smkv-dim2">Busy with ${esc(j.title)} — this one can start when it's done.</div>` : '';
+          else {
+            const pct = j.total ? Math.round(j.done / j.total * 100) : 0;
+            st.innerHTML = `<div class="smkv-dim2">${j.phase === 'reading' ? `Reading ${j.done} of ${j.total}${j.current ? ' — ' + esc(j.current) : ''}` : j.phase === 'comparing' ? 'Comparing…' : j.phase === 'done' ? `Done — intro in ${j.found} of ${j.total}, credits in ${j.credits}${j.kept ? `, ${j.kept} set by hand kept` : ''}` : esc(j.phase)}</div>
+              ${running ? `<div class="smkv-pbar" style="position:relative;height:6px;border-radius:3px;margin:6px 0"><i style="width:${pct}%"></i></div>` : ''}
+              ${j.log && j.log.length ? `<details${running ? '' : ' open'} style="margin:6px 0"><summary class="smkv-dim2" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:160px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}`;
+            if (!running && poll.wasRunning) results();
+          }
+          poll.wasRunning = running && mine;
+          timer = setTimeout(poll, running ? 1500 : 1000);
+        }
+        root.querySelector('#in-go').onclick = async () => {
+          try { await apiPost('admin/intro/detect', { lib, show: key, redoManual: root.querySelector('#in-redo').checked }); } catch (x) { return toast(x.message); }
+          clearTimeout(timer); poll();
+        };
+        root.querySelector('#in-stop').onclick = async () => { try { await apiPost('admin/intro/cancel', {}); } catch (_) {} clearTimeout(timer); poll(); };
+        results(); poll();
+      });
+    }
+
     function splitDialog(lib, d, key, eps, sh) {
       const p = splitParts(d, key, eps, sh);
       const where = (list) => esc([...new Set(list.map((e) => e.dir || '/'))].join(', '));
@@ -1296,7 +1361,7 @@
               ${sh.overview ? `<p class="smkv-ov">${esc(sh.overview)}</p>` : ''}
               <div class="smkv-raw">${esc(tmdbTag(sh.tmdbId || 0))} · series key “${esc(key)}” · parsed title “${esc(eps[0]?.title || '')}”</div>
               <div class="smkv-showbtns">${next ? `<button class="smkv-primary" id="smkv-next">▶ ${next.pos ? 'Resume' : 'Play'} S${next.season}E${next.episode}${next.episodeTitle ? ' · ' + esc(next.episodeTitle) : ''}</button>` : ''}<span class="smkv-trlslot"></span></div>
-              ${canEditLib(lib) ? `<div class="smkv-admin-row">${sh.tmdbId ? 'TMDB #' + sh.tmdbId : 'Not matched'} · <a href="#" class="smkv-fix">✎ Edit show / fix match…</a>${splitParts(d, key, eps, sh).any ? ' · <a href="#" class="smkv-split">⇆ Split / join…</a>' : ''}</div>` : ''}
+              ${canEditLib(lib) ? `<div class="smkv-admin-row">${sh.tmdbId ? 'TMDB #' + sh.tmdbId : 'Not matched'} · <a href="#" class="smkv-fix">✎ Edit show / fix match…</a>${splitParts(d, key, eps, sh).any ? ' · <a href="#" class="smkv-split">⇆ Split / join…</a>' : ''}</div>` : ''}${BR.me && BR.me.admin ? `<div class="smkv-admin-row">⏭ Skip intro: ${(() => { const n = eps.filter((e) => e.introEnd).length, c = eps.filter((e) => e.creditsStart).length; return n || c ? `intro in ${n} of ${eps.length}, credits in ${c}` : 'not looked for yet'; })()} · <a href="#" class="smkv-intro">Find intros &amp; credits…</a></div>` : ''}
             </div>
           </div>
           ${castRow(sh.cast)}
@@ -1334,6 +1399,8 @@
         wlButton(view.querySelector('.smkv-wlslot'), { lib, show: key });
         const spl = view.querySelector('.smkv-split');
         if (spl) spl.onclick = (ev) => { ev.preventDefault(); splitDialog(lib, d, key, eps, sh); };
+        const intro = view.querySelector('.smkv-intro');
+        if (intro) intro.onclick = (ev) => { ev.preventDefault(); introDialog(lib, key, sh.title || key, () => showView(lib, key)); };
         const fix = view.querySelector('.smkv-fix');
         if (fix) fix.onclick = (ev) => {
           ev.preventDefault();
@@ -2484,6 +2551,7 @@
       }
       const d = BR.data[lib];
       const f = { path, name: item ? itemLabel(item, d) : path.split('/').pop() };
+      if (item && (item.introEnd || item.creditsStart)) f.marks = { a: item.introStart || 0, b: item.introEnd || 0, c: item.creditsStart || 0 };
       // what to play next (tv): following episode of the same show
       BR.ctx = null;
       if (item && item.show && d) {
@@ -3704,7 +3772,41 @@
       if (!S.dragging) seek.value = String(t);
       const pct = d ? (t / d) * 100 : 0;
       seek.style.setProperty('--p', pct + '%');
+      skipTick(t, d);
     }
+
+    // ⏭ skip intro / next episode: times an admin found for this series (intro.go)
+    const skipBtn = $('#smkv-skip'), autoSkip = $('#smkv-autoskip');
+    autoSkip.checked = !!lsGet('autoskip', false);
+    autoSkip.onchange = () => lsSet('autoskip', autoSkip.checked);
+    const SK = { path: '', auto: '' }; // file of the last automatic skip (once per file)
+    function skipTick(t, d) {
+      const m = S.file && S.file.marks;
+      let what = '';
+      if (m && !S.dragging && !LOCK.on && !partyLocked('video')) {
+        if (m.b > m.a && t >= m.a && t < m.b - 2) what = 'intro';
+        else if (m.c && t >= m.c && (!d || t < d - 1) && BR.ctx && BR.ctx.next) what = 'next';
+      }
+      if (what === 'intro' && autoSkip.checked && SK.auto !== S.file.path) {
+        SK.auto = S.file.path;
+        const back = t;
+        seekTo(m.b);
+        toast('⏭ Skipped the intro', 6000, { label: 'Watch it', fn: () => seekTo(back) });
+        what = '';
+      }
+      if (skipBtn.dataset.what === what) return;
+      skipBtn.dataset.what = what;
+      skipBtn.hidden = !what;
+      if (what === 'intro') skipBtn.textContent = '⏭ Skip intro';
+      else if (what === 'next') { const n = BR.ctx.next; skipBtn.textContent = `⏭ Next: S${n.season}E${n.episode}`; }
+    }
+    skipBtn.onclick = (e) => {
+      e.stopPropagation();
+      const m = S.file && S.file.marks;
+      if (!m) return;
+      if (skipBtn.dataset.what === 'intro') seekTo(m.b);
+      else if (skipBtn.dataset.what === 'next' && BR.ctx && BR.ctx.next) playVideo(BR.ctx.next.path);
+    };
 
     // back at the start (Start over, or seeked there): "continue watching" forgets the old spot
     function forgetPos() {
@@ -5486,6 +5588,7 @@
     <canvas id="smkv-pgs"></canvas>
     <div id="smkv-subs"></div>
     <div id="smkv-spinner"></div>
+    <button id="smkv-skip" hidden></button>
     <div id="smkv-lock" hidden><button id="smkv-lockbtn" title="Unlock" aria-label="Unlock">🔒</button></div>
     <div id="smkv-controls">
       <div id="smkv-tp" hidden><div class="img"></div><span></span></div>
@@ -5526,6 +5629,7 @@
         <option value="off">Off</option><option value="light">Anime · light</option><option value="balanced">Anime · balanced</option><option value="quality">Anime · quality</option>
       </select></label>
       <label id="smkv-smol" hidden title="Draws at your screen's refresh, blending the two frames at each change: pans lose the 24 fps judder on a 60 Hz screen. Not new frames; the picture runs a frame behind. Uses the GPU (WebGPU); HDR shows as SDR."><input type="checkbox" id="smkv-smo"> Smooth motion</label>
+      <label title="Series with intros found by an admin: jump over the intro by itself, instead of showing the ⏭ Skip intro button"><input type="checkbox" id="smkv-autoskip"> Skip intros by itself</label>
       <label title="Crop the picture to fill the screen — no black bars (w)"><input type="checkbox" id="smkv-fill"> Fill screen (crop)</label>
       <label title="Vivid: punchy colour and contrast, crisp, a cool white (like a TV's Vivid) · Cinema: calm, a warm white · Custom: your own">Picture <select id="smkv-pic">
         <option value="standard">Standard</option><option value="vivid">Vivid</option><option value="cinema">Cinema</option><option value="custom">Custom…</option>
@@ -6001,6 +6105,8 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 .smkv-poster span{padding:10px;color:#8b95a5;font-size:13px;word-break:break-word}
 .smkv-poster em{position:absolute;top:6px;right:6px;font-style:normal;font-size:11px;background:rgba(0,0,0,.7);color:#fff;border-radius:6px;padding:1px 6px}
 .smkv-pbar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.5)}
+.smkv-intro-t{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}.smkv-intro-t td,.smkv-intro-t th{padding:5px 6px;border-bottom:1px solid #242a33;text-align:left}
+.smkv-intro-t input{width:64px;background:#0d0f13;border:1px solid #2c333e;color:inherit;border-radius:6px;padding:4px 6px}
 .smkv-done{position:absolute;top:6px;left:6px;width:22px;height:22px;border-radius:50%;background:#2f9e5b;color:#fff;font-style:normal;font-size:13px;font-weight:700;display:grid;place-items:center;box-shadow:0 1px 6px rgba(0,0,0,.5)}
 .smkv-epdone.on{color:#3ec27a!important;font-weight:700;opacity:1}
 .smkv-donebtn.on{border-color:#2f9e5b!important;color:#7de3a6!important}
@@ -6163,6 +6269,8 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 #smkv-tp .img{border-radius:6px;border:2px solid rgba(255,255,255,.85);background:#000 no-repeat;box-shadow:0 6px 24px rgba(0,0,0,.6)}
 #smkv-tp span{font:600 12px/1 system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.75);padding:4px 7px;border-radius:5px;font-variant-numeric:tabular-nums}
 #smkv-controls .smkv-row{display:flex;align-items:center;gap:8px;margin-top:4px}
+#smkv-player #smkv-skip{position:absolute;right:22px;bottom:84px;z-index:6;padding:10px 18px;font:600 15px system-ui,sans-serif;color:#fff;background:rgba(20,22,28,.78);border:1px solid rgba(255,255,255,.55);border-radius:8px;cursor:pointer;backdrop-filter:blur(4px)}
+#smkv-player #smkv-skip:hover{background:rgba(255,255,255,.92);color:#111}#smkv-player #smkv-skip[hidden]{display:none}
 #smkv-lock{position:fixed;inset:0;z-index:60;touch-action:none;cursor:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
 #smkv-lock.hint{cursor:default}
 #smkv-lock #smkv-lockbtn{position:absolute;left:max(5%,calc(env(safe-area-inset-left) + 12px));top:50%;transform:translateY(-50%);width:64px;height:64px;border-radius:50%;border:none;background:rgba(0,0,0,.6);color:#fff;font-size:28px;padding:0;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .2s;box-shadow:0 2px 12px rgba(0,0,0,.4)}

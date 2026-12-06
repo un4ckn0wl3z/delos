@@ -77,6 +77,8 @@ type Server struct {
 	crashes     *Crashes
 	guestLive   *GuestLive
 	trafficHist *TrafficHistory
+	intros      *Intros
+	introRun    introRunner
 	requests    *Requests
 	started     time.Time
 }
@@ -223,6 +225,7 @@ func main() {
 	s.crashes = NewCrashes(cfg.DataDir)
 	s.guestLive = NewGuestLive()
 	s.trafficHist = NewTrafficHistory(cfg.DataDir)
+	s.intros = NewIntros(cfg.DataDir)
 	s.requests = NewRequests(s)
 	s.playlists = NewPlaylists(cfg.DataDir)
 	s.stats = NewStats(cfg.DataDir)
@@ -289,6 +292,7 @@ func main() {
 	mux.HandleFunc("POST /api/guest/now", s.auth(s.handleGuestNow))
 	s.trafficHistoryRoutes(mux)
 	s.dataRoutes(mux)
+	s.introRoutes(mux)
 
 	s.flushOnExit()
 	srv := &http.Server{

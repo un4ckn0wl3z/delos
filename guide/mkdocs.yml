@@ -133,6 +133,7 @@ nav:
       - admin/settings.md
       - admin/open-house.md
       - admin/snapshots.md
+      - admin/skip-intro.md
       - admin/crash-reports.md
       - admin/data.md
       - admin/maintenance.md
