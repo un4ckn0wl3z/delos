@@ -215,9 +215,26 @@ class Settings {
   /// Make TV copies (convert ahead) of new files on this PC automatically.
   bool get dlnaAutoCopy => _p.getBool('dlnaAutoCopy') ?? false;
   set dlnaAutoCopy(bool v) => _p.setBool('dlnaAutoCopy', v);
-  /// Where online files are converted: pc | server.
+  /// Where online files are converted: pc | server. (Audio only: video is always converted on this PC.)
   String get dlnaConvertAt => _p.getString('dlnaConvertAt') ?? 'pc';
   set dlnaConvertAt(String v) => _p.setString('dlnaConvertAt', v);
+  /// Encode video the TV can't play (kinds in [dlnaBadVideo], see VideoConv.kinds) again, on this PC.
+  bool get dlnaFixVideo => _p.getBool('dlnaFixVideo') ?? true;
+  set dlnaFixVideo(bool v) => _p.setBool('dlnaFixVideo', v);
+  List<String> get dlnaBadVideo => _p.getStringList('dlnaBadVideo') ?? const ['h264_10bit', 'mpeg4', 'wmv', 'old'];
+  set dlnaBadVideo(List<String> v) => _p.setStringList('dlnaBadVideo', v);
+  /// Draw the forced / default picture subtitle (PGS, VobSub) into the picture, for TVs that don't show them.
+  bool get dlnaBurnSubs => _p.getBool('dlnaBurnSubs') ?? false;
+  set dlnaBurnSubs(bool v) => _p.setBool('dlnaBurnSubs', v);
+  /// Video encoder: auto | nvenc | qsv | amf | videotoolbox | cpu.
+  String get dlnaEncoder => _p.getString('dlnaEncoder') ?? 'auto';
+  set dlnaEncoder(String v) => _p.setString('dlnaEncoder', v);
+  /// Converted video as: hevc (keeps 10-bit / HDR) | h264 (every TV).
+  String get dlnaVideoCodec => _p.getString('dlnaVideoCodec') ?? 'hevc';
+  set dlnaVideoCodec(String v) => _p.setString('dlnaVideoCodec', v);
+  /// high | balanced | fast.
+  String get dlnaVideoQuality => _p.getString('dlnaVideoQuality') ?? 'balanced';
+  set dlnaVideoQuality(String v) => _p.setString('dlnaVideoQuality', v);
   /// YouTube into a music library: "m4a" (as YouTube has it) or "mp3".
   String get ytAudio => _p.getString('ytAudio') ?? 'm4a';
   set ytAudio(String v) => _p.setString('ytAudio', v);

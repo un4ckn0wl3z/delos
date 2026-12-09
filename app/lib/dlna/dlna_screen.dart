@@ -4,10 +4,11 @@ import 'package:flutter/material.dart';
 
 import 'dlna_host.dart';
 import 'keep_awake.dart';
+import 'video_conv.dart';
 
 String _size(int b) => b >= 1 << 30 ? '${(b / (1 << 30)).toStringAsFixed(1)} GB' : '${(b / (1 << 20)).toStringAsFixed(0)} MB';
 
-/// Every file whose audio gets converted, with its TV copy (make / delete one).
+/// Every file that gets converted (sound, picture or subtitles), with its TV copy (make / delete one).
 class TvCopiesScreen extends StatefulWidget {
   const TvCopiesScreen({super.key});
   @override
@@ -69,7 +70,7 @@ class _TvCopiesScreenState extends State<TvCopiesScreen> {
                           ? 'Queued'
                           : has
                               ? 'TV copy ready · ${_size(size)}'
-                              : '${e.section.isEmpty ? 'This PC' : 'Online · ${e.section}'} · converted while you watch'),
+                              : '${e.section.isEmpty ? 'This PC' : 'Online · ${e.section}'} · ${DlnaHost.whatOf(e)} · converted while you watch'),
                   trailing: busy
                       ? SizedBox(width: 24, height: 24, child: CircularProgressIndicator(value: h.copyProgress > 0 ? h.copyProgress : null, strokeWidth: 3))
                       : has
@@ -184,7 +185,6 @@ class _DlnaScreenState extends State<DlnaScreen> {
     final s = h.settings;
     if (s == null) return const [];
     final bad = s.dlnaBadAudio;
-    final dl = h.ffmpegProgress;
     final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
     return [
       _head(context, 'Audio the TV can\'t play'),
@@ -217,22 +217,165 @@ class _DlnaScreenState extends State<DlnaScreen> {
           padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
           child: Text('Pick what your TV can\'t play. Newer LG TVs (2023+) play DTS again — untick it if yours does.', style: muted),
         ),
+      ],
+    ];
+  }
+
+  /// ffmpeg on this PC: needed for sound, picture and subtitle conversion alike.
+  List<Widget> _converterSection(BuildContext context) {
+    final s = h.settings;
+    if (s == null || !(s.dlnaFixAudio || s.dlnaFixVideo || s.dlnaBurnSubs)) return const [];
+    final dl = h.ffmpegProgress;
+    return [
+      ListTile(
+        leading: const Icon(Icons.build_circle_outlined),
+        title: const Text('Converter (ffmpeg) on this PC'),
+        subtitle: dl != null
+            ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(dl >= 1 ? 'Unpacking…' : 'Downloading… ${(dl * 100).round()}%'),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(value: dl >= 1 ? null : dl),
+              ])
+            : Text(h.ffmpegPath != null
+                ? 'Ready${h.convertCount > 0 ? ' — ${h.convertCount} files get converted' : ''}'
+                    '${(h.server?.converting ?? 0) > 0 ? ' · converting ${h.server!.converting} now' : ''}'
+                : h.ffmpegError != null
+                    ? "Download failed: ${h.ffmpegError}"
+                    : 'Not installed — needed to check and convert files on this PC (≈ 150 MB download)'),
+        trailing: h.ffmpegPath == null && dl == null ? FilledButton.tonal(onPressed: h.ffmpegDownload, child: const Text('Download')) : null,
+      ),
+    ];
+  }
+
+  List<Widget> _videoSection(BuildContext context) {
+    final s = h.settings;
+    if (s == null) return const [];
+    final bad = s.dlnaBadVideo;
+    final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
+    final any = s.dlnaFixVideo || s.dlnaBurnSubs;
+    final enc = h.encoder;
+    final found = h.encoders.where((e) => e != 'cpu').toList();
+    return [
+      _head(context, 'Video the TV can\'t play'),
+      SwitchListTile(
+        secondary: const Icon(Icons.movie_filter_outlined),
+        title: const Text('Convert it for the TV'),
+        subtitle: const Text('The picture is encoded again on this PC — on the graphics card when there is one. '
+            'Only the files below; everything else still plays as it is.'),
+        value: s.dlnaFixVideo,
+        onChanged: (v) {
+          s.dlnaFixVideo = v;
+          h.changed();
+        },
+      ),
+      if (s.dlnaFixVideo) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(72, 0, 16, 4),
+          child: Wrap(spacing: 8, runSpacing: 4, children: [
+            for (final (c, label) in VideoConv.kinds)
+              FilterChip(
+                label: Text(label),
+                selected: bad.contains(c),
+                onSelected: (on) {
+                  s.dlnaBadVideo = on ? [...bad, c] : bad.where((x) => x != c).toList();
+                  h.changed();
+                },
+              ),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
+          child: Text('Pick what your TV can\'t play. Most TVs from the last few years play HEVC, VP9 and AV1; '
+              '10-bit H.264 (anime) and the old AVI codecs almost never.', style: muted),
+        ),
+      ],
+      SwitchListTile(
+        secondary: const Icon(Icons.subtitles_outlined),
+        title: const Text('Draw picture subtitles into the video'),
+        subtitle: const Text('For TVs that don\'t show PGS / VobSub subtitles (Blu-ray, DVD): the forced track, '
+            'else the default one, is drawn into the picture. Text subtitles still go to the TV as they are.'),
+        value: s.dlnaBurnSubs,
+        onChanged: (v) {
+          s.dlnaBurnSubs = v;
+          h.changed();
+        },
+      ),
+      if (any) ...[
         ListTile(
-          leading: const Icon(Icons.build_circle_outlined),
-          title: const Text('Converter (ffmpeg) on this PC'),
-          subtitle: dl != null
-              ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(dl >= 1 ? 'Unpacking…' : 'Downloading… ${(dl * 100).round()}%'),
-                  const SizedBox(height: 6),
-                  LinearProgressIndicator(value: dl >= 1 ? null : dl),
-                ])
-              : Text(h.ffmpegPath != null
-                  ? 'Ready${h.convertCount > 0 ? ' — ${h.convertCount} files get converted' : ''}'
-                      '${(h.server?.converting ?? 0) > 0 ? ' · converting ${h.server!.converting} now' : ''}'
-                  : h.ffmpegError != null
-                      ? "Download failed: ${h.ffmpegError}"
-                      : 'Not installed — needed to check and convert files on this PC (≈ 150 MB download)'),
-          trailing: h.ffmpegPath == null && dl == null ? FilledButton.tonal(onPressed: h.ffmpegDownload, child: const Text('Download')) : null,
+          leading: const Icon(Icons.memory),
+          title: const Text('Encoder'),
+          subtitle: Text(h.ffmpegPath == null
+              ? 'Install the converter below first'
+              : h.encodersChecking
+                  ? 'Checking this PC\'s graphics card…'
+                  : found.isEmpty
+                      ? 'No graphics card encoder works here: the CPU does it (heavy, 1080p at most while watching)'
+                      : 'Works here: ${found.map((e) => VideoConv.encoderNames[e]).join(', ')} · in use: ${VideoConv.encoderNames[enc]}'),
+          trailing: h.ffmpegPath == null || h.encodersChecking
+              ? null
+              : IconButton(tooltip: 'Check again', icon: const Icon(Icons.refresh), onPressed: h.detectEncoders),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
+          child: DropdownButton<String>(
+            value: s.dlnaEncoder,
+            isExpanded: true,
+            items: [
+              DropdownMenuItem(value: 'auto', child: Text('Automatic${found.isNotEmpty ? ' (${VideoConv.encoderNames[found.first]})' : ''}')),
+              for (final e in VideoConv.encoders)
+                DropdownMenuItem(
+                  value: e,
+                  enabled: h.encoders.isEmpty || h.encoders.contains(e),
+                  child: Text('${VideoConv.encoderNames[e]}${h.encoders.isNotEmpty && !h.encoders.contains(e) ? ' — not on this PC' : ''}'),
+                ),
+            ],
+            onChanged: (v) {
+              if (v == null) return;
+              s.dlnaEncoder = v;
+              h.changed();
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(72, 4, 16, 4),
+          child: SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'hevc', label: Text('HEVC')),
+              ButtonSegment(value: 'h264', label: Text('H.264')),
+            ],
+            selected: {s.dlnaVideoCodec},
+            onSelectionChanged: (v) {
+              s.dlnaVideoCodec = v.first;
+              h.changed();
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(72, 4, 16, 4),
+          child: Text(
+              s.dlnaVideoCodec == 'hevc'
+                  ? 'HEVC: smaller, and 10-bit / HDR films stay HDR. For TVs from about 2016 on.'
+                  : 'H.264: plays on every TV, but 8-bit only — HDR films look washed out. On the CPU it\'s always H.264.',
+              style: muted),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(72, 8, 16, 8),
+          child: SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'high', label: Text('Best picture')),
+              ButtonSegment(value: 'balanced', label: Text('Balanced')),
+              ButtonSegment(value: 'fast', label: Text('Fastest')),
+            ],
+            selected: {s.dlnaVideoQuality},
+            onSelectionChanged: (v) {
+              s.dlnaVideoQuality = v.first;
+              h.changed();
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(72, 0, 16, 8),
+          child: Text('Always done on this PC, never on the server. Seeking works by time; a TV copy (below) seeks like a normal file.', style: muted),
         ),
       ],
     ];
@@ -240,7 +383,7 @@ class _DlnaScreenState extends State<DlnaScreen> {
 
   List<Widget> _copySection(BuildContext context) {
     final s = h.settings;
-    if (s == null || !s.dlnaFixAudio) return const [];
+    if (s == null || !(s.dlnaFixAudio || s.dlnaFixVideo || s.dlnaBurnSubs)) return const [];
     final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
     final cands = h.candidates;
     final have = cands.where((c) => c.$2).length;
@@ -459,6 +602,8 @@ class _DlnaScreenState extends State<DlnaScreen> {
         ],
         ..._castSection(context),
         ..._audioSection(context),
+        ..._videoSection(context),
+        ..._converterSection(context),
         ..._copySection(context),
         ..._onlineSection(context),
         const Divider(),

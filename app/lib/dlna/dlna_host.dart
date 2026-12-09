@@ -15,12 +15,15 @@ import '../settings.dart';
 import 'dlna_cast.dart';
 import 'dlna_server.dart';
 import 'keep_awake.dart';
+import 'video_conv.dart';
 
 part 'cast_bridge.dart';
 
 /// Runs the DLNA server on this PC (Windows): the files saved for offline use, and optionally the
 /// server's libraries passed through this PC ("Online"). Audio a TV can't play (DTS, TrueHD) is
-/// converted to AC3 on the fly — here with ffmpeg, or on the server for online files.
+/// converted to AC3 on the fly — here with ffmpeg, or on the server for online files. Video a TV
+/// can't play (10-bit H.264, Xvid…) is encoded again here, on the graphics card when there is one,
+/// and picture subtitles can be drawn into the picture — never on the server.
 class DlnaHost extends ChangeNotifier {
   DlnaHost._();
   static final instance = DlnaHost._();
@@ -181,6 +184,7 @@ class DlnaHost extends ChangeNotifier {
       ffmpegPath = fp;
       ffprobePath = pp;
       server?.touch();
+      detectEncoders();
       _probeAll();
     } catch (e) {
       ffmpegError = '$e';
@@ -192,6 +196,73 @@ class DlnaHost extends ChangeNotifier {
       ffmpegProgress = null;
       notifyListeners();
     }
+  }
+
+  // ------------------------------------------------------------------ video encoders
+
+  /// Encoders that work here, graphics cards first ('cpu' last; empty until checked).
+  List<String> encoders = const [];
+  bool encodersChecking = false;
+
+  /// Tries each graphics card encoder with a short test (once per start / ffmpeg download).
+  Future<void> detectEncoders() async {
+    final ff = ffmpegPath;
+    if (ff == null || encodersChecking) return;
+    encodersChecking = true;
+    notifyListeners();
+    try {
+      encoders = await VideoConv.detect(ff);
+      debugPrint('dlna: video encoders ${encoders.join(', ')}');
+    } catch (_) {
+      encoders = const ['cpu'];
+    }
+    encodersChecking = false;
+    server?.touch();
+    notifyListeners();
+  }
+
+  /// The encoder in use: the one picked in Settings when it works here, else the first that does.
+  String get encoder {
+    final want = _settings?.dlnaEncoder ?? 'auto';
+    if (want != 'auto' && (encoders.contains(want) || encoders.isEmpty && want == 'cpu')) return want;
+    return encoders.isEmpty ? 'cpu' : encoders.first;
+  }
+
+  VideoOut get videoOut => VideoOut(
+        encoder: encoder,
+        codec: _settings?.dlnaVideoCodec ?? 'hevc',
+        quality: _settings?.dlnaVideoQuality ?? 'balanced',
+      );
+
+  /// What to do with the picture of a checked file (null: copied as it is).
+  VideoSpec? _videoSpec(Map<String, dynamic>? p) {
+    final s = _settings;
+    final v = p?['v'];
+    if (s == null || v is! List || v.length < 5 || ffmpegPath == null) return null;
+    final codec = '${v[0]}', profile = '${v[1]}', pix = '${v[2]}';
+    final reencode = s.dlnaFixVideo && VideoConv.isBad(codec, profile, pix, s.dlnaBadVideo);
+    var burn = -1, sw = 0, sh = 0;
+    final subs = p?['subs'];
+    if (s.dlnaBurnSubs && subs is List) {
+      final l = [for (final t in subs) if (t is List && t.length >= 6) t];
+      burn = VideoConv.pickBurn([for (final t in l) ('${t[0]}', t[2] == true, t[3] == true)]);
+      if (burn >= 0) {
+        sw = (l[burn][4] as num?)?.toInt() ?? 0;
+        sh = (l[burn][5] as num?)?.toInt() ?? 0;
+      }
+    }
+    final spec = VideoSpec(
+      codec: codec,
+      profile: profile,
+      pixFmt: pix,
+      width: (v[3] as num?)?.toInt() ?? 0,
+      height: (v[4] as num?)?.toInt() ?? 0,
+      reencode: reencode,
+      burn: burn,
+      subWidth: sw,
+      subHeight: sh,
+    );
+    return spec.active ? spec : null;
   }
 
   // ------------------------------------------------------------------ audio check
@@ -237,13 +308,46 @@ class DlnaHost extends ChangeNotifier {
   Future<Map<String, dynamic>?> _probeLocal(String file) async {
     final p = ffprobePath;
     if (p == null) return null;
-    final r = await Process.run(p, ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_name,channels:stream_disposition=default', '-of', 'json', file]);
+    final r = await Process.run(p, [
+      '-v', 'error',
+      '-show_entries', 'stream=codec_type,codec_name,profile,pix_fmt,width,height,channels:stream_disposition=default,forced,attached_pic',
+      '-of', 'json', file,
+    ]);
     if (r.exitCode != 0) return null;
-    final st = ((jsonDecode('${r.stdout}') as Map)['streams'] as List? ?? const [])
-        .map((s) => {'codec': (s as Map)['codec_name'], 'channels': s['channels'], 'default': (s['disposition'] as Map?)?['default'] == 1})
-        .toList();
-    return _pick(st);
+    final all = ((jsonDecode('${r.stdout}') as Map)['streams'] as List? ?? const []).cast<Map>();
+    final audio = [
+      for (final s in all)
+        if (s['codec_type'] == 'audio') {'codec': s['codec_name'], 'channels': s['channels'], 'default': (s['disposition'] as Map?)?['default'] == 1}
+    ];
+    final video = all.where((s) => s['codec_type'] == 'video' && (s['disposition'] as Map?)?['attached_pic'] != 1).firstOrNull;
+    return {
+      ..._pick(audio),
+      'v': _v(video?['codec_name'], video?['profile'], video?['pix_fmt'], video?['width'], video?['height']),
+      'subs': [
+        for (final s in all)
+          if (s['codec_type'] == 'subtitle')
+            _sub(s['codec_name'], (s['disposition'] as Map?)?['default'] == 1, (s['disposition'] as Map?)?['forced'] == 1, s['width'], s['height'])
+      ],
+    };
   }
+
+  /// A file's picture as kept in the probe cache: [codec, profile, pix_fmt, width, height] ([] = none).
+  static List<Object> _v(Object? codec, Object? profile, Object? pix, Object? w, Object? h) => codec == null
+      ? const []
+      : ['$codec'.toLowerCase(), '${profile ?? ''}', '${pix ?? ''}', (w as num?)?.toInt() ?? 0, (h as num?)?.toInt() ?? 0];
+
+  /// A subtitle track as kept in the probe cache: [codec, picture?, default, forced, width, height].
+  static List<Object> _sub(Object? codec, bool def, bool forced, Object? w, Object? h) {
+    final c = '${codec ?? ''}'.toLowerCase();
+    return [c, VideoConv.imageSubs.contains(c), def, forced, (w as num?)?.toInt() ?? 0, (h as num?)?.toInt() ?? 0];
+  }
+
+  /// The probe cache entry for a file the server checked.
+  static Map<String, dynamic> _fromInfo(ProbeInfo info) => {
+        ..._pick([for (final a in info.audio) {'codec': a.codec, 'channels': a.channels, 'default': a.isDefault}]),
+        'v': info.video == null ? const [] : _v(info.video!.codec, info.video!.profile, info.video!.pixFmt, info.video!.width, info.video!.height),
+        'subs': [for (final t in info.subs) _sub(t.codec, t.isDefault, t.forced, t.width, t.height)],
+      };
 
   /// This PC's file as ffprobe / ffmpeg read it: through the server's loopback route (a sandboxed
   /// Mac app's helper can't open the user's folders itself).
@@ -257,8 +361,7 @@ class DlnaHost extends ChangeNotifier {
   Future<Map<String, dynamic>?> _probeServer(String path) async {
     final api = _api;
     if (api == null) return null;
-    final info = await api.probe(path);
-    return _pick([for (final a in info.audio) {'codec': a.codec, 'channels': a.channels, 'default': a.isDefault}]);
+    return _fromInfo(await api.probe(path));
   }
 
   /// Checks the audio of files not checked yet, two at a time, in the background.
@@ -271,13 +374,14 @@ class DlnaHost extends ChangeNotifier {
       for (final it in items) {
         if (it.kind == 'music') continue;
         final sig = '${it.size}';
-        // (no 'all': checked before every track was kept)
-        if (_probes['l:${it.id}']?['sig'] != sig || _probes['l:${it.id}']?['all'] == null) todo.add(('l:${it.id}', it.file, false));
+        // (no 'all': checked before every track was kept; no 'v': before the video was checked too)
+        final pr = _probes['l:${it.id}'];
+        if (pr?['sig'] != sig || pr?['all'] == null || pr?['v'] == null) todo.add(('l:${it.id}', it.file, false));
       }
       for (final it in _online) {
         if (it.$2.kind == 'music') continue;
         final pr = _probes['s:${it.$2.path}'];
-        if (pr?['sig'] != '${it.$2.size}' || pr?['all'] == null) todo.add(('s:${it.$2.path}', it.$2.path, true));
+        if (pr?['sig'] != '${it.$2.size}' || pr?['all'] == null || pr?['v'] == null) todo.add(('s:${it.$2.path}', it.$2.path, true));
       }
       for (var i = 0; i < todo.length && running; i += 2) {
         await Future.wait([
@@ -338,12 +442,13 @@ class DlnaHost extends ChangeNotifier {
   /// Files that would be converted now (for the settings page).
   int get convertCount {
     var n = 0;
+    bool conv(Map<String, dynamic>? p) => _bad(p) || _videoSpec(p) != null;
     for (final it in items) {
-      if (it.kind != 'music' && _bad(_probes['l:${it.id}'])) n++;
+      if (it.kind != 'music' && conv(_probes['l:${it.id}'])) n++;
     }
     if (_settings?.dlnaOnline ?? false) {
       for (final o in _online) {
-        if (o.$2.kind != 'music' && _bad(_probes['s:${o.$2.path}'])) n++;
+        if (o.$2.kind != 'music' && conv(_probes['s:${o.$2.path}'])) n++;
       }
     }
     return n;
@@ -513,7 +618,8 @@ class DlnaHost extends ChangeNotifier {
 
     for (final it in items) {
       final p = _probes['l:${it.id}'];
-      final conv = it.kind != 'music' && _bad(p);
+      final audio = it.kind != 'music' && _bad(p);
+      final video = it.kind == 'music' ? null : _videoSpec(p);
       out.add(withCopy(DlnaEntry(
         key: it.id,
         file: it.file,
@@ -533,7 +639,9 @@ class DlnaHost extends ChangeNotifier {
         genres: it.genres,
         overview: it.overview,
         added: it.added,
-        convert: conv,
+        convert: audio || video != null,
+        fixAudio: audio,
+        video: video,
         audioIndex: (p?['idx'] as num?)?.toInt() ?? 0,
         audioChannels: (p?['ch'] as num?)?.toInt() ?? 2,
         audioTracks: _tracks(p),
@@ -545,7 +653,8 @@ class DlnaHost extends ChangeNotifier {
       final atServer = s.dlnaConvertAt == 'server';
       for (final (l, o) in _online) {
         final p = _probes['s:${o.path}'];
-        final conv = o.kind != 'music' && _bad(p);
+        final audio = o.kind != 'music' && _bad(p);
+        final video = o.kind == 'music' ? null : _videoSpec(p);
         final idx = (p?['idx'] as num?)?.toInt() ?? 0;
         out.add(withCopy(DlnaEntry(
           key: 's:${o.path}',
@@ -569,11 +678,14 @@ class DlnaHost extends ChangeNotifier {
           overview: o.overview,
           added: o.added,
           headers: o.poster.contains('/api/') ? auth : const {},
-          convert: conv,
+          convert: audio || video != null,
+          fixAudio: audio,
+          video: video,
           audioIndex: idx,
           audioChannels: (p?['ch'] as num?)?.toInt() ?? 2,
           audioTracks: _tracks(p),
-          serverConvert: conv && atServer ? (start) => api.tvStreamUrl(o.path, audio: idx, start: start, bad: s.dlnaBadAudio) : null,
+          // the server may convert sound (light); the picture is always done here
+          serverConvert: audio && video == null && atServer ? (start) => api.tvStreamUrl(o.path, audio: idx, start: start, bad: s.dlnaBadAudio) : null,
         )));
       }
     }
@@ -613,11 +725,20 @@ class DlnaHost extends ChangeNotifier {
     return '${e.show.isNotEmpty ? '${e.show} · ' : ''}$c${e.episodeTitle.isNotEmpty ? ' · ${e.episodeTitle}' : ''}';
   }
 
+  /// What gets converted in [e], for the lists: "sound", "picture", "subtitle drawn in".
+  static String whatOf(DlnaEntry e) => [
+        if (e.convert && e.fixAudio) 'sound',
+        if (e.video?.reencode ?? false) 'picture',
+        if ((e.video?.burn ?? -1) >= 0) 'subtitle drawn in',
+      ].join(' + ');
+
   /// [e] has a TV copy that's current: same file, and (2.8.49+) every audio track in it when the
   /// file has several — older copies kept only one, so they're made again.
   bool _copyOk(DlnaEntry e) {
     final c = _copies[e.key];
     if (c == null || c['sig'] != '${e.size}' || !File('${c['file']}').existsSync()) return false;
+    // made with the video converted another way (or not at all): made again
+    if ('${c['how'] ?? ''}' != (e.video?.how ?? '')) return false;
     return e.audioTracks.length <= 1 || c['tracks'] == 'all';
   }
 
@@ -701,11 +822,13 @@ class DlnaHost extends ChangeNotifier {
       final part = File('$out.part');
       final err = StringBuffer();
       try {
+        final vo = videoOut;
         final p = await Process.start(ff, [
           '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
           '-reconnect', '1', '-reconnect_on_network_error', '1',
+          ...DlnaServer.inputArgs(e, out: vo),
           '-i', srv.inputOf(e),
-          ...DlnaServer.convertArgs(e, subs: DlnaServer.isMkv(e)),
+          ...DlnaServer.convertArgs(e, subs: DlnaServer.isMkv(e), out: vo),
           '-progress', 'pipe:1', '-nostats',
           '-f', 'matroska', part.path,
         ]);
@@ -723,7 +846,13 @@ class DlnaHost extends ChangeNotifier {
         final code = await p.exitCode;
         if (code == 0 && !_copyCancel) {
           await part.rename(out);
-          _copies[key] = {'file': out, 'sig': '${e.size}', 'size': File(out).lengthSync(), if (e.audioTracks.length > 1) 'tracks': 'all'};
+          _copies[key] = {
+            'file': out,
+            'sig': '${e.size}',
+            'size': File(out).lengthSync(),
+            if (e.audioTracks.length > 1) 'tracks': 'all',
+            if (e.video != null) 'how': e.video!.how,
+          };
           _saveCopies();
           srv.touch();
         } else {
@@ -766,7 +895,7 @@ class DlnaHost extends ChangeNotifier {
         uuid = '${hex(8)}-${hex(4)}-4${hex(3)}-a${hex(3)}-${hex(12)}';
         s.dlnaUuid = uuid;
       }
-      final srv = DlnaServer(name: name, uuid: uuid, entries: _entries, log: debugPrint, ffmpeg: () => ffmpegPath);
+      final srv = DlnaServer(name: name, uuid: uuid, entries: _entries, log: debugPrint, ffmpeg: () => ffmpegPath, videoOut: () => videoOut);
       await srv.start();
       server = srv;
       try {
@@ -781,6 +910,7 @@ class DlnaHost extends ChangeNotifier {
       _onlineTimer = Timer.periodic(const Duration(minutes: 15), (_) => refreshOnline());
       refreshOnline();
       _probeAll();
+      if (encoders.isEmpty) detectEncoders();
       cast.start();
     } catch (e) {
       error = '$e';

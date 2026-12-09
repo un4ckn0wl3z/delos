@@ -43,7 +43,7 @@
 | 🎉 | **Watch party, chat & ranking** — watch together in sync, see what friends play, badges. |
 | 👤 | **Profiles & watchlists** — anyone's page shows what they're watching, what they've watched and what they want to watch. |
 | 📱 | **Remote control** — your phone drives Delos on the PC / TV, over the internet — and any DLNA TV at home through the desktop app (**Play on… → TV**). |
-| 📺 | **DLNA for TVs** from the desktop app, with on-the-fly audio conversion and TV copies. |
+| 📺 | **DLNA for TVs** from the desktop app, converting what the TV can't play on the fly — sound, and video on the graphics card — or ahead as TV copies. |
 | 🎮 | **Discord** — the desktop app shows *Watching …* / *Listening to …* with the poster on your Discord profile (Settings → Discord), and the web app does too with the small [Delos Bridge](#-use-it-in-a-browser); admins can add a *Join our Discord* button for everyone. |
 | 🛡️ | **Multi-user** with roles, per-library access, limits, announcements and a full admin dashboard. |
 
@@ -361,13 +361,14 @@ The desktop apps (Windows, macOS, Linux) can act as a DLNA media server so a sma
 
 - Turn it on: Settings → **Share to TV (DLNA)** (or 📺 in Offline). On Windows allow Delos on *Private networks* when asked; on Linux with a firewall allow UDP 1900 and TCP 58200.
 - On the TV: LG → Media Player / Photo & Video; Samsung → Connected devices; Android TV → VLC / Kodi (UPnP). Open **Delos (PC name)**: Recently added, Movies, TV shows → seasons → episodes, Videos, Music (albums / artists / all songs), with posters.
-- Files are sent as they are (no transcoding), with seeking; a `.srt` next to a video is offered to the TV as subtitles.
+- Files are sent as they are, with seeking (only what the TV can't play gets converted, below); a `.srt` next to a video is offered to the TV as subtitles.
 - It runs while the app is open; rename it on the same page.
 - The computer doesn't go to sleep while a TV is playing from it (or paused in the last few minutes) or while converting; on Modern Standby PCs (ROG Ally, most laptops) the screen stays on for that, since screen-off is sleep there. Can be turned off.
 - **Audio the TV can't play** (DTS, TrueHD/Atmos — you pick which): converted to Dolby Digital 5.1 on the fly, the picture untouched, seeking by time. Needs the converter (ffmpeg), which the page downloads for you (≈ 150 MB).
+- **Video the TV can't play** (10-bit H.264, Xvid / DivX, WMV, old codecs — you pick which): the picture is encoded again on the PC while you watch, on the graphics card when there is one (NVIDIA NVENC, Intel Quick Sync, AMD AMF, Apple VideoToolbox), else the CPU. HEVC keeps 10-bit / HDR; H.264 for every TV. Optionally draws the forced / default **picture subtitle** (PGS, VobSub) into the picture for TVs that don't show them. Always on the PC, never on the server.
 - **Convert ahead (TV copies)**: make a converted copy of a file (or all of them, or automatically for new files) so nothing is converted while you watch and seeking works on every TV. Copies live in the app's folder; delete them any time. Online files can get a copy too (fetched from the server).
 - **Play on a TV from your phone**: the TVs this PC sees are listed on the page and on your phone's *Play on…* / Remote (see Remote control).
-- **Online library (passthrough)**: also show the server's libraries in an "Online" folder; files stream from the server through the PC (seeking works). For files that need converting, choose where: **This PC** (ffmpeg on the PC) or **Server** (the seedbox converts; uses its CPU).
+- **Online library (passthrough)**: also show the server's libraries in an "Online" folder; files stream from the server through the PC (seeking works). For files whose sound needs converting, choose where: **This PC** (ffmpeg on the PC) or **Server** (the seedbox converts; uses its CPU). Video is always converted on the PC.
 
 </details>
 

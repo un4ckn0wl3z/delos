@@ -12,6 +12,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'video_conv.dart';
+
 /// One playable file.
 class DlnaEntry {
   DlnaEntry({
@@ -42,6 +44,8 @@ class DlnaEntry {
     this.audioTracks = const [],
     this.headers = const {},
     this.origin = '',
+    this.fixAudio = true,
+    this.video,
   });
 
   /// Stable unique key (e.g. the offline store id).
@@ -59,8 +63,16 @@ class DlnaEntry {
   /// '' = this PC; otherwise the folder under "Online", e.g. the library name.
   final String section;
 
-  /// Audio the TV can't play: send it converted to AC3 (video copied), with time-based seeking.
+  /// Sent converted (as live Matroska, with time-based seeking): audio the TV can't play becomes AC3
+  /// ([fixAudio]), video it can't play is encoded again / picture subtitles drawn in ([video]).
   final bool convert;
+
+  /// The audio needs converting (false: only the video does; the audio is copied).
+  final bool fixAudio;
+
+  /// What happens to the picture (null or not [VideoSpec.active]: copied as it is). Always done on
+  /// this computer, never on the server.
+  final VideoSpec? video;
 
   /// When set, the converted stream comes from here (the server converts) instead of ffmpeg on this PC.
   final String Function(double start)? serverConvert;
@@ -135,7 +147,7 @@ class _Node {
 }
 
 class DlnaServer {
-  DlnaServer({required this.name, required this.uuid, required this.entries, this.port = 58200, this.log, this.ffmpeg});
+  DlnaServer({required this.name, required this.uuid, required this.entries, this.port = 58200, this.log, this.ffmpeg, this.videoOut});
 
   String name;
   final String uuid; // without "uuid:"
@@ -145,6 +157,9 @@ class DlnaServer {
 
   /// ffmpeg.exe for converting on this PC (null = not available: such files play as they are).
   final String? Function()? ffmpeg;
+
+  /// How this computer encodes video (graphics card or CPU), for files whose video gets converted.
+  final VideoOut Function()? videoOut;
 
   /// Conversions running now (for the settings page).
   int converting = 0;
@@ -528,12 +543,19 @@ class DlnaServer {
   /// What ffmpeg on this machine reads for [e]: the server's URL, or this file via the loopback.
   String inputOf(DlnaEntry e) => e.remote ? e.url : 'http://127.0.0.1:$boundPort/r/${_fnv(e.key)}.${_ext(e.origin.isNotEmpty ? e.origin : e.file)}';
 
+  /// What goes before `-i` for [e] (decoding on the graphics card when its video is converted).
+  static List<String> inputArgs(DlnaEntry e, {VideoOut out = const VideoOut()}) => VideoConv.inputArgs(e.video, out);
+
   /// ffmpeg arguments that keep the video (and mkv subtitles) and turn the audio into AC3: every
-  /// track when they're known (see [DlnaEntry.audioTracks]), else just the one.
-  static List<String> convertArgs(DlnaEntry e, {required bool subs}) {
+  /// track when they're known (see [DlnaEntry.audioTracks]), else just the one. When [DlnaEntry.video]
+  /// says so, the video is encoded again with [out] (and a picture subtitle drawn in).
+  static List<String> convertArgs(DlnaEntry e, {required bool subs, VideoOut out = const VideoOut()}) {
     final t = e.audioTracks;
     final maps = <String>[], codecs = <String>[];
-    if (t.length > 1) {
+    if (!e.fixAudio && t.length <= 1) {
+      maps.addAll(['-map', '0:a?']);
+      codecs.addAll(['-c:a', 'copy']);
+    } else if (t.length > 1) {
       final first = e.audioIndex.clamp(0, t.length - 1);
       final order = [first, for (var i = 0; i < t.length; i++) if (i != first) i];
       for (var o = 0; o < order.length; o++) {
@@ -546,12 +568,15 @@ class DlnaServer {
       maps.addAll(['-map', '0:a:${e.audioIndex}?']);
       codecs.addAll(['-c:a', 'ac3', '-ac', '${e.audioChannels.clamp(1, 6)}', '-b:a', e.audioChannels > 2 ? '640k' : '224k']);
     }
-    return [
-      '-map', '0:v:0', ...maps,
-      if (subs) ...['-map', '0:s?', '-c:s', 'copy'] else '-sn',
-      '-c:v', 'copy', ...codecs,
-      '-dn', '-avoid_negative_ts', 'make_zero', '-max_muxing_queue_size', '4096',
-    ];
+    final v = e.video;
+    final subArgs = subs
+        ? ['-map', '0:s?', if (v != null && v.burn >= 0) ...['-map', '-0:s:${v.burn}'], '-c:s', 'copy']
+        : ['-sn'];
+    final tail = ['-dn', '-avoid_negative_ts', 'make_zero', '-max_muxing_queue_size', '4096'];
+    if (v == null || !v.active) {
+      return ['-map', '0:v:0', ...maps, ...subArgs, '-c:v', 'copy', ...codecs, ...tail];
+    }
+    return [...VideoConv.outputArgs(v, out), ...maps, ...subArgs, ...codecs, ...tail];
   }
 
   /// Whether the source of [e] is Matroska (its subtitles can be copied as they are).
@@ -780,7 +805,7 @@ class DlnaServer {
     return t;
   }
 
-  /// A file whose audio the TV can't play: video as it is, audio → AC3, as live Matroska.
+  /// A file the TV can't play as it is: audio → AC3 and/or the video encoded again, as live Matroska.
   /// Seeking: the TV asks for a time (TimeSeekRange.dlna.org) and the conversion restarts there.
   Future<void> _live(HttpRequest r, DlnaEntry e) async {
     final res = r.response;
@@ -813,13 +838,15 @@ class DlnaServer {
           } catch (_) {}
         }
       } else {
+        final vo = videoOut?.call() ?? const VideoOut();
         final args = [
           '-hide_banner', '-loglevel', 'error', '-nostdin',
           '-reconnect', '1', '-reconnect_on_network_error', '1',
           if (e.remote && e.headers.isNotEmpty) ...['-headers', e.headers.entries.map((h) => '${h.key}: ${h.value}\r\n').join()],
           if (start > 0) ...['-ss', start.toStringAsFixed(3)],
+          ...inputArgs(e, out: vo),
           '-i', inputOf(e),
-          ...convertArgs(e, subs: isMkv(e)),
+          ...convertArgs(e, subs: isMkv(e), out: vo),
           '-map_chapters', '-1',
           '-f', 'matroska', '-live', '1', 'pipe:1',
         ];

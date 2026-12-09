@@ -215,13 +215,17 @@ class CastBridge extends ChangeNotifier {
     if (found == null) throw StateError("Can't find that file on the server");
     final (lib, o) = found;
     // the audio tracks: the TV plays the default one; another one (or one it can't play) goes out converted
-    final tracks = o.kind == 'music' ? const <AudioInfo>[] : await api.probe(path).then((p) => p.audio).catchError((_) => const <AudioInfo>[]);
+    final info = o.kind == 'music' ? null : await api.probe(path).then<ProbeInfo?>((p) => p).catchError((_) => null);
+    final tracks = info?.audio ?? const <AudioInfo>[];
+    // the picture: encoded again here (graphics card) when the TV can't play it, or a subtitle drawn in
+    final video = info == null ? null : host._videoSpec(DlnaHost._fromInfo(info));
     var def = tracks.indexWhere((a) => a.isDefault);
     if (def < 0) def = 0;
     final idx = math.max(0, math.min(audio ?? def, tracks.isEmpty ? 0 : tracks.length - 1));
     final picked = tracks.isEmpty ? null : {'codec': tracks[idx].codec.toLowerCase(), 'ch': tracks[idx].channels, 'idx': idx};
     final all = [for (final t in tracks) (conv: host._badCodec(t.codec), ch: t.channels > 0 ? t.channels : 2)];
-    final conv = o.kind != 'music' && (idx != def || host._bad(picked) || all.any((t) => t.conv));
+    final audioConv = o.kind != 'music' && (idx != def || host._bad(picked) || all.any((t) => t.conv));
+    final conv = audioConv || video != null;
     final ch = tracks.isEmpty ? 2 : (tracks[idx].channels > 0 ? tracks[idx].channels : 2);
     final atServer = host._settings?.dlnaConvertAt == 'server' || host.ffmpegPath == null;
     final key = 'cast:$path#$idx';
@@ -248,10 +252,12 @@ class CastBridge extends ChangeNotifier {
       added: o.added,
       headers: o.poster.contains('/api/') ? api.authHeaders : const {},
       convert: conv,
+      fixAudio: audioConv,
+      video: video,
       audioIndex: idx,
       audioChannels: ch,
       audioTracks: all,
-      serverConvert: conv && atServer
+      serverConvert: audioConv && video == null && atServer
           ? (start) => api.tvStreamUrl(path, audio: idx, start: start, bad: host._settings?.dlnaBadAudio ?? const ['dts', 'truehd'])
           : null,
     );
@@ -274,7 +280,7 @@ class CastBridge extends ChangeNotifier {
         [for (final t in tracks) t.label], idx, next)
       ..lastPos = start;
     await ctl.play(r, m.uri, m.meta);
-    debugPrint('cast: "$title" on ${r.name}${conv ? ' (AC3)' : ''}');
+    debugPrint('cast: "$title" on ${r.name}${audioConv ? ' (AC3)' : ''}${video != null ? ' (video: ${host.encoder})' : ''}');
     if (start > 5) {
       // seek once the TV is actually playing (most refuse earlier)
       for (var i = 0; i < 30; i++) {

@@ -49,12 +49,15 @@ class AudioInfo {
 }
 
 class SubInfo {
-  SubInfo(this.index, this.codec, this.language, this.title, this.isDefault, this.forced, this.text);
+  SubInfo(this.index, this.codec, this.language, this.title, this.isDefault, this.forced, this.text, [this.width = 0, this.height = 0]);
   final int index;
   final String codec, language, title;
   final bool isDefault, forced, text;
+
+  /// Picture subtitles' canvas (0 = not known).
+  final int width, height;
   factory SubInfo.fromJson(Map j) => SubInfo(_i(j['index']), _s(j['codec']), _s(j['language']), _s(j['title']),
-      j['default'] == true, j['forced'] == true, j['text'] == true);
+      j['default'] == true, j['forced'] == true, j['text'] == true, _i(j['width']), _i(j['height']));
 
   String get label {
     final p = <String>[(language.isEmpty ? 'und' : language).toUpperCase()];
@@ -66,10 +69,10 @@ class SubInfo {
 }
 
 class VideoInfo {
-  VideoInfo(this.codec, this.width, this.height, this.pixFmt);
-  final String codec, pixFmt;
+  VideoInfo(this.codec, this.width, this.height, this.pixFmt, [this.profile = '']);
+  final String codec, pixFmt, profile;
   final int width, height;
-  factory VideoInfo.fromJson(Map j) => VideoInfo(_s(j['codec']), _i(j['width']), _i(j['height']), _s(j['pixFmt']));
+  factory VideoInfo.fromJson(Map j) => VideoInfo(_s(j['codec']), _i(j['width']), _i(j['height']), _s(j['pixFmt']), _s(j['profile']));
 }
 
 class ProbeInfo {
