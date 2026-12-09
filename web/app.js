@@ -2723,7 +2723,7 @@
         return { kind: 'music', path: A.cur.path, title: A.cur.title || A.cur.name, sub: [A.cur.artist, A.cur.album].filter(Boolean).join(' — '),
           image: A.cur.cover ? 'cover:' + A.cur.cover : '', pos: Math.round(aTime()), dur: Math.round(A.cur.duration || 0), playing: true };
       }
-      return null;
+      try { return tvbActivity(); } catch (_) { return null; } // nothing here: a TV this page drives (Delos Bridge)
     }
     async function heartbeat(force) {
       // the in-browser engine isn't the <video> the remote listens to: tell it here too (admin's Players, remotes)
@@ -2972,7 +2972,11 @@
       if (SO.es || !BR.me || !window.EventSource) return;
       const es = SO.es = new EventSource(new URL('api/events', BASE), { withCredentials: true });
       partySocial(es);
-      es.addEventListener('remote-cmd', (e) => { const c = JSON.parse(e.data); if (c.to === RM.id) remoteCmd(c).catch((x) => toast(x.message, 3000)); });
+      es.addEventListener('remote-cmd', (e) => {
+        const c = JSON.parse(e.data);
+        if (c.to === RM.id) remoteCmd(c).catch((x) => toast(x.message, 3000));
+        else if (tvbOwns(c.to)) tvbHandle(c); // a TV this page drives through Delos Bridge
+      });
       es.addEventListener('remote-state', poState);
       es.addEventListener('open', () => remoteHello(true));
       es.addEventListener('people', (e) => { SO.people = JSON.parse(e.data); drawPeople(); });
@@ -5507,12 +5511,14 @@
           box.innerHTML = list(g.map((d) => ({ icon: poDirect(d) ? '☁' : '💻', title: poRoute(d), d })), (x) => poRouteText(x.d));
           box.querySelectorAll('.smkv-pon').forEach((b) => b.onclick = () => start(g[+b.dataset.i]));
         };
+        const tvLink = `<div class="smkv-dim2" style="margin-top:8px">${TVB.on ? '' : 'TVs on this computer\'s network, straight from this browser: '}<a href="#" id="smkv-tvbset" style="color:#7cc4ff">📺 ${TVB.on ? 'TVs through Delos Bridge' : 'set up'}</a></div>`;
         if (!groups.length) {
-          box.innerHTML = '<p class="smkv-dim2">No other device is online. Open Delos on your PC, phone or TV, signed in as you. TVs show up while Delos on a computer at home runs its DLNA server, or while the Android app is open on the TV\'s Wi-Fi.</p>';
-          return;
+          box.innerHTML = '<p class="smkv-dim2">No other device is online. Open Delos on your PC, phone or TV, signed in as you. TVs show up while Delos on a computer at home runs its DLNA server, while the Android app is open on the TV\'s Wi-Fi, or through Delos Bridge on this computer.</p>' + tvLink;
+        } else {
+          box.innerHTML = list(groups.map((g) => ({ icon: poIcon(g[0]), title: g[0].name, g })), (x) => x.g.length > 1 ? `${x.g.length} ways: ${x.g.map(poRoute).join(' · ')}` : poSub(x.g[0])) + tvLink;
+          box.querySelectorAll('.smkv-pon').forEach((b) => b.onclick = () => { const g = groups[+b.dataset.i]; g.length > 1 ? pickRoute(g) : start(g[0]); });
         }
-        box.innerHTML = list(groups.map((g) => ({ icon: poIcon(g[0]), title: g[0].name, g })), (x) => x.g.length > 1 ? `${x.g.length} ways: ${x.g.map(poRoute).join(' · ')}` : poSub(x.g[0]));
-        box.querySelectorAll('.smkv-pon').forEach((b) => b.onclick = () => { const g = groups[+b.dataset.i]; g.length > 1 ? pickRoute(g) : start(g[0]); });
+        box.querySelector('#smkv-tvbset').onclick = (e) => { e.preventDefault(); tvbDialog(); };
       });
     }
     // the remote, in the same dialog: follows the device's state (remote-state events)
@@ -5629,6 +5635,245 @@
         case 'home': if (vid) closeVideo(); location.hash = '#/'; break;
       }
       remoteChanged();
+    }
+
+    // ------------------------------------------------------------ TVs through Delos Bridge (no PC, no phone)
+    // A page can't speak UPnP, so Delos Bridge (the same small program as for Discord) finds the TVs
+    // on this computer's network and passes our commands on. Like the phone (direct_cast.dart): each
+    // TV is a device of the account ("straight from the server, via <this browser>"), the TV fetches
+    // the file from the server itself with a TV token, commands come back through the server, and a
+    // TV still playing one of our TV-token URLs is taken back when the page opens again.
+    const TVB = { on: !!lsGet('tvBridge', false), tvs: [], now: {}, sent: {}, tick: 0, err: null, adopting: {} };
+    const TVB_AUDIO = [['dts', 'DTS'], ['truehd', 'TrueHD / Atmos'], ['eac3', 'E-AC3'], ['flac', 'FLAC'], ['opus', 'Opus']];
+    const TVB_VIDEO = [['h264_10bit', 'H.264 10-bit'], ['hevc', 'HEVC'], ['av1', 'AV1'], ['vp9', 'VP9'], ['vc1', 'VC-1'], ['mpeg2', 'MPEG-2'], ['mpeg4', 'Xvid / DivX'], ['wmv', 'WMV'], ['old', 'Other old']];
+    const tvbBadAudio = () => lsGet('tvBadAudio', ['dts', 'truehd']);
+    const tvbBadVideo = () => lsGet('tvBadVideo', ['h264_10bit', 'mpeg4', 'wmv', 'old']);
+    function tvbHash(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(36); }
+    function tvbDev(udn) { return 'tvb-' + tvbHash(RM.id + '|' + udn); }
+    function tvbOwns(id) { return TVB.on && TVB.tvs.some((t) => tvbDev(t.id) === id); }
+    // the kind of a video codec, as in the apps (app/lib/dlna/video_conv.dart)
+    function tvbVideoKind(v) {
+      const c = String(v.codec || '').toLowerCase(), ten = /(p010|1[02]le|1[02]be)/.test(v.pixFmt || '') || /main ?10|high ?10|\b(10|12)\b/i.test(v.profile || '');
+      if (c === 'h264') return ten ? 'h264_10bit' : '';
+      if (['hevc', 'av1', 'vp9', 'vc1'].includes(c)) return c;
+      if (c === 'mpeg2video' || c === 'mpeg1video') return 'mpeg2';
+      if (/^(mpeg4|msmpeg4v[123])$/.test(c)) return 'mpeg4';
+      if (/^wmv[123]$/.test(c)) return 'wmv';
+      if (/^(flv1|h263|rv[1-4]0|theora|vp6f?|vp8|cinepak|svq3)$/.test(c)) return 'old';
+      return '';
+    }
+    async function tvbCall(path, body) {
+      const r = await fetch(DB.url + '/v1/' + path, body === undefined ? { cache: 'no-store' }
+        : { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'text/plain' }, cache: 'no-store' });
+      const j = await r.json().catch(() => ({}));
+      if (j.app !== 'delos-bridge') throw new Error("Delos Bridge isn't running on this computer");
+      if (!r.ok) throw new Error(j.error || (r.status === 403 ? "This site isn't connected to Delos Bridge yet" : 'Delos Bridge: ' + r.status));
+      return j;
+    }
+    function tvbHello(t, state) { apiPost('remote/hello', { id: tvbDev(t.id), name: t.name, platform: 'tv', kind: 'dlna', state }).catch(() => {}); }
+    async function tvbTick() {
+      if (!TVB.on || guest()) return;
+      TVB.tick++;
+      if (TVB.tick % 30 === 1) {
+        try { TVB.tvs = (await tvbCall('tvs' + (TVB.tick === 1 ? '?search=1' : ''))).tvs || []; TVB.err = null; }
+        catch (x) { TVB.err = x.message; TVB.tvs = []; }
+        TVB.sent = {};
+        if (TVB.draw) TVB.draw();
+      }
+      for (const t of TVB.tvs) if (TVB.now[tvbDev(t.id)] || TVB.tick % 5 === 1) tvbReport(t);
+    }
+    setInterval(tvbTick, 2000);
+    // what a TV this page drives plays, for Discord and friends ("📺 on LG C6")
+    function tvbActivity() {
+      for (const t of TVB.tvs) {
+        const c = TVB.now[tvbDev(t.id)];
+        if (c && c.active) return { kind: c.kind === 'music' ? 'music' : 'video', path: c.path, title: c.title, sub: [c.sub, '📺 ' + t.name].filter(Boolean).join(' · '),
+          image: c.image || '', pos: Math.round(c.pos || 0), dur: Math.round(c.dur || 0), playing: !!c.playing };
+      }
+      return null;
+    }
+    async function tvbItem(path) {
+      const lib = String(path).split('/')[0], out = { title: String(path).split('/').pop(), sub: '', kind: 'video', dur: 0, image: '' };
+      try {
+        const d = await libData(lib), t = d.items.find((x) => x.path === path);
+        if (!t) return out;
+        out.dur = +t.duration || 0;
+        if (libType(lib) === 'music') { out.kind = 'music'; out.title = t.title || t.name; out.sub = [t.albumArtist, t.album].filter(Boolean).join(' — '); }
+        else {
+          out.kind = t.show && t.episode ? 'episode' : 'movie'; out.title = itemLabel(t, d);
+          const m = t.movieId && d.movies ? d.movies[t.movieId] : null, sh = t.show && d.shows ? d.shows[t.show] : null;
+          if (m && m.year) out.sub = String(m.year);
+          const img = (sh && sh.poster) || (m && m.poster) || '';
+          if (/^https:\/\//.test(img)) out.image = img;
+        }
+      } catch (_) { /* the file name will do */ }
+      return out;
+    }
+    async function tvbReport(t, force) {
+      const id = tvbDev(t.id);
+      let st;
+      try { st = await tvbCall('tv', { id: t.id, action: 'state' }); } catch (_) { return; }
+      let c = TVB.now[id];
+      if (!c && (st.state === 'PLAYING' || st.state === 'PAUSED_PLAYBACK')) c = tvbAdopt(t, st);
+      const route = { via: deviceName(), route: 'direct', udn: t.id };
+      let s;
+      if (c && (!st.uri || st.uri === c.uri || st.state === 'TRANSITIONING') && st.state !== 'NO_MEDIA_PRESENT' && !(st.state === 'STOPPED' && !c.starting)) {
+        const pos = c.offset + (st.pos || 0), dur = c.dur || st.duration || 0;
+        s = Object.assign({ kind: c.kind === 'music' ? 'music' : 'video', path: c.path, title: c.title, sub: c.sub, pos: Math.round(pos), dur: Math.round(dur),
+          playing: st.state === 'PLAYING', volume: st.volume < 0 ? 100 : st.volume }, route, c.audios.length > 1 ? { audios: c.audios, audioSel: c.audio } : {});
+        if (st.state === 'PLAYING') c.starting = false;
+        if (st.pos > 0) c.lastPos = pos;
+        const was = c.active && c.playing;
+        Object.assign(c, { active: true, playing: st.state === 'PLAYING', pos });
+        if (was !== c.playing) heartbeat(true); // Discord / friends follow play / pause on the TV
+        if (c.kind !== 'music' && st.pos > 0 && Date.now() - c.saved > 30000) { c.saved = Date.now(); pushProgress({ path: c.path, pos, duration: dur || undefined }); }
+      } else {
+        if (c && c.active) { c.active = false; heartbeat(true); }
+        if (c && !c.starting && st.state === 'STOPPED') {
+          if (c.kind !== 'music' && c.dur > 0 && c.lastPos > c.dur - 90) pushProgress({ path: c.path, pos: c.dur, duration: c.dur, done: true });
+          delete TVB.now[id];
+        }
+        s = Object.assign({ idle: true }, route, st.volume >= 0 ? { volume: st.volume } : {});
+      }
+      const key = [s.path, s.playing, s.volume, s.idle, s.audioSel, route.via].join('|'), last = TVB.sent[id], pos = s.pos || 0;
+      const expect = last ? last.pos + (s.playing ? (Date.now() - last.at) / 1000 : 0) : 0;
+      if (!force && last && last.key === key && Math.abs(pos - expect) <= 4 && Date.now() - last.at < 25000) return;
+      TVB.sent[id] = { key, at: Date.now(), pos };
+      tvbHello(t, s);
+    }
+    // a TV still playing a TV-token URL of this server (sent from here before the page was closed)
+    function tvbAdopt(t, st) {
+      let u;
+      try { u = new URL(st.uri); } catch (_) { return null; }
+      if (u.origin !== location.origin || !u.searchParams.get('tvt') || !u.searchParams.get('path')) return null;
+      const id = tvbDev(t.id), path = u.searchParams.get('path'), live = u.pathname.endsWith('/stream');
+      const c = TVB.now[id] = { uri: st.uri, path, title: path.split('/').pop(), sub: '', kind: 'video', dur: st.duration || 0, audios: [], audio: +u.searchParams.get('audio') || 0,
+        live, offset: live ? +u.searchParams.get('start') || 0 : 0, starting: false, lastPos: 0, saved: Date.now() };
+      if (!TVB.adopting[id]) {
+        TVB.adopting[id] = true;
+        tvbItem(path).then((x) => { if (TVB.now[id] === c) Object.assign(c, { title: x.title, sub: x.sub, kind: x.kind, image: x.image, dur: x.dur || c.dur }); delete TVB.sent[id]; }).finally(() => delete TVB.adopting[id]);
+      }
+      return c;
+    }
+    const tvbX = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    function tvbDidl(title, kind, uri, mime, live, dur) {
+      const cls = kind === 'music' ? 'object.item.audioItem.musicTrack' : kind === 'movie' ? 'object.item.videoItem.movie' : 'object.item.videoItem';
+      const feat = live ? 'DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000' : 'DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000';
+      const d = Math.round(dur || 0), hms = `${Math.floor(d / 3600)}:${String(Math.floor(d / 60) % 60).padStart(2, '0')}:${String(d % 60).padStart(2, '0')}.000`;
+      return '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:dlna="urn:schemas-dlna-org:metadata-1-0/">'
+        + `<item id="delos" parentID="0" restricted="1"><dc:title>${tvbX(title)}</dc:title><upnp:class>${cls}</upnp:class>`
+        + `<res protocolInfo="http-get:*:${mime}:${feat}"${!live && d > 0 ? ` duration="${hms}"` : ''}>${tvbX(uri)}</res></item></DIDL-Lite>`;
+    }
+    const TVB_MIME = { mkv: 'video/x-matroska', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', avi: 'video/x-msvideo', webm: 'video/webm', ts: 'video/mp2t', m2ts: 'video/mp2t',
+      wmv: 'video/x-ms-wmv', mpg: 'video/mpeg', mpeg: 'video/mpeg', flac: 'audio/flac', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav' };
+    async function tvbOpen(t, path, pos, audio) {
+      const x = await tvbItem(path);
+      const info = x.kind === 'music' ? null : await api('probe', { path }).catch(() => null);
+      const v = info && info.video, vk = v ? tvbVideoKind(v) : '';
+      if (vk && tvbBadVideo().includes(vk)) throw new Error(`The TV can't play this file's picture (${(TVB_VIDEO.find((k) => k[0] === vk) || [vk, vk])[1]}) — play it through a PC at home (Delos on the PC converts it)`);
+      const tracks = (info && info.audio) || [];
+      let def = tracks.findIndex((a) => a.default); if (def < 0) def = 0;
+      const idx = Math.max(0, Math.min(audio != null ? audio : def, Math.max(0, tracks.length - 1)));
+      const bad = tvbBadAudio(), isBad = (c) => { c = String(c || '').toLowerCase(); return bad.some((b) => c === b || (b === 'truehd' && c === 'mlp') || (b === 'dts' && c === 'dca')); };
+      const conv = x.kind !== 'music' && tracks.length > 0 && (idx !== def || tracks.some((a) => isBad(a.codec)));
+      const tok = await apiPost('tvtoken', { path });
+      if (conv && tok.convert === false) throw new Error("This file's sound needs converting for the TV, and the server doesn't do that for TVs — play it through a PC at home");
+      let start = pos;
+      if (start == null || start < 0) { const p = await api('progress', { path }).catch(() => null); start = (p && p.pos) || 0; }
+      const q = new URLSearchParams({ path, tvt: tok.token });
+      let uri, mime;
+      if (conv) {
+        Object.entries({ v: 'copy', fmt: 'mkv', audio: String(idx), aall: '1', abad: bad.join(','), start: String(start > 5 ? start : 0), acodec: 'ac3' }).forEach(([k, val]) => q.set(k, val));
+        uri = new URL('api/stream?' + q, BASE).href; mime = 'video/x-matroska';
+      } else {
+        uri = new URL('api/raw?' + q, BASE).href; mime = TVB_MIME[(path.split('.').pop() || '').toLowerCase()] || 'video/x-matroska';
+      }
+      const id = tvbDev(t.id);
+      TVB.now[id] = { uri, path, title: x.title, sub: x.sub, kind: x.kind, image: x.image, dur: x.dur || (info && info.duration) || 0, audios: tracks.map((a, i) => a.title || a.language || 'Track ' + (i + 1)),
+        audio: idx, live: conv, offset: conv && start > 5 ? start : 0, starting: true, lastPos: start, saved: Date.now() };
+      await tvbCall('tv', { id: t.id, action: 'play', uri, meta: tvbDidl(x.title, x.kind, uri, mime, conv, x.dur) });
+      if (!conv && start > 5) {
+        for (let i = 0; i < 30; i++) {
+          await new Promise((r) => setTimeout(r, 500));
+          try { if ((await tvbCall('tv', { id: t.id, action: 'state' })).state === 'PLAYING') { await tvbCall('tv', { id: t.id, action: 'seek', pos: start }); break; } } catch (_) { /* not yet */ }
+        }
+      }
+    }
+    // a remote command for a TV this page drives
+    async function tvbHandle(c) {
+      const t = TVB.tvs.find((x) => tvbDev(x.id) === c.to);
+      if (!t) return;
+      const cur = TVB.now[c.to], call = (action, more) => tvbCall('tv', Object.assign({ id: t.id, action }, more || {}));
+      try {
+        switch (c.cmd) {
+          case 'open': await tvbOpen(t, String(c.path || ''), c.pos != null ? +c.pos : -1); break;
+          case 'toggle': await call((await call('state')).state === 'PLAYING' ? 'pause' : 'resume'); break;
+          case 'play': await call('resume'); break;
+          case 'pause': await call('pause'); break;
+          case 'stop': {
+            const st = await call('state').catch(() => ({}));
+            await call('stop');
+            if (cur && cur.kind !== 'music') pushProgress({ path: cur.path, pos: st.pos > 0 ? cur.offset + st.pos : cur.lastPos, duration: cur.dur || undefined });
+            delete TVB.now[c.to];
+            break;
+          }
+          case 'seek': case 'seekBy': {
+            const st = await call('state');
+            let to = c.cmd === 'seek' ? +c.pos || 0 : (cur ? cur.offset : 0) + (st.pos || 0) + (+c.by || 0);
+            if (to < 0) to = 0;
+            if (cur && cur.live) await tvbOpen(t, cur.path, to, cur.audio); // the converted stream can't seek: start it again there
+            else await call('seek', { pos: to });
+            break;
+          }
+          case 'volume': await call('volume', { volume: Math.round(+c.volume || 0) }); break;
+          case 'audio': if (cur) { const st = await call('state'); await tvbOpen(t, cur.path, cur.offset + (st.pos || 0), +c.index || 0); } break;
+        }
+      } catch (x) {
+        tvbHello(t, { idle: true, via: deviceName(), route: 'direct', udn: t.id, error: x.message });
+        if (String(c.from || '') === deviceName()) toast('📺 ' + t.name + ': ' + x.message, 6000);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 400));
+      tvbReport(t, true);
+    }
+    // Settings → the TV part of Delos Bridge (from Play on…)
+    function tvbDialog() {
+      detailModal(`<h2 style="margin:24px 0 8px">📺 TVs on this computer's network</h2>
+        <p class="smkv-dim2" style="margin:0 0 14px">Play on the TVs on this network straight from this browser — no PC app, no phone: the TV fetches the film from the server itself.
+          It needs <b>Delos Bridge</b> on this computer (the same small program as for the Discord status), and the page open while you use the remote.</p>
+        <label class="smkv-check" style="font-size:14px;color:#d7dce4"><input type="checkbox" id="smkv-tvbon" ${TVB.on ? 'checked' : ''}> Find the TVs through Delos Bridge (this browser)</label>
+        <div id="smkv-tvbst" style="margin:12px 0;line-height:1.7"></div>
+        <div class="smkv-dim2" style="margin-top:10px">Sound the TV can't play (sent as the server's AC3 stream):</div>
+        <div id="smkv-tvba" style="display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 10px">${TVB_AUDIO.map(([k, l]) => `<label class="smkv-check"><input type="checkbox" value="${k}" ${tvbBadAudio().includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+        <div class="smkv-dim2">Picture the TV can't play (those files need a PC at home):</div>
+        <div id="smkv-tvbv" style="display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 10px">${TVB_VIDEO.map(([k, l]) => `<label class="smkv-check"><input type="checkbox" value="${k}" ${tvbBadVideo().includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>`, (root) => {
+        const box = root.querySelector('#smkv-tvbst');
+        TVB.draw = () => {
+          if (!box.isConnected) { TVB.draw = null; return; }
+          if (!TVB.on) { box.innerHTML = '<span class="smkv-dim2">Off.</span>'; return; }
+          if (TVB.err) {
+            box.innerHTML = `<div>⚠️ ${esc(TVB.err)}</div><div style="margin-top:6px"><button class="smkv-primary" id="smkv-tvbsetup">🎮 Set up Delos Bridge</button></div>`;
+            box.querySelector('#smkv-tvbsetup').onclick = () => discordDialog();
+            return;
+          }
+          box.innerHTML = TVB.tvs.length ? `✅ ${TVB.tvs.map((t) => esc(t.name)).join(', ')} <button class="smkv-epedit" id="smkv-tvbre" title="Look again">↻</button>`
+            : `<span class="smkv-dim2">${TVB.tick ? 'No TV found — turn it on, on the same network as this computer.' : 'Looking…'}</span> <button class="smkv-epedit" id="smkv-tvbre" title="Look again">↻</button>`;
+          box.querySelector('#smkv-tvbre').onclick = async () => {
+            box.innerHTML = '<span class="smkv-dim2">Looking…</span>';
+            try { TVB.tvs = (await tvbCall('tvs?search=1')).tvs || []; TVB.err = null; } catch (x) { TVB.err = x.message; }
+            TVB.sent = {}; TVB.draw && TVB.draw();
+          };
+        };
+        TVB.draw();
+        root.querySelector('#smkv-tvbon').onchange = (e) => {
+          TVB.on = e.target.checked; lsSet('tvBridge', TVB.on); TVB.tick = 0; TVB.err = null;
+          if (!TVB.on) { for (const t of TVB.tvs) apiPost('remote/bye', { id: tvbDev(t.id) }).catch(() => {}); TVB.tvs = []; TVB.now = {}; }
+          else tvbTick();
+          TVB.draw();
+        };
+        const keep = (sel, key) => root.querySelectorAll(sel + ' input').forEach((i) => i.onchange = () => lsSet(key, [...root.querySelectorAll(sel + ' input:checked')].map((x) => x.value)));
+        keep('#smkv-tvba', 'tvBadAudio'); keep('#smkv-tvbv', 'tvBadVideo');
+      });
     }
 
     async function partyResume() {

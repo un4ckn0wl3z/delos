@@ -87,7 +87,7 @@ jobs:
           - **Windows / Linux:** unzip \`streammkv-windows-x64.zip\` / \`streammkv-linux-x64.tar.gz\` and run Delos (Linux needs \`libmpv2\`, e.g. \`sudo apt install libmpv2\`).
           - **macOS:** unzip \`streammkv-macos.zip\`, move Delos.app to Applications, then run \`xattr -dr com.apple.quarantine /Applications/Delos.app\` once (the app is not notarized).
           - **Web app:** open the server in a browser — it updates with the server.
-          - **Discord status for the web app:** \`delos-bridge-*\` (Windows: run it once — it installs itself and starts with Windows; macOS / Linux: \`./delos-bridge-… -install\`), then in Delos open Chats → 🎮 Discord status.
+          - **Discord status and TVs for the web app:** \`delos-bridge-*\` (Windows: run it once — it installs itself and starts with Windows; macOS / Linux: \`./delos-bridge-… -install\`), then in Delos open Chats → 🎮 Discord status.
           NOTES
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber

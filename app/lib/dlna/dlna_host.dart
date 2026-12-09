@@ -12,6 +12,7 @@ import '../library.dart';
 import '../models.dart';
 import '../offline/store.dart';
 import '../settings.dart';
+import '../social.dart';
 import 'dlna_cast.dart';
 import 'dlna_server.dart';
 import 'keep_awake.dart';

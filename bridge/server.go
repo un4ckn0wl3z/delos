@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -13,12 +14,15 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The HTTP side.
 //
 //	GET  /v1/status    any site: is a bridge here, is this site paired, Discord's state (paired only)
 //	POST /v1/activity  paired sites: {clientId, tab, activity | null}
+//	GET  /v1/tvs       paired sites: the TVs on this computer's network (?search=1: look again first)
+//	POST /v1/tv        paired sites: {id, action: play|resume|pause|stop|seek|volume|state, uri, meta, pos, volume}
 //	GET  /pair?origin= the bridge's own page: "Let <site> set your Discord status?"
 //	GET  /             the bridge's own page: Discord, paired sites, start with the computer, stop
 //
@@ -34,11 +38,13 @@ type Server struct {
 	ctlToken  string // for the command line (-quit, upgrades): in a file only this user can read
 	store     *Store
 	pres      *Presence
+	tv        *Finder  // the TVs on this computer's network (tv.go)
+	upd       *Updater // updates itself (update.go); nil in tests
 	quit      chan struct{}
 }
 
 func newServer(port int, st *Store, pres *Presence) *Server {
-	s := &Server{port: port, store: st, pres: pres, quit: make(chan struct{}),
+	s := &Server{port: port, store: st, pres: pres, tv: NewFinder(), quit: make(chan struct{}),
 		pageToken: randHex(24), ctlToken: randHex(24), self: map[string]bool{}, hosts: map[string]bool{}}
 	for _, h := range []string{"127.0.0.1", "localhost", "[::1]"} {
 		hp := h + ":" + strconv.Itoa(port)
@@ -82,7 +88,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.home(w, r)
 	case p == "/pair" && r.Method == "GET":
 		s.pairPage(w, r)
-	case r.Method == "POST" && (p == "/pair" || p == "/unpair" || p == "/autostart" || p == "/quit"):
+	case r.Method == "POST" && (p == "/pair" || p == "/unpair" || p == "/autostart" || p == "/quit" || p == "/autoupdate" || p == "/update"):
 		s.action(w, r)
 	default:
 		http.NotFound(w, r)
@@ -153,9 +159,98 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		}
 		s.pres.Set(o, b.Tab, b.ClientID, act)
 		status(200)
+	case r.URL.Path == "/v1/tvs" && r.Method == "GET":
+		if !paired {
+			status(403)
+			return
+		}
+		if r.URL.Query().Get("search") == "1" {
+			s.tv.Search(3 * time.Second)
+		} else if time.Since(s.tv.Searched()) > 2*time.Minute {
+			go s.tv.Search(3 * time.Second)
+		}
+		writeJSON(w, 200, map[string]any{"app": "delos-bridge", "tvs": s.tv.List(), "searched": s.tv.Searched().Unix()})
+	case r.URL.Path == "/v1/tv" && r.Method == "POST":
+		if !paired {
+			status(403)
+			return
+		}
+		s.tvAction(w, r, o)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+// sameSite: u is an address on the site o ("https://host:port") — the only place a page may
+// point a TV at.
+func sameSite(u, o string) bool {
+	x, err := url.Parse(u)
+	return err == nil && (x.Scheme == "https" || x.Scheme == "http") && x.User == nil && strings.ToLower(x.Scheme+"://"+x.Host) == o
+}
+
+func (s *Server) tvAction(w http.ResponseWriter, r *http.Request, origin string) {
+	var b struct {
+		ID, Action, URI, Meta string
+		Pos                   float64
+		Volume                int
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil || json.Unmarshal(body, &b) != nil {
+		http.Error(w, "bad request", 400)
+		return
+	}
+	tv, ok := s.tv.Get(b.ID)
+	if !ok {
+		writeJSON(w, 404, map[string]any{"app": "delos-bridge", "error": "that TV isn't on this network any more"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	fail := func(err error) { writeJSON(w, 502, map[string]any{"app": "delos-bridge", "error": err.Error()}) }
+	switch b.Action {
+	case "state":
+		st, err := s.tv.State(ctx, tv)
+		if err != nil {
+			fail(err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"app": "delos-bridge", "state": st.State, "pos": st.Pos, "duration": st.Duration, "uri": st.URI, "volume": st.Volume})
+		return
+	case "play":
+		if !sameSite(b.URI, origin) {
+			writeJSON(w, 403, map[string]any{"app": "delos-bridge", "error": "a TV can only be sent files from the site that asks"})
+			return
+		}
+		err = s.tv.Play(ctx, tv, Media{URI: b.URI, Meta: b.Meta})
+		if err == nil {
+			log.Printf("%s: playing on %s", origin, tv.Name)
+		}
+	case "resume":
+		err = s.tv.Resume(ctx, tv)
+	case "pause":
+		err = s.tv.Pause(ctx, tv)
+	case "stop":
+		err = s.tv.Stop(ctx, tv)
+	case "seek":
+		err = s.tv.Seek(ctx, tv, b.Pos)
+	case "volume":
+		err = s.tv.SetVolume(ctx, tv, b.Volume)
+	default:
+		http.Error(w, "bad action", 400)
+		return
+	}
+	if err != nil {
+		fail(err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"app": "delos-bridge", "ok": true})
 }
 
 // ---------------------------------------------------------------- the bridge's own pages
@@ -201,6 +296,20 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
+	case "/autoupdate":
+		if err := s.store.SetAutoUpdate(r.PostForm.Get("on") == "1"); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+	case "/update":
+		if s.upd != nil {
+			done := make(chan struct{})
+			go func() { s.upd.Check(context.Background(), true); close(done) }()
+			select { // a quick answer shows on the page; a download carries on (and restarts the bridge)
+			case <-done:
+			case <-time.After(8 * time.Second):
+			}
+		}
 	case "/quit":
 		s.pageHeaders(w)
 		pageTpl.Execute(w, map[string]any{"Stopped": true, "Version": version})
@@ -212,10 +321,24 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	st, user := s.pres.Status()
+	upd := ""
+	if s.upd != nil {
+		at, latest, status := s.upd.Status()
+		switch {
+		case at.IsZero():
+			upd = "Not checked yet"
+		default:
+			upd = "Checked " + at.Format("Jan 2 15:04") + ": " + status
+			if latest != "" && status != "up to date" && !strings.Contains(status, latest) {
+				upd += " (newest: " + latest + ")"
+			}
+		}
+	}
 	s.pageHeaders(w)
 	pageTpl.Execute(w, map[string]any{
 		"Home": true, "Version": version, "Token": s.pageToken, "Sites": s.store.List(),
 		"Discord": discordText(st, user), "AutoOK": autostartSupported(), "Auto": autostartEnabled(),
+		"Upd": upd, "AutoUpd": s.store.AutoUpdate(),
 	})
 }
 
@@ -271,13 +394,13 @@ var pageTpl = template.Must(template.New("p").Funcs(template.FuncMap{"sprintf": 
  button.primary{background:#5865f2;border-color:#5865f2;color:#fff} button.small{padding:3px 10px;font-size:13px}
  .row{display:flex;gap:8px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap} form{margin:0;display:inline}
 </style></head><body><div class="box">
-<h1>🎮 Delos Bridge</h1><div class="v">{{.Version}} · shows what you play in Delos on your Discord profile</div>
+<h1>🎮 Delos Bridge</h1><div class="v">{{.Version}} · shows what you play in Delos on your Discord profile, and plays on the TVs on this network</div>
 {{if .Pair}}
   {{if .Already}}
     <p><span class="site">{{.Pair}}</span> is already connected. You can close this tab.</p>
   {{else}}
-    <p>Let <span class="site">{{.Pair}}</span> set your Discord status?</p>
-    <p class="dim">It will be able to show <i>Watching …</i> / <i>Listening to …</i> on the Discord account signed in on this computer, and nothing else. Only allow your own Delos server.</p>
+    <p>Let <span class="site">{{.Pair}}</span> use Delos Bridge?</p>
+    <p class="dim">It will be able to show <i>Watching …</i> / <i>Listening to …</i> on the Discord account signed in on this computer, and to find the TVs on this network and play its own files on them — nothing else. Only allow your own Delos server.</p>
     {{if .Insecure}}<p class="warn">This address is plain http — browsers only let https sites (or this computer) reach the bridge.</p>{{end}}
     <div class="row">
       <button type="button" onclick="window.close()">Don't allow</button>
@@ -285,7 +408,7 @@ var pageTpl = template.Must(template.New("p").Funcs(template.FuncMap{"sprintf": 
     </div>
   {{end}}
 {{else if .Done}}
-  <p>✅ <span class="site">{{.Done}}</span> is connected. Go back to Delos — your Discord status follows what you play.</p>
+  <p>✅ <span class="site">{{.Done}}</span> is connected. Go back to Delos — your Discord status follows what you play, and Play on… shows the TVs on this network.</p>
   <p class="dim">You can close this tab.</p>
   <script>setTimeout(function(){window.close()},1500)</script>
 {{else if .Stopped}}
@@ -300,6 +423,11 @@ var pageTpl = template.Must(template.New("p").Funcs(template.FuncMap{"sprintf": 
   {{if .AutoOK}}<h2>Startup</h2>
   <form method="post" action="/autostart"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="on" value="{{if .Auto}}0{{else}}1{{end}}">
     <span class="dim">{{if .Auto}}Starts with the computer.{{else}}Doesn't start with the computer.{{end}}</span> <button class="small">{{if .Auto}}Turn off{{else}}Turn on{{end}}</button></form>{{end}}
+  <h2>Updates</h2>
+  <div class="dim">{{.Upd}}</div>
+  <form method="post" action="/autoupdate"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="on" value="{{if .AutoUpd}}0{{else}}1{{end}}">
+    <span class="dim">{{if .AutoUpd}}Updates itself (checks once a day).{{else}}Doesn't update itself.{{end}}</span> <button class="small">{{if .AutoUpd}}Turn off{{else}}Turn on{{end}}</button></form>
+  <form method="post" action="/update"><input type="hidden" name="token" value="{{.Token}}"><button class="small">Check now</button></form>
   <div class="row"><form method="post" action="/quit"><input type="hidden" name="token" value="{{.Token}}"><button>Stop the bridge</button></form></div>
 {{end}}
 </div></body></html>`))

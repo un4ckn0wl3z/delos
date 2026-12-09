@@ -8,6 +8,7 @@ import '../api.dart';
 import '../library.dart';
 import '../models.dart';
 import '../settings.dart';
+import '../social.dart';
 import 'dlna_cast.dart';
 import 'dlna_server.dart' show DlnaServer, mimeOf;
 import 'video_conv.dart';
@@ -93,6 +94,9 @@ class DirectCast extends ChangeNotifier {
         api.remoteBye(deviceId(r)).catchError((_) {});
       }
     }
+    for (final id in _now.keys) {
+      NowOnTv.clear(id);
+    }
     _now.clear();
     _sent.clear();
     notifyListeners();
@@ -177,6 +181,7 @@ class DirectCast extends ChangeNotifier {
       };
       if (st.playing) c.starting = false;
       if (st.pos > 0) c.lastPos = pos;
+      NowOnTv.set(tvActivity(id, r.name, c.kind, c.path, c.title, c.sub, c.image, pos, c.duration > 0 ? c.duration : dur, st.playing));
       if (c.kind != 'music' && st.pos > 0 && DateTime.now().difference(c.saved).inSeconds >= 30) {
         c.saved = DateTime.now();
         api.saveProgress(c.path, pos: pos, duration: c.duration > 0 ? c.duration : (dur > 0 ? dur : null)).catchError((_) {});
@@ -186,6 +191,7 @@ class DirectCast extends ChangeNotifier {
         _finished(c);
         _now.remove(id);
       }
+      NowOnTv.clear(id);
       s = {'idle': true, ..._route, 'udn': r.id, if (st.volume >= 0) 'volume': st.volume};
     }
     final key = '${s['path']}|${s['playing']}|${s['volume']}|${s['idle']}|${s['audioSel']}|$_selfName';
@@ -411,7 +417,7 @@ class DirectCast extends ChangeNotifier {
     final id = deviceId(r);
     final c = _DCast(uri, path, title, _subOf(lib, it), kind, it.duration > 0 ? it.duration : (info?.duration ?? 0),
         [for (final t in tracks) t.label], idx, await _nextEpisode(lib, it),
-        live: conv, offset: conv && start > 5 ? start : 0)
+        live: conv, offset: conv && start > 5 ? start : 0, image: poster.startsWith('https://') ? poster : '')
       ..lastPos = start;
     _now[id] = c;
     await ctl.play(r, uri, meta);
@@ -456,8 +462,11 @@ class DirectCast extends ChangeNotifier {
 
 class _DCast {
   _DCast(this.uri, this.path, this.title, this.sub, this.kind, this.duration, this.audios, this.audio, this.next,
-      {this.live = false, this.offset = 0});
+      {this.live = false, this.offset = 0, this.image = ''});
   final String uri, path, title, sub, kind;
+
+  /// Poster (https only), for Discord / friends.
+  final String image;
   final double duration;
   final List<String> audios;
   final int audio;

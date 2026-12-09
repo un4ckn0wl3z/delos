@@ -771,6 +771,10 @@ The desktop app shows *Watching …* / *Listening to …* on your Discord profil
 
 Only sites you allowed can set the status. The bridge's page, `http://127.0.0.1:26481`, shows Discord's state and the allowed sites (Remove), and turns starting with the computer on or off or stops the bridge. `delos-bridge -uninstall` stops it and takes it out of startup. The Application ID and buttons are the server's (**/admin → Discord**), the same as the desktop app; setting it to `off` turns this off too. It needs the site on **https** (or `localhost`): browsers don't let a plain-http page reach the bridge.
 
+**Updates:** the bridge updates itself once a day from the latest release (checked against GitHub's SHA-256 for the file; off / *Check now* on its page). Bridges older than this need one manual update.
+
+**TVs from the browser:** the same bridge lets the web app play on the TVs on that computer's network (no PC app, no phone): *Play on…* → **📺 set up**. The TVs show up as *straight from the server, via this browser*; the TV fetches the file itself with a TV token, and the bridge only passes the page's commands on (a site can only send a TV its own files).
+
 </details>
 
 <details>

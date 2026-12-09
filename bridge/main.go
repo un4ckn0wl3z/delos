@@ -5,7 +5,10 @@
 // on http://127.0.0.1:26481, the web app posts what it is playing, and the bridge passes it on
 // to the Discord client on the same computer — the same way the Delos desktop app does.
 //
-// Only sites the user has paired (on the bridge's own page) can set the presence.
+// It also finds the TVs on this computer's network for the web app and passes its commands on
+// to them (tv.go): Play on… a TV straight from the browser, the TV fetching the file itself.
+//
+// Only sites the user has paired (on the bridge's own page) can set the presence or use the TVs.
 //
 //	delos-bridge              run (Windows: the first run installs it and starts it with Windows)
 //	delos-bridge -install     start with the computer (and, on Windows, install a copy)
@@ -46,6 +49,7 @@ func main() {
 	uninstall := flag.Bool("uninstall", false, "stop starting with the computer, and stop the running bridge")
 	quit := flag.Bool("quit", false, "stop the running bridge")
 	showVersion := flag.Bool("version", false, "print the version")
+	afterUpdate := flag.Bool("after-update", false, "started by an update: wait for the old one to let go of the port")
 	flag.Parse()
 
 	if *showVersion {
@@ -87,6 +91,10 @@ func main() {
 		log.Fatalf("config: %v", err)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(*port))
+	for i := 0; err != nil && *afterUpdate && i < 50; i++ { // the old one is stopping
+		time.Sleep(200 * time.Millisecond)
+		ln, err = net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(*port))
+	}
 	if err != nil {
 		if bridgeRunning(*port) {
 			if !*background {
@@ -110,6 +118,20 @@ func main() {
 	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 20 * time.Second}
 	go hs.Serve(ln)
 	log.Printf("delos-bridge %s on http://127.0.0.1:%d (%d paired)", version, *port, len(st.List()))
+	// updates: start the new one (it waits for the port), then this one lets go and stops
+	srv.upd = newUpdater(st, func(exe string) {
+		cmd := exec.Command(exe, "-background", "-after-update", "-port", strconv.Itoa(*port))
+		detach(cmd)
+		if err := cmd.Start(); err != nil {
+			log.Printf("update: couldn't start the new version: %v", err)
+			return
+		}
+		cmd.Process.Release()
+		hs.Close()
+		srv.stop()
+	})
+	go srv.upd.run(stop)
+	go func() { time.Sleep(15 * time.Second); cleanOld(srv.upd.exe) }()
 	if !*background && !isWindowsGUI {
 		fmt.Printf("Delos Bridge %s is running — open http://127.0.0.1:%d to see paired sites. Ctrl+C to stop.\n", version, *port)
 	}
@@ -230,9 +252,10 @@ func installAndStart(port int) error {
 // ---------------------------------------------------------------- paired sites
 
 type Store struct {
-	mu      sync.Mutex
-	path    string
-	origins map[string]bool
+	mu       sync.Mutex
+	path     string
+	origins  map[string]bool
+	noUpdate bool // auto-update turned off on the bridge's page
 }
 
 func openStore(path string) (*Store, error) {
@@ -245,11 +268,13 @@ func openStore(path string) (*Store, error) {
 		return nil, err
 	}
 	var c struct {
-		Origins []string `json:"origins"`
+		Origins    []string `json:"origins"`
+		AutoUpdate *bool    `json:"autoUpdate"`
 	}
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, err
 	}
+	s.noUpdate = c.AutoUpdate != nil && !*c.AutoUpdate
 	for _, o := range c.Origins {
 		if n, ok := normOrigin(o); ok {
 			s.origins[n] = true
@@ -278,7 +303,25 @@ func (s *Store) Set(o string, on bool) error {
 	} else {
 		delete(s.origins, o)
 	}
-	b, _ := json.MarshalIndent(map[string]any{"origins": sortedOrigins(s.origins)}, "", "  ")
+	return s.saveLocked()
+}
+
+// AutoUpdate: does the bridge update itself (on unless turned off).
+func (s *Store) AutoUpdate() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.noUpdate
+}
+
+func (s *Store) SetAutoUpdate(on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.noUpdate = !on
+	return s.saveLocked()
+}
+
+func (s *Store) saveLocked() error {
+	b, _ := json.MarshalIndent(map[string]any{"origins": sortedOrigins(s.origins), "autoUpdate": !s.noUpdate}, "", "  ")
 	tmp := s.path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err

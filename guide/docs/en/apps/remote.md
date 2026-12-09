@@ -44,3 +44,5 @@ The **Android app** finds the TVs on its own Wi-Fi too, and plays on them **stra
 ### Which way?
 
 When a TV can be reached more than one way — a PC at home sees it **and** your phone does — *Play on…* shows it once and asks: **Through the PC** (it converts sound and picture the TV can't play on its graphics card, uses its TV copies; the PC has to stay on) or **Straight from the server**. It never picks for you, and the remote always shows which way is playing.
+
+In the **browser**, [Delos Bridge](discord.md#tvs-from-the-browser-delos-bridge) does the same for the TVs on that computer's network.

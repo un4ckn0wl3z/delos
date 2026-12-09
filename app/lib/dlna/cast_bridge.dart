@@ -131,6 +131,8 @@ class CastBridge extends ChangeNotifier {
       };
       if (st.playing) c.starting = false;
       if (st.pos > 0) c.lastPos = st.pos;
+      // Discord and friends see it like something playing here ("📺 on LG C6")
+      NowOnTv.set(tvActivity(id, r.name, c.kind, c.path, c.title, c.sub, c.image, st.pos, c.duration > 0 ? c.duration : dur, st.playing));
       // watch progress, like the apps keep it
       if (c.kind != 'music' && st.pos > 0 && DateTime.now().difference(c.saved).inSeconds >= 30) {
         c.saved = DateTime.now();
@@ -141,6 +143,7 @@ class CastBridge extends ChangeNotifier {
         _finished(c);
         _now.remove(id);
       }
+      NowOnTv.clear(id);
       s = {'idle': true, 'via': _pc, 'route': 'pc', 'udn': r.id, if (st.volume >= 0) 'volume': st.volume};
     }
     final key = '${s['path']}|${s['playing']}|${s['volume']}|${s['idle']}|${s['audioSel']}';
@@ -279,7 +282,7 @@ class CastBridge extends ChangeNotifier {
             : (o.year > 0 ? '${o.year}' : '');
     final double start = pos >= 0 ? pos : (((await api.progress(path))['pos'] as num?)?.toDouble() ?? 0.0);
     _now[id] = _Cast(key, path, m.uri, o.kind == 'episode' ? title : o.title, sub, o.kind, o.duration,
-        [for (final t in tracks) t.label], idx, next)
+        [for (final t in tracks) t.label], idx, next, o.poster.startsWith('https://') ? o.poster : '')
       ..lastPos = start;
     await ctl.play(r, m.uri, m.meta);
     debugPrint('cast: "$title" on ${r.name}${audioConv ? ' (AC3)' : ''}${video != null ? ' (video: ${host.encoder})' : ''}');
@@ -299,8 +302,11 @@ class CastBridge extends ChangeNotifier {
 }
 
 class _Cast {
-  _Cast(this.key, this.path, this.uri, this.title, this.sub, this.kind, this.duration, this.audios, this.audio, this.next);
+  _Cast(this.key, this.path, this.uri, this.title, this.sub, this.kind, this.duration, this.audios, this.audio, this.next, [this.image = '']);
   final String key, path, uri, title, sub, kind;
+
+  /// Poster (https only: Discord fetches it itself).
+  final String image;
   final double duration;
   final List<String> audios;
   final int audio;

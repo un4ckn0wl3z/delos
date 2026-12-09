@@ -17,11 +17,49 @@ class NowWatching {
   }
 }
 
+/// What a TV this device drives is playing (Play on… → TV, cast_bridge.dart / direct_cast.dart):
+/// shown like our own playing when nothing plays here — on Discord and to friends.
+class NowOnTv {
+  static Map<String, dynamic>? activity;
+  static void Function()? onChange;
+  static String _key = '';
+
+  /// [a]: the usual activity, plus 'tv' (the TV's device id) so only that TV clears it.
+  static void set(Map<String, dynamic>? a) {
+    activity = a;
+    final k = a == null ? '' : '${a['path']}|${a['playing']}|${a['sub']}';
+    if (k != _key) {
+      _key = k;
+      onChange?.call();
+    }
+  }
+
+  static void clear(String tv) {
+    if (activity?['tv'] == tv) set(null);
+  }
+}
+
+/// The activity for something a TV plays: like our own, with "📺 <TV>" in the second line.
+Map<String, dynamic> tvActivity(String tv, String tvName, String kind, String path, String title, String sub, String image,
+        double pos, double dur, bool playing) =>
+    {
+      'kind': kind == 'music' ? 'music' : 'video',
+      'path': path,
+      'title': title,
+      'sub': [if (sub.isNotEmpty) sub, '📺 $tvName'].join(' · '),
+      if (image.isNotEmpty) 'image': image,
+      'pos': pos.round(),
+      'dur': dur.round(),
+      'playing': playing,
+      'tv': tv,
+    };
+
 /// People online (+ what they're playing) and chats, kept live over SSE.
 class Social extends ChangeNotifier {
   Social(this.api, this.audio) {
     audio.addListener(_audioChanged);
     NowWatching.onChange = () => heartbeat(force: true);
+    NowOnTv.onChange = () => heartbeat(force: true);
   }
   final Api api;
   final AudioController audio;
@@ -219,7 +257,7 @@ class Social extends ChangeNotifier {
         'playing': true,
       };
     }
-    return null;
+    return NowOnTv.activity; // nothing here: what a TV we drive plays
   }
 
   Future<void> heartbeat({bool force = false}) async {
