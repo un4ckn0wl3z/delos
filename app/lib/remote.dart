@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'audio.dart';
+import 'autotest.dart';
 import 'dlna/direct_cast.dart';
 import 'dlna/dlna_host.dart';
 import 'library.dart';
@@ -56,8 +57,9 @@ class RemoteController extends ChangeNotifier {
     hello(withState: true);
     _hello = Timer.periodic(const Duration(seconds: 30), (_) => hello(withState: true));
     _watch = Timer.periodic(const Duration(milliseconds: 1500), (_) => _checkState());
-    if (DirectCast.supported) {
+    if (DirectCast.supported && AutoTest.config == null) {
       // TVs on this phone's Wi-Fi: Play on… straight from the server, no PC needed
+      // (not in the emulator checks: they test the music, and an emulator has no TVs)
       _castMsgs = DirectCast.instance.messages.stream.listen((m) {
         if (!_disposed) notices.add(m);
       });

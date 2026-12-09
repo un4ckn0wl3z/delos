@@ -74,9 +74,19 @@ class DirectCast extends ChangeNotifier {
     if (!on || !api.settings.loggedIn) return;
     _search?.cancel();
     _poll?.cancel();
-    _search = Timer.periodic(const Duration(seconds: 60), (_) => search());
+    // light on the battery: look a few seconds after starting (a TV still playing what we sent
+    // is taken back), then every 5 minutes, and whenever Play on… opens ([searchSoon])
+    _search = Timer.periodic(const Duration(minutes: 5), (_) => search());
     _poll = Timer.periodic(const Duration(seconds: 2), (_) => _pollAll());
-    search();
+    Timer(const Duration(seconds: 5), search);
+  }
+
+  DateTime _lastSearch = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Before showing the devices (Play on…): look again unless it was just done.
+  Future<void> searchSoon() async {
+    if (!running || DateTime.now().difference(_lastSearch).inSeconds < 20) return;
+    await search();
   }
 
   void rename(String selfName) {
@@ -115,6 +125,7 @@ class DirectCast extends ChangeNotifier {
 
   Future<void> search() async {
     if (!running) return;
+    _lastSearch = DateTime.now();
     try {
       await ctl.search();
       error = null;
@@ -124,7 +135,8 @@ class DirectCast extends ChangeNotifier {
     for (final r in ctl.list) {
       _sent.remove(deviceId(r)); // say hello again
     }
-    _pollAll(all: true);
+    // every TV says hello now (Play on… waits for this before listing the devices)
+    await Future.wait([for (final r in ctl.list) _report(r)]).timeout(const Duration(seconds: 4), onTimeout: () => const []);
     notifyListeners();
   }
 
@@ -135,7 +147,7 @@ class DirectCast extends ChangeNotifier {
     _tick++;
     for (final r in ctl.list) {
       final id = deviceId(r);
-      if (all || _now.containsKey(id) || _tick % 5 == 0) unawaited(_report(r));
+      if (all || _now.containsKey(id) || _tick % 15 == 0) unawaited(_report(r));
     }
   }
 

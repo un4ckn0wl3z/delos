@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../dlna/direct_cast.dart';
 import '../library.dart';
 import '../remote.dart';
 import '../widgets.dart';
@@ -461,6 +462,8 @@ Future<Map?> _pickRoute(BuildContext context, List<Map> routes) => showModalBott
 Future<void> playOnDevice(BuildContext context, AppCtx app, Item it) async {
   final rc = app.remote;
   if (rc == null) return;
+  // the TVs on this phone's Wi-Fi say hello first (a quick look, at most every 20 s)
+  if (DirectCast.supported) await DirectCast.instance.searchSoon().timeout(const Duration(seconds: 5), onTimeout: () {});
   await rc.refresh();
   if (!context.mounted) return;
   final groups = _groupTvs(rc.devices);
