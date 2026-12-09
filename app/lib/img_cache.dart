@@ -24,7 +24,7 @@ class TmdbImages {
   static Api? api;
 
   /// How the pictures are doing, for Settings: fetched now / failed, and why the last one failed.
-  static int fetched = 0, failed = 0;
+  static int fetched = 0, failed = 0, cached = 0;
   static String lastError = '';
   static final status = ValueNotifier<int>(0);
   static void _note(String? err) {
@@ -83,11 +83,29 @@ class TmdbImages {
 
   static String _path(Directory d, String key) => '${d.path}${Platform.pathSeparator}${key.replaceAll('/', '_')}';
 
-  static Future<Uint8List?> _load(String key) async {
+  /// A kept picture that doesn't decode (a broken or wrong file): thrown away and fetched again.
+  static Future<Uint8List?> refetch(String key, Object error, Uint8List bad) async {
+    final head = String.fromCharCodes(bad.take(24).map((c) => c >= 32 && c < 127 ? c : 46));
+    _note('$key — kept copy doesn\'t decode (${bad.length} bytes, starts "$head"): $error');
+    final d = await _folder();
+    if (d != null) {
+      try {
+        await File(_path(d, key)).delete();
+      } catch (_) {}
+    }
+    return _load(key, network: true);
+  }
+
+  static Future<Uint8List?> _load(String key, {bool network = false}) async {
     final d = await _folder();
     final f = d == null ? null : File(_path(d, key));
     try {
-      if (f != null && await f.exists() && await f.length() > 0) return await f.readAsBytes();
+      if (!network && f != null && await f.exists() && await f.length() > 0) {
+        final b = await f.readAsBytes();
+        cached++;
+        status.value++;
+        return b;
+      }
     } catch (_) {}
     final a = api;
     final why = <String>[];
@@ -141,7 +159,22 @@ class TmdbImage extends ImageProvider<TmdbImage> {
       scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(this));
       throw StateError('picture not available: $key');
     }
-    return decode(await ui.ImmutableBuffer.fromUint8List(b));
+    try {
+      return await decode(await ui.ImmutableBuffer.fromUint8List(b));
+    } catch (e) {
+      // a kept copy that isn't a picture (a broken download, an error page): fetch it again
+      final again = await TmdbImages.refetch(key, e, b);
+      if (again == null) {
+        scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(this));
+        rethrow;
+      }
+      try {
+        return await decode(await ui.ImmutableBuffer.fromUint8List(again));
+      } catch (e2) {
+        TmdbImages._note('$key — the fetched picture doesn\'t decode either (${again.length} bytes): $e2');
+        rethrow;
+      }
+    }
   }
 
   @override

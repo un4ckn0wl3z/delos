@@ -336,7 +336,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: const Icon(Icons.image_outlined),
               title: const Text('Posters'),
               subtitle: Text([
-                'From ${Uri.tryParse(TmdbImages.api?.settings.server ?? '')?.host ?? '—'}: ${TmdbImages.fetched} fetched, ${TmdbImages.failed} couldn\'t be had',
+                '${TmdbImages.cached} from this device · from ${Uri.tryParse(TmdbImages.api?.settings.server ?? '')?.host ?? '—'}: ${TmdbImages.fetched} fetched, ${TmdbImages.failed} problems',
                 if (TmdbImages.lastError.isNotEmpty) 'Last problem: ${TmdbImages.lastError}',
               ].join('\n')),
               isThreeLine: TmdbImages.lastError.isNotEmpty,
@@ -344,7 +344,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 tooltip: 'Try again',
                 icon: const Icon(Icons.refresh),
                 onPressed: () {
-                  TmdbImages.fetched = TmdbImages.failed = 0;
+                  TmdbImages.fetched = TmdbImages.failed = TmdbImages.cached = 0;
                   TmdbImages.lastError = '';
                   TmdbImages.status.value++;
                   PaintingBinding.instance.imageCache.clear();
