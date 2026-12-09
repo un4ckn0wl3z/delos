@@ -300,4 +300,7 @@ class LibraryRepo {
   }
 
   void invalidate() => _data.clear();
+
+  /// Forget one library (it changed on the server); true when it was loaded.
+  bool invalidateLib(String id) => _data.remove(id) != null;
 }

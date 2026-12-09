@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -79,5 +80,70 @@ func TestTMDBImages(t *testing.T) {
 	}
 	if _, err := os.Stat(s.tmdbImgs.path("w342", "html.jpg")); err == nil {
 		t.Error("kept a page that isn't a picture")
+	}
+}
+
+// A picture typed into an edit (another site): the data points at api/img/ext/…, and the
+// server fetches and keeps it from the address that was typed.
+func TestTMDBImagesFromEdits(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/art/my poster.png" {
+			w.Header().Set("Content-Type", "image/png")
+			w.Write([]byte("\x89PNGdata"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer up.Close()
+	s := &Server{cfg: Config{DataDir: t.TempDir()}}
+	ti := newTMDBImages(s)
+	s.tmdbImgs = ti
+
+	for in, want := range map[string]string{
+		"":                     "",
+		tmdbImg + "w342/a.jpg": tmdbImg + "w342/a.jpg",
+		"https://delos.example/api/img/w500/b.jpg": tmdbImg + "w500/b.jpg", // ours, pasted back
+		"https://delos.example/api/img/ext/c.png":  extImgPrefix + "c.png",
+		"not a url":     "not a url",
+		"ftp://x/y.jpg": "ftp://x/y.jpg",
+	} {
+		if got := ti.local(in); got != want {
+			t.Errorf("local(%q) = %q, want %q", in, got, want)
+		}
+	}
+	u := up.URL + "/art/my%20poster.png"
+	l := ti.local(u)
+	size, file, ok := tmdbImgParts(l)
+	if !ok || size != "ext" || !strings.HasSuffix(file, ".png") {
+		t.Fatalf("local(%q) = %q (%v %v %v)", u, l, size, file, ok)
+	}
+	if ti.local(u) != l {
+		t.Error("not the same address twice")
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/"+l, nil)
+	r.SetPathValue("size", size)
+	r.SetPathValue("file", file)
+	s.handleTMDBImg(w, r)
+	if w.Code != 200 || w.Body.String() != "\x89PNGdata" {
+		t.Fatalf("%d %q", w.Code, w.Body.String())
+	}
+	// an ext file nobody typed: nothing to fetch
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest("GET", "/api/img/ext/0000.jpg", nil)
+	r.SetPathValue("size", "ext")
+	r.SetPathValue("file", "0000.jpg")
+	s.handleTMDBImg(w, r)
+	if w.Code != 404 {
+		t.Error("unknown ext:", w.Code)
+	}
+}
+
+func TestLibSumIgnoresScanTime(t *testing.T) {
+	a := libSum([]byte(`{"lib":"m","items":{},"scanned":100}`))
+	b := libSum([]byte(`{"lib":"m","items":{},"scanned":200}`))
+	c := libSum([]byte(`{"lib":"m","items":{"x":{}},"scanned":200}`))
+	if a != b || a == c {
+		t.Error("libSum", a == b, a == c)
 	}
 }

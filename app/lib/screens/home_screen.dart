@@ -170,7 +170,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 0 = Videos, 1 = Music, 2 = Chat, 3 = Downloads, 4 = Offline — separate sides with their own menus
   static int section = 0;
   int _lastMedia = 0;
-  StreamSubscription? _incoming, _announce, _partyNotes, _remoteNotes, _adminNotes, _requests;
+  StreamSubscription? _incoming, _announce, _partyNotes, _remoteNotes, _adminNotes, _requests, _libChanges;
 
   /// A party opens a video: find it in the libraries and play it at the party's spot.
   Future<void> _partyOpenVideo(String path, double pos, bool playing) async {
@@ -258,6 +258,10 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     CrashReporter.instance.attach(widget.api); // send crash reports kept from before
     app.social = Social(widget.api, app.audio)..start();
+    // a library changed on the server: load it again and redraw (pages opened on top keep theirs)
+    _libChanges = app.social!.libChanges.stream.listen((id) {
+      if (app.repo.invalidateLib(id) && mounted) setState(() => reload++);
+    });
     app.party = PartyController(widget.api, app.audio, app.social!, app.repo);
     app.party!.openVideo = _partyOpenVideo;
     _partyNotes = listenPartyNotices(() => context, app);
@@ -343,6 +347,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _partyNotes?.cancel();
     _remoteNotes?.cancel();
     _adminNotes?.cancel();
+    _libChanges?.cancel();
     app.remote?.dispose();
     NowPlaying.onParty = null;
     app.party?.dispose();

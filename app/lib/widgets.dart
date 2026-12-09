@@ -79,7 +79,7 @@ class NetImage extends StatelessWidget {
           style: const TextStyle(color: Color(0xFF8B95A5), fontSize: 12)),
     );
     if (url.isEmpty) return ph;
-    if (!url.startsWith('http')) {
+    if (!url.startsWith('http') && TmdbImages.keyOf(url) == null) {
       // artwork cached on this device (offline library)
       return Image.file(File(url), fit: fit, errorBuilder: (_, __, ___) => ph);
     }

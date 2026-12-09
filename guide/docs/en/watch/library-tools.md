@@ -12,6 +12,10 @@ Open the film, series, episode, album or song and press **✎ Edit**:
 
 Edits are kept apart from the scan, so they survive rescans. In the app, long-press a title → **Identify…** does the TMDB part (and **Re-detect** goes back to automatic).
 
+After an edit, everyone's open pages and apps reload that library by themselves within a few seconds — no refresh needed. Someone watching, typing or with a box open gets it when they're done; pages opened on top in the app keep theirs until they're opened again.
+
+A poster, backdrop or episode picture you give as a URL from another site is copied to the server too, so it keeps showing if that site goes away.
+
 !!! tip "See what was matched"
     **📄 File names** on a library page shows the original file name under each title — the quickest way to spot a mismatch. Admins can also run **Test** in *Libraries → Metadata* to list titles that weren't matched.
 

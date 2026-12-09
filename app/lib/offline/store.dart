@@ -459,7 +459,7 @@ class OfflineStore extends ChangeNotifier {
   // ---------------------------------------------------------------- artwork
 
   Future<String> _cacheImage(String url, [Map<String, String>? headers]) async {
-    if (url.isEmpty || !url.startsWith('http')) return '';
+    if (url.isEmpty || (!url.startsWith('http') && TmdbImages.keyOf(url) == null)) return '';
     final f = File('${_posters.path}/${_hash(url)}.img');
     if (await f.exists()) return f.path;
     try {

@@ -21,8 +21,9 @@ GET  /api/loginpage    → {version, motto, notice, logo, downloads[], releases}
 GET  /api/me                → {user, admin, editor, downloader, offline, roles, version, features, …}
 GET  /api/libraries         → [{id,name,type,count,scanned}]   (only libraries this user may see)
 GET  /api/lib/{id}          → {library, items[] (+pos/watched), movies{}, shows{}}   (ETag)
+     event "lib-changed" {lib} on GET /api/events (the live stream) when a library's data changes: load it again
 GET  /api/cover/{key}       → image
-GET  /api/img/{size}/{file}  → a TMDB picture from the server's copy (fetched and kept the first time); clients swap https://image.tmdb.org/t/p/ for it
+GET  /api/img/{size}/{file}  → a TMDB picture from the server's copy (fetched and kept the first time); clients swap https://image.tmdb.org/t/p/ for it. size "ext": a picture from an edit (library data says "api/img/ext/<file>")
 GET  /api/admin/tmdb-images  → {files,bytes,missing,failed,running,progress,lastRun} · POST /api/admin/tmdb-images/fetch: copy the missing ones now
 GET  /api/probe     ?path=  → {duration, start, video, audio[], subs[]}
 GET  /api/raw       ?path=  → the original file (HTTP Range)

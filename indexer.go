@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"io/fs"
 	"log"
@@ -120,6 +122,8 @@ type Indexer struct {
 	pending map[string]bool
 	stMu    sync.Mutex
 	status  ScanStatus
+	sumMu   sync.Mutex
+	sums    map[string][32]byte // each library's saved data (without the scan time): a change tells the clients
 }
 
 type scanReq struct {
@@ -130,12 +134,13 @@ type scanReq struct {
 func (ix *Indexer) dir() string { return filepath.Join(ix.s.cfg.DataDir, "index") }
 
 func NewIndexer(s *Server) *Indexer {
-	ix := &Indexer{s: s, libs: map[string]*LibIndex{}, work: make(chan scanReq, 64), pending: map[string]bool{}}
+	ix := &Indexer{s: s, libs: map[string]*LibIndex{}, work: make(chan scanReq, 64), pending: map[string]bool{}, sums: map[string][32]byte{}}
 	os.MkdirAll(ix.dir(), 0o700)
 	os.MkdirAll(s.coverDir(), 0o700)
 	for _, lib := range s.libs.List() {
 		li := newLibIndex(lib)
 		if b, err := os.ReadFile(filepath.Join(ix.dir(), lib.ID+".json")); err == nil {
+			ix.sums[lib.ID] = libSum(b)
 			if err := json.Unmarshal(b, li); err != nil {
 				log.Printf("index %s unreadable, rescanning: %v", lib.ID, err)
 				li = newLibIndex(lib)
@@ -231,6 +236,35 @@ func (ix *Indexer) save(li *LibIndex) {
 	f := filepath.Join(ix.dir(), li.Lib+".json")
 	if os.WriteFile(f+".tmp", b, 0o600) == nil {
 		os.Rename(f+".tmp", f)
+	}
+	// something people see changed (an edit, a fixed match, new files…): the open apps and pages reload it
+	sum := libSum(b)
+	ix.sumMu.Lock()
+	prev, had := ix.sums[li.Lib]
+	ix.sums[li.Lib] = sum
+	ix.sumMu.Unlock()
+	if had && prev != sum {
+		ix.s.libChanged(li.Lib)
+	}
+}
+
+// libSum: a library's saved data without the time of the scan (the last field)
+func libSum(b []byte) [32]byte {
+	if i := bytes.LastIndex(b, []byte(`,"scanned":`)); i >= 0 {
+		b = b[:i]
+	}
+	return sha256.Sum256(b)
+}
+
+// libChanged tells everyone who can see the library (their open pages and apps reload it).
+func (s *Server) libChanged(lib string) {
+	if s.chat == nil || s.users == nil {
+		return
+	}
+	for _, u := range s.users.List() {
+		if s.userCanAccess(u.Name, u.Admin, lib) {
+			s.chat.send(u.Name, "lib-changed", map[string]string{"lib": lib})
+		}
 	}
 }
 

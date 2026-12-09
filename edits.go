@@ -73,9 +73,9 @@ func (ix *Indexer) applyEdits(lib Library, li *LibIndex) {
 				case "genres":
 					m.Genres = splitList(v)
 				case "poster":
-					m.Poster = v
+					m.Poster = ix.s.tmdbImgs.local(v) // kept on the server too (tmdbimg.go)
 				case "backdrop":
-					m.Backdrop = v
+					m.Backdrop = ix.s.tmdbImgs.local(v)
 				case "director":
 					m.Director = v
 				}
@@ -119,7 +119,7 @@ func (ix *Indexer) applyEdits(lib Library, li *LibIndex) {
 				case "episodeOverview":
 					it.EpisodeOverview = v
 				case "still":
-					it.Still = v
+					it.Still = ix.s.tmdbImgs.local(v)
 				}
 			}
 			if li.Shows[it.Show] == nil {
@@ -143,9 +143,9 @@ func (ix *Indexer) applyEdits(lib Library, li *LibIndex) {
 				case "genres":
 					sm.Genres = splitList(v)
 				case "poster":
-					sm.Poster = v
+					sm.Poster = ix.s.tmdbImgs.local(v)
 				case "backdrop":
-					sm.Backdrop = v
+					sm.Backdrop = ix.s.tmdbImgs.local(v)
 				}
 			}
 		}

@@ -266,8 +266,14 @@
     const clientHdr = () => ({ 'X-Delos-Client': 'web/' + ((BR.me && BR.me.version) || '') });
     // TMDB pictures come from the server's own copy (tmdbimg.go), so they still show when TMDB is down
     const TMDB_IMG = 'https://image.tmdb.org/t/p/', OWN_IMG = new URL('api/img/', BASE).href;
-    const tmdbLocal = (u) => typeof u === 'string' && u.startsWith(TMDB_IMG) ? OWN_IMG + u.slice(TMDB_IMG.length) : u;
-    const jsonOf = async (r) => { const t = await r.text(); return JSON.parse(t.includes(TMDB_IMG) ? t.replaceAll(TMDB_IMG, OWN_IMG) : t); };
+    const tmdbLocal = (u) => typeof u !== 'string' ? u : u.startsWith(TMDB_IMG) ? OWN_IMG + u.slice(TMDB_IMG.length) : u.startsWith('api/img/ext/') ? OWN_IMG + u.slice(8) : u;
+    // pictures typed into an edit come as "api/img/ext/…" (kept on the server too)
+    const jsonOf = async (r) => {
+      let t = await r.text();
+      if (t.includes(TMDB_IMG)) t = t.replaceAll(TMDB_IMG, OWN_IMG);
+      if (t.includes('"api/img/ext/')) t = t.replaceAll('"api/img/ext/', '"' + OWN_IMG + 'ext/');
+      return JSON.parse(t);
+    };
     async function api(path, params = {}, opts = {}, retried = false) {
       const u = new URL('api/' + path, BASE);
       for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
@@ -602,6 +608,25 @@
       }
     }
     window.addEventListener('hashchange', () => { searchQ = ''; route(); });
+
+    // a library changed on the server (an edit, a fixed match, new files, intro times): drop the copy
+    // here and redraw the page in place — later if someone is watching, typing or has a box open
+    const LC = { t: 0 };
+    function libChanged(lib) {
+      if (!BR.data[lib]) return; // never loaded here: nothing to do
+      delete BR.data[lib];
+      softRefresh();
+    }
+    function softRefresh() {
+      clearTimeout(LC.t);
+      const a = document.activeElement;
+      const busy = document.hidden || document.body.classList.contains('smkv-watching') || document.body.classList.contains('smkv-drawer')
+        || document.querySelector('#smkv-detail.show') || (a && a !== document.body && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+      if (busy) { LC.t = setTimeout(softRefresh, 3000); return; }
+      const box = $('#smkv-browse'), sc = document.scrollingElement || document.documentElement;
+      const y1 = box ? box.scrollTop : 0, y2 = sc.scrollTop;
+      route().then(() => { if (box) box.scrollTop = y1; sc.scrollTop = y2; });
+    }
 
     // ---- pull to refresh (touch): an installed app has no reload button, and the phone layout's
     // scrolling box has the browser's own pull turned off. Pull down at the top → data again.
@@ -2944,6 +2969,7 @@
       es.addEventListener('open', () => remoteHello(true));
       es.addEventListener('people', (e) => { SO.people = JSON.parse(e.data); drawPeople(); });
       es.addEventListener('announcement', () => loadAnnouncements());
+      es.addEventListener('lib-changed', (e) => { try { libChanged(JSON.parse(e.data).lib); } catch (_) {} });
       es.addEventListener('request', (e) => {
         const x = JSON.parse(e.data);
         const msg = { available: `✅ “${x.title}” is here now`, approved: `👍 Your request for “${x.title}” was approved`, declined: `✕ Your request for “${x.title}” was declined${x.note ? ' — ' + x.note : ''}`, pending: `⏳ “${x.title}” is waiting again` }[x.status];

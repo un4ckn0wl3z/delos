@@ -22,8 +22,15 @@ class TmdbImages {
   /// The app's connection to the server (set when it's made).
   static Api? api;
 
-  /// "w342/abc.jpg" for a TMDB picture's URL, null for any other URL.
+  /// Pictures typed into an edit (from another site), kept on the server: "api/img/ext/<file>".
+  static const ext = 'api/img/ext/';
+
+  /// "w342/abc.jpg" for a TMDB picture's URL, "ext/<file>" for an edit's picture, null for any other URL.
   static String? keyOf(String url) {
+    if (url.startsWith(ext)) {
+      final f = url.substring(ext.length);
+      return RegExp(r'^[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp|svg)$').hasMatch(f) ? 'ext/$f' : null;
+    }
     if (!url.startsWith(tmdb)) return null;
     final k = url.substring(tmdb.length);
     return RegExp(r'^[a-z0-9]+/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp|svg)$').hasMatch(k) ? k : null;
@@ -59,7 +66,7 @@ class TmdbImages {
     final a = api;
     final tries = <(Uri, Map<String, String>?)>[
       if (a != null && a.settings.server.isNotEmpty) (Uri.parse(a.settings.server).resolve('api/img/$key'), a.authHeaders),
-      (Uri.parse('$tmdb$key'), null),
+      if (!key.startsWith('ext/')) (Uri.parse('$tmdb$key'), null), // TMDB itself, for an older server
     ];
     for (final (u, h) in tries) {
       try {

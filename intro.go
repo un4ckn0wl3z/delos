@@ -361,6 +361,7 @@ func (s *Server) runIntroJob(ctx context.Context, j *introJob, items []Item, red
 		})
 	}
 	upd(func() { j.Phase, j.Finished = "done", time.Now().Unix() })
+	s.libChanged(j.Lib) // the players get the new times
 	if j.Path == "" {
 		log.Printf("intro: %s — intro in %d of %d, credits in %d", j.Title, j.Found, j.Total, j.Credits)
 	}
@@ -447,6 +448,9 @@ func (s *Server) introRoutes(mux *http.ServeMux) {
 			m.IntroStart, m.IntroEnd = 0, 0
 		}
 		s.intros.Set(b.Path, m)
+		if _, _, lib, err := s.resolveLib(b.Path); err == nil {
+			s.libChanged(lib.ID)
+		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}))
 }

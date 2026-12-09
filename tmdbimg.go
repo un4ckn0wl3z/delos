@@ -8,10 +8,13 @@ package main
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,6 +39,7 @@ type tmdbImages struct {
 	client *http.Client
 	mu     sync.Mutex
 	flight map[string]*sync.WaitGroup // one download per picture at a time
+	ext    map[string]string          // "ext" pictures: file → the URL someone typed in an edit
 	kick   chan struct{}
 	stats  struct {
 		sync.Mutex
@@ -51,12 +55,15 @@ type tmdbImages struct {
 
 func newTMDBImages(s *Server) *tmdbImages {
 	t := &tmdbImages{s: s, dir: filepath.Join(s.cfg.DataDir, tmdbImgDir), client: &http.Client{Timeout: 30 * time.Second},
-		flight: map[string]*sync.WaitGroup{}, kick: make(chan struct{}, 1)}
+		flight: map[string]*sync.WaitGroup{}, ext: map[string]string{}, kick: make(chan struct{}, 1)}
 	return t
 }
 
-// split "https://image.tmdb.org/t/p/w342/abc.jpg" → "w342", "abc.jpg"
+// split "https://image.tmdb.org/t/p/w342/abc.jpg" → "w342", "abc.jpg"; "api/img/ext/x.jpg" → "ext", "x.jpg"
 func tmdbImgParts(u string) (size, file string, ok bool) {
+	if f, found := strings.CutPrefix(u, extImgPrefix); found {
+		return "ext", f, tmdbImgFile.MatchString(f)
+	}
 	rest, found := strings.CutPrefix(u, tmdbImg)
 	if !found {
 		return "", "", false
@@ -96,7 +103,16 @@ func (t *tmdbImages) get(ctx context.Context, size, file string) (string, error)
 		t.mu.Unlock()
 		wg.Done()
 	}()
-	req, err := http.NewRequestWithContext(ctx, "GET", tmdbImgFrom+key, nil)
+	src := tmdbImgFrom + key
+	if size == "ext" {
+		t.mu.Lock()
+		src = t.ext[file]
+		t.mu.Unlock()
+		if src == "" {
+			return "", fmt.Errorf("no address known for %s", file)
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", src, nil)
 	if err != nil {
 		return "", err
 	}
@@ -106,10 +122,10 @@ func (t *tmdbImages) get(ctx context.Context, size, file string) (string, error)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", fmt.Errorf("TMDB: %s", resp.Status)
+		return "", fmt.Errorf("%s: %s", req.URL.Host, resp.Status)
 	}
 	if ct := resp.Header.Get("Content-Type"); ct != "" && !strings.HasPrefix(ct, "image/") {
-		return "", fmt.Errorf("TMDB sent %s, not a picture", ct)
+		return "", fmt.Errorf("%s sent %s, not a picture", req.URL.Host, ct)
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return "", err
@@ -143,7 +159,7 @@ func (t *tmdbImages) get(ctx context.Context, size, file string) (string, error)
 // GET /api/img/{size}/{file}: a TMDB picture from the server's copy
 func (s *Server) handleTMDBImg(w http.ResponseWriter, r *http.Request) {
 	size, file := r.PathValue("size"), r.PathValue("file")
-	if !tmdbImgSizes[size] || !tmdbImgFile.MatchString(file) {
+	if (!tmdbImgSizes[size] && size != "ext") || !tmdbImgFile.MatchString(file) {
 		http.NotFound(w, r)
 		return
 	}
@@ -243,6 +259,9 @@ func (t *tmdbImages) wanted() []string {
 				add(e.Still)
 			}
 		}
+		for _, it := range snap.Items {
+			add(it.Still) // an episode picture typed into an edit
+		}
 		for _, m := range snap.Movies {
 			for _, c := range m.Cast {
 				add(c.Photo)
@@ -300,4 +319,44 @@ func (t *tmdbImages) round() {
 	t.stats.Running, t.stats.Failed, t.stats.LastRun, t.stats.Missing = false, failed, time.Now().Unix(), failed
 	t.stats.Unlock()
 	log.Printf("tmdb images: copied %d, %d not available", len(todo)-failed, failed)
+}
+
+// Pictures typed into an edit (a poster from another site): kept here too, served as
+// api/img/ext/<file>. The library data carries that relative address instead of the other
+// site's; the edit itself keeps what was typed.
+const extImgPrefix = "api/img/ext/"
+
+var ownImgPath = regexp.MustCompile(`/api/img/([a-z0-9]+)/([A-Za-z0-9_-]{1,80}\.(?:jpg|jpeg|png|webp|svg))$`)
+
+// local: the address to put in the library data for a picture URL from an edit.
+func (t *tmdbImages) local(u string) string {
+	u = strings.TrimSpace(u)
+	if t == nil || u == "" || strings.HasPrefix(u, tmdbImg) || strings.HasPrefix(u, extImgPrefix) {
+		return u
+	}
+	pu, err := url.Parse(u)
+	if err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || pu.Host == "" {
+		return u
+	}
+	// one of ours, pasted back (a picture's address copied from the browser)
+	if m := ownImgPath.FindStringSubmatch(pu.Path); m != nil {
+		if m[1] == "ext" {
+			return extImgPrefix + m[2]
+		}
+		if tmdbImgSizes[m[1]] {
+			return tmdbImg + m[1] + "/" + m[2]
+		}
+	}
+	ext := strings.ToLower(filepath.Ext(pu.Path))
+	switch ext {
+	case ".jpg", ".jpeg", ".png", ".webp":
+	default:
+		ext = ".jpg"
+	}
+	sum := sha1.Sum([]byte(u))
+	file := hex.EncodeToString(sum[:10]) + ext
+	t.mu.Lock()
+	t.ext[file] = u
+	t.mu.Unlock()
+	return extImgPrefix + file
 }
