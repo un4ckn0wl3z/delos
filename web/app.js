@@ -2393,7 +2393,10 @@
         st === 'stopped' && '<button data-a="start">▶ Start</button>',
       ].filter(Boolean).join('');
       const limTxt = (r, h) => [r > 0 ? `ratio ${r}` : '', h > 0 ? `${h} h` : ''].filter(Boolean).join(' or ') || 'no limit';
+      const seedHrs = (sec) => { const h = (sec || 0) / 3600; return h < 10 ? h.toFixed(1) : Math.floor(h); };
+      // the limit that applies now (own, a tracker rule, the server's) and the time actually seeded
       const seedTxt = (j) => j.seedRatio === -1 && j.seedHours === -1 ? 'seeds without limit'
+        : j.limit ? (j.limit.from === 'none' ? 'seeds without limit' : `seed limit: ${limTxt(j.limit.ratio, j.limit.hours)} (${j.limit.from === 'own' ? 'own' : j.limit.from === 'default' ? 'server default' : j.limit.from})${j.seeded ? ` · seeded ${seedHrs(j.seeded)} h` : ''}`)
         : (j.seedRatio || j.seedHours) ? `seed limit: ${limTxt(Math.max(j.seedRatio || 0, 0), Math.max(j.seedHours || 0, 0))}` : 'seed limit: server default';
       function torMore(j) {
         detailModal(`<h2>Torrent</h2><div class="smkv-dim2">${esc(j.name || j.source)}</div>

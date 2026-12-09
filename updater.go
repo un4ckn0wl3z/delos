@@ -281,6 +281,10 @@ type ServerSettings struct {
 	SeedRatio  float64 `json:"seedRatio,omitempty"`
 	SeedHours  float64 `json:"seedHours,omitempty"`
 	SeedAction string  `json:"seedAction,omitempty"` // "stop" (default) | "remove" (remove the torrent, keep the files)
+	// SeedRules: limits for a tracker's torrents (hit-and-run rules), before the default above.
+	SeedRules []SeedRule `json:"seedRules,omitempty"`
+	// SeedOutside: torrents added straight into rtorrent / ruTorrent follow the rules too.
+	SeedOutside bool `json:"seedOutside,omitempty"`
 	// Chat attachments: largest file in MB (0 = attachments off) and how many days files are kept (0 = forever).
 	ChatMaxMB    int `json:"chatMaxMB"`
 	ChatKeepDays int `json:"chatKeepDays"`
@@ -398,36 +402,38 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 // POST /api/admin/settings — partial update: {"autoUpdate"?, "tmdbKey"?, "tmdbLang"?}
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		AutoUpdate      *bool     `json:"autoUpdate"`
-		TMDBKey         *string   `json:"tmdbKey"`
-		TMDBLang        *string   `json:"tmdbLang"`
-		RTorrent        *string   `json:"rtorrent"`
-		UserLibRoot     *string   `json:"userLibRoot"`
-		MaxRemux        *int      `json:"maxRemux"`
-		MaxTranscode    *int      `json:"maxTranscode"`
-		MaxPerUser      *int      `json:"maxPerUser"`
-		SeedRatio       *float64  `json:"seedRatio"`
-		SeedHours       *float64  `json:"seedHours"`
-		SeedAction      *string   `json:"seedAction"`
-		ChatMaxMB       *int      `json:"chatMaxMB"`
-		ChatKeepDays    *int      `json:"chatKeepDays"`
-		Lyrics          *bool     `json:"lyrics"`
-		LyricsSource    *string   `json:"lyricsSource"`
-		Trickplay       *bool     `json:"trickplay"`
-		Requests        *bool     `json:"requests"`
-		Trailers        *bool     `json:"trailers"`
-		DiscordAppID    *string   `json:"discordAppId"`
-		DiscordButtons  *[]string `json:"discordButtons"`
-		DiscordURL      *string   `json:"discordUrl"`
-		DiscordInvite   *string   `json:"discordInvite"`
-		DiscordInviteOn *bool     `json:"discordInviteOn"`
-		FTPPort         *int      `json:"ftpPort"`
-		FTPPassive      *string   `json:"ftpPassive"`
-		FTPPublicIP     *string   `json:"ftpPublicIp"`
-		FTPPlain        *bool     `json:"ftpPlain"`
-		GuestOn         *bool     `json:"guestOn"`
-		GuestUser       *string   `json:"guestUser"`
-		GuestUntil      *int64    `json:"guestUntil"`
+		AutoUpdate      *bool       `json:"autoUpdate"`
+		TMDBKey         *string     `json:"tmdbKey"`
+		TMDBLang        *string     `json:"tmdbLang"`
+		RTorrent        *string     `json:"rtorrent"`
+		UserLibRoot     *string     `json:"userLibRoot"`
+		MaxRemux        *int        `json:"maxRemux"`
+		MaxTranscode    *int        `json:"maxTranscode"`
+		MaxPerUser      *int        `json:"maxPerUser"`
+		SeedRatio       *float64    `json:"seedRatio"`
+		SeedHours       *float64    `json:"seedHours"`
+		SeedAction      *string     `json:"seedAction"`
+		SeedRules       *[]SeedRule `json:"seedRules"`
+		SeedOutside     *bool       `json:"seedOutside"`
+		ChatMaxMB       *int        `json:"chatMaxMB"`
+		ChatKeepDays    *int        `json:"chatKeepDays"`
+		Lyrics          *bool       `json:"lyrics"`
+		LyricsSource    *string     `json:"lyricsSource"`
+		Trickplay       *bool       `json:"trickplay"`
+		Requests        *bool       `json:"requests"`
+		Trailers        *bool       `json:"trailers"`
+		DiscordAppID    *string     `json:"discordAppId"`
+		DiscordButtons  *[]string   `json:"discordButtons"`
+		DiscordURL      *string     `json:"discordUrl"`
+		DiscordInvite   *string     `json:"discordInvite"`
+		DiscordInviteOn *bool       `json:"discordInviteOn"`
+		FTPPort         *int        `json:"ftpPort"`
+		FTPPassive      *string     `json:"ftpPassive"`
+		FTPPublicIP     *string     `json:"ftpPublicIp"`
+		FTPPlain        *bool       `json:"ftpPlain"`
+		GuestOn         *bool       `json:"guestOn"`
+		GuestUser       *string     `json:"guestUser"`
+		GuestUntil      *int64      `json:"guestUntil"`
 	}
 	if !decodeJSON(w, r, &b) {
 		return
@@ -480,6 +486,17 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		cur.SeedAction = *b.SeedAction
+	}
+	if b.SeedRules != nil {
+		rules, err := cleanSeedRules(*b.SeedRules)
+		if err != nil {
+			httpErr(w, 400, err.Error())
+			return
+		}
+		cur.SeedRules = rules
+	}
+	if b.SeedOutside != nil {
+		cur.SeedOutside = *b.SeedOutside
 	}
 	if b.ChatMaxMB != nil {
 		if *b.ChatMaxMB < 0 || *b.ChatMaxMB > 4096 {
@@ -657,7 +674,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminSettings() map[string]any {
 	cur := s.settings.Get()
 	return map[string]any{"autoUpdate": cur.AutoUpdate, "tmdbKeySet": cur.TMDBKey != "", "tmdbLang": cur.TMDBLang, "rtorrent": cur.RTorrent, "userLibRoot": s.userLibRoot(),
-		"seed":     map[string]any{"ratio": cur.SeedRatio, "hours": cur.SeedHours, "action": cmp.Or(cur.SeedAction, "stop")},
+		"seed":     s.seedSettings(),
 		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff},
 		"chat":     map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
 		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus()}

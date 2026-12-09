@@ -80,6 +80,7 @@ type Server struct {
 	intros      *Intros
 	introRun    introRunner
 	tmdbImgs    *tmdbImages
+	seeds       *SeedBook
 	requests    *Requests
 	started     time.Time
 }
@@ -217,6 +218,7 @@ func main() {
 		log.Printf("created library \"main\" for %s; add more in /admin", cfg.Root)
 	}
 	s.index = NewIndexer(s)
+	s.seeds = NewSeedBook(cfg.DataDir) // before the downloads: their loop uses it
 	s.dl = NewDownloads(s)
 	s.chat = NewChat(s)
 	s.parties = NewParties(s, cfg.DataDir)

@@ -50,11 +50,32 @@ Docker image มี rtorrent ในตัว ตัวติดตั้งบ�
 
 **Torrents** แสดง *ทุกอย่าง* ใน rtorrent รวม torrent ที่เพิ่มจากที่อื่น มีตัวกรองและปุ่มเหมือนกัน พร้อม:
 
-- **Seeding rule** — หยุดเมื่อถึง ratio และ/หรือหลัง seed ครบ N ชั่วโมง แล้ว *หยุด seed* หรือ *ลบ torrent (เก็บไฟล์ไว้)* แต่ละ torrent ตั้งค่าของตัวเองแทนได้
+- **Seeding rule** — หยุดเมื่อถึง ratio และ/หรือหลัง seed ครบ N ชั่วโมง แล้ว *หยุด seed* หรือ *ลบ torrent (เก็บไฟล์ไว้)* แต่ละ torrent ตั้งค่าของตัวเองแทนได้ ดู [กฎการ seed และ hit-and-run](#seeding-rules)
 - **Speed limits** — จำกัดความเร็ว ↓ / ↑ KB/s รวม (มีผลจนกว่า rtorrent จะรีสตาร์ท ถ้าอยากให้ถาวรใส่ `throttle.global_down.max_rate` / `throttle.global_up.max_rate` ใน `.rtorrent.rc`)
 - **🧹 Find unused files** — แสดงไฟล์และโฟลเดอร์ในโฟลเดอร์ดาวน์โหลดของ rtorrent (หรือโฟลเดอร์ไหนก็ได้) ที่ไม่มี torrent ไหนใช้แล้ว พร้อมขนาด เลือกว่าจะลบอะไร ระบบจะเช็คแต่ละรายการซ้ำก่อนลบ library และโฟลเดอร์ของ Delos จะไม่ถูกเสนอให้ลบทั้งโฟลเดอร์
 
 *Remove with data* ลบเฉพาะไฟล์ของ torrent นั้น ไม่มีวันลบโฟลเดอร์ library หรือ home ของคุณ
+
+### กฎการ seed และ hit-and-run {#seeding-rules}
+
+Private tracker มักกำหนดให้ seed แต่ละเรื่องไว้ระยะหนึ่ง (*hit and run* หรือ HnR) Delos seed ให้แต่ละ torrent ครบเงื่อนไขพอดีแล้วหยุด ประหยัด bandwidth
+
+**torrent จะได้ limit ไหน** — ใช้อันแรกที่มี:
+
+1. **ของตัวเอง** — **⋯ → Seeding limit for this torrent**: *Custom* ratio / ชั่วโมง หรือ *No limit*
+2. **กฎของ tracker** — **Tracker rules → ＋ Add rule**: ชื่อ tracker (`bearbit.org` หรือวาง announce URL ก็ได้ subdomain นับด้วย) ratio ชั่วโมงที่ต้อง seed — ตั้ง **ตามขนาดไฟล์** ได้ — และทำอะไรเมื่อครบ
+3. **ค่าเริ่มต้น** — บรรทัด **Seeding rule**
+
+หยุดเมื่อถึง ratio **หรือ** ครบชั่วโมง แล้วแต่อย่างไหนถึงก่อน ตัวอย่างเงื่อนไขของ BearBit: ratio **1** และ **ต่ำกว่า 1 GB → 12 ชม.**, **ต่ำกว่า 5 GB → 24 ชม.**, **ใหญ่กว่านั้น → 48 ชม.**
+
+วิธีนับ เพื่อไม่ให้หยุดเร็วเกิน:
+
+- **ชั่วโมง = เวลาที่ seed จริง**: โหลดเสร็จ เริ่มอยู่ ไม่ได้ pause ช่วงที่ pause, rtorrent ล่ม หรือ server ปิดไม่นับ
+- เผื่อไว้นิดหน่อย: เกินชั่วโมงไปอีก 15 นาที และ ratio +0.01
+- ขนาด: 1 GB = 1,000,000,000 bytes ไฟล์ที่ขนาดก้ำกึ่งจะได้เวลาขั้นที่นานกว่า
+- แต่ละ torrent แสดง **🌱 seeded X of Y h** และ limit ที่ใช้อยู่ พอหยุดจะขึ้น *auto-stopped: …* กด **🌱 Seed** เพื่อเริ่มใหม่เองได้ แล้วจะ seed ต่อไปเรื่อยๆ
+
+**also torrents added outside Delos** — ติ๊กเพื่อให้กฎคุม torrent ที่ใส่เข้า rtorrent / ruTorrent ตรงๆ ด้วย ค่าเริ่มต้นปิดไว้ ไม่อย่างนั้น torrent ที่ตั้งใจ seed ไว้จะหยุดทันทีที่ ratio เกินค่าเริ่มต้น เวลา seed นับให้ทุก torrent อยู่แล้วไม่ว่าจะติ๊กหรือไม่ โดยเริ่มนับตั้งแต่เวอร์ชันนี้เห็น torrent นั้นครั้งแรก
 
 ## Library ส่วนตัว {#personal-libraries}
 

@@ -17,6 +17,7 @@ import (
 func (s *Server) torrentRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/downloads/{id}/torrent", s.downloader(s.handleJobTorrentAction))
 	mux.HandleFunc("POST /api/downloads/{id}/seed", s.downloader(s.handleJobSeedLimit))
+	mux.HandleFunc("POST /api/admin/torrents/{hash}/seed", s.adminOnly(s.handleAdminTorrentSeed))
 	mux.HandleFunc("GET /api/downloads/{id}/detail", s.downloader(s.handleJobTorrentDetail))
 	mux.HandleFunc("GET /api/admin/torrents", s.adminOnly(s.handleAdminTorrents))
 	mux.HandleFunc("GET /api/admin/torrents/{hash}", s.adminOnly(s.handleAdminTorrentDetail))
@@ -205,7 +206,8 @@ type torrentView struct {
 	Message    string         `json:"message,omitempty"`
 	Added      int64          `json:"added,omitempty"`
 	Finished   int64          `json:"finished,omitempty"`
-	Job        map[string]any `json:"job,omitempty"` // added through StreamMKV
+	Job        map[string]any `json:"job,omitempty"`  // added through StreamMKV
+	Seed       map[string]any `json:"seed,omitempty"` // seeding time, the limit that applies (seedrules.go)
 }
 
 // GET /api/admin/torrents — everything in rtorrent
@@ -221,7 +223,7 @@ func (s *Server) handleAdminTorrents(w http.ResponseWriter, r *http.Request) {
 	if set.SeedAction == "" {
 		set.SeedAction = "stop"
 	}
-	out["seed"] = map[string]any{"ratio": set.SeedRatio, "hours": set.SeedHours, "action": set.SeedAction}
+	out["seed"] = s.seedSettings()
 	if err != nil {
 		out["error"] = err.Error()
 		writeJSON(w, 200, out)
@@ -247,8 +249,10 @@ func (s *Server) handleAdminTorrents(w http.ResponseWriter, r *http.Request) {
 			Files: it.Files, Path: it.dataPath(), Label: it.Label, Message: it.Message, Added: it.StartedAt, Finished: it.FinishedAt}
 		// the job that added this copy (its tag), else one that knew the hash
 		var jm map[string]any
+		var own *DownloadJob
 		if id, ok := strings.CutPrefix(it.Tag, "smkv:"); ok && jobs[id] != nil {
 			j := jobs[id]
+			own = j
 			jm = map[string]any{"id": j.ID, "user": j.User, "lib": j.Lib, "autoStopped": j.AutoStopped, "seedRatio": j.SeedRatio, "seedHours": j.SeedHours}
 		} else {
 			jm = byHash[strings.ToUpper(it.Hash)]
@@ -259,6 +263,9 @@ func (s *Server) handleAdminTorrents(w http.ResponseWriter, r *http.Request) {
 			}
 			v.Job = jm
 		}
+		s.dl.mu.Lock()
+		v.Seed = s.torrentSeedInfo(it, own)
+		s.dl.mu.Unlock()
 		counts[v.Status]++
 		list = append(list, v)
 	}

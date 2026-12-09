@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net"
 	"net/http"
@@ -71,6 +72,9 @@ type DownloadJob struct {
 	SeedHours float64 `json:"seedHours,omitempty"`
 	// AutoStopped: why the seeding rule stopped it (set once; starting it again by hand keeps it seeding)
 	AutoStopped string `json:"autoStopped,omitempty"`
+	// Seeded: seconds it has actually been seeding (seedrules.go)
+	Seeded float64    `json:"seeded,omitempty"`
+	Limit  *seedLimit `json:"limit,omitempty"` // the limit that applies now
 
 	// youtube (yt-dlp): Items = playlist size, ItemIndex = entry being fetched, Current = its title
 	Playlist  bool     `json:"playlist,omitempty"`
@@ -81,19 +85,6 @@ type DownloadJob struct {
 	Current   string   `json:"current,omitempty"`
 	Paths     []string `json:"paths,omitempty"` // files saved (for "remove with files")
 	VideoIDs  []string `json:"videoIds,omitempty"`
-}
-
-// seedLimits: the ratio / hours this job seeds to (0 = no limit).
-func (d *Downloads) seedLimits(j *DownloadJob) (ratio, hours float64) {
-	st := d.s.settings.Get()
-	ratio, hours = st.SeedRatio, st.SeedHours
-	if j.SeedRatio != 0 {
-		ratio = j.SeedRatio
-	}
-	if j.SeedHours != 0 {
-		hours = j.SeedHours
-	}
-	return max(ratio, 0), max(hours, 0)
 }
 
 type Downloads struct {
@@ -109,6 +100,7 @@ type Downloads struct {
 	rtChecked time.Time
 	rtVersion string
 	rtErr     string
+	lastSync  time.Time // pollLoop: the last look at rtorrent
 }
 
 func NewDownloads(s *Server) *Downloads {
@@ -522,7 +514,9 @@ func (d *Downloads) pollLoop() {
 			}
 		}
 		d.mu.Unlock()
-		if active {
+		// the seeding rules look at every torrent in rtorrent, also with no Delos download running
+		if active || time.Since(d.lastSync) > 30*time.Second {
+			d.lastSync = time.Now()
 			d.syncTorrents()
 		}
 		time.Sleep(3 * time.Second)
@@ -544,7 +538,7 @@ func (d *Downloads) syncTorrents() {
 			byTag[strings.TrimPrefix(it.Tag, "smkv:")] = it
 		}
 	}
-	var finished, finishedIDs, limitHit []string
+	var finished, finishedIDs []string
 	d.mu.Lock()
 	for id, j := range d.jobs {
 		if j.Kind != "torrent" || j.State == JobCanceled || j.State == JobFailed {
@@ -589,20 +583,6 @@ func (d *Downloads) syncTorrents() {
 				j.SeedSince = time.Now().Unix()
 			}
 		}
-		// seeding rule: stop (or remove, keeping the files) once the limit is reached
-		if j.Seeding && j.AutoStopped == "" {
-			ratio, hours := d.seedLimits(j)
-			why := ""
-			if ratio > 0 && it.Ratio >= ratio {
-				why = fmt.Sprintf("ratio %.2f reached", it.Ratio)
-			} else if hours > 0 && j.SeedSince > 0 && time.Since(time.Unix(j.SeedSince, 0)).Hours() >= hours {
-				why = fmt.Sprintf("seeded for %s", fmtHours(hours))
-			}
-			if why != "" {
-				j.AutoStopped = why
-				limitHit = append(limitHit, it.Hash)
-			}
-		}
 		if it.Message != "" && !it.Complete {
 			j.Error = it.Message
 		} else {
@@ -620,17 +600,31 @@ func (d *Downloads) syncTorrents() {
 			j.State = JobDownloading
 		}
 	}
-	d.saveLocked()
-	d.mu.Unlock()
-	if len(limitHit) > 0 {
-		remove := d.s.settings.Get().SeedAction == "remove"
-		for _, h := range limitHit {
-			if remove {
-				rt.Erase(h) // the files stay in the library
-			} else {
-				rt.Do(h, "stop")
+	// seeding rules (seedrules.go): every torrent in rtorrent, Delos's own and the others
+	stop, needTr := d.seedPass(items, func(it rtItem) *DownloadJob {
+		if id, ok := strings.CutPrefix(it.Tag, "smkv:"); ok {
+			if j := d.jobs[id]; j != nil && j.Kind == "torrent" {
+				return j
 			}
 		}
+		return nil
+	})
+	d.saveLocked()
+	d.mu.Unlock()
+	for _, x := range stop {
+		what := "stopping it"
+		if x.action == "remove" {
+			what = "removing the torrent (files kept)"
+		}
+		log.Printf("seeding: %s — %s, %s", x.hash, x.why, what)
+		if x.action == "remove" {
+			rt.Erase(x.hash) // the files stay in the library
+		} else {
+			rt.Do(x.hash, "stop")
+		}
+	}
+	if len(needTr) > 0 {
+		go d.learnTrackers(rt, needTr)
 	}
 	for _, lib := range finished {
 		d.s.index.Queue(lib, false)

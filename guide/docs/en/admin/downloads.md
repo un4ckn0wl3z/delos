@@ -50,11 +50,32 @@ Each torrent shows its state (Downloading, Seeding, Paused, Stopped, Finished, C
 
 **Torrents** lists *everything* in rtorrent, including torrents added outside Delos, with filters and the same actions, plus:
 
-- **Seeding rule** — stop at a ratio and/or after N hours of seeding, then *stop seeding* or *remove the torrent (keep files)*. Each torrent can override it.
+- **Seeding rule** — stop at a ratio and/or after N hours of seeding, then *stop seeding* or *remove the torrent (keep files)*. Each torrent can override it. See [Seeding rules and hit-and-run](#seeding-rules).
 - **Speed limits** — global ↓ / ↑ KB/s (until rtorrent restarts; put `throttle.global_down.max_rate` / `throttle.global_up.max_rate` in `.rtorrent.rc` to keep them).
 - **🧹 Find unused files** — lists files and folders in rtorrent's download folder (or any folder) that no torrent uses any more, with their sizes. Pick what to delete; each is checked again just before it goes. Libraries and Delos's own folders are never offered whole.
 
 *Remove with data* only deletes the torrent's own files, never a library folder or your home folder.
+
+### Seeding rules and hit-and-run {#seeding-rules}
+
+Private trackers ask you to seed each download for a while (*hit and run*, HnR). Delos can seed each torrent just long enough to meet the terms, then stop, to save bandwidth.
+
+**Which limit a torrent gets** — the first of:
+
+1. **Its own** — **⋯ → Seeding limit for this torrent**: *Custom* ratio / hours, or *No limit*.
+2. **A tracker rule** — **Tracker rules → ＋ Add rule**: the tracker (`bearbit.org`, or paste the announce URL; subdomains count), a ratio, hours seeding — the hours can go **by size** — and what to do then.
+3. **The default** — the **Seeding rule** line.
+
+It stops at the ratio **or** the hours, whichever comes first. Example, BearBit's terms: ratio **1**, and **under 1 GB → 12 h**, **under 5 GB → 24 h**, **larger → 48 h**.
+
+How it counts, so it's never too early:
+
+- **Hours are time actually seeding**: complete, started, not paused. Paused, rtorrent down or the server off don't count.
+- A small margin: 15 minutes past the hours, ratio +0.01.
+- Sizes: 1 GB = 1,000,000,000 bytes, so a torrent near a step gets the longer time.
+- Each torrent shows **🌱 seeded X of Y h** and which limit applies; when it stops, *auto-stopped: …*. **🌱 Seed** starts it again by hand, and then it keeps seeding.
+
+**also torrents added outside Delos** — tick it for the rules to cover torrents added straight into rtorrent / ruTorrent too. Off by default: torrents you seed on purpose would otherwise stop as soon as their ratio is past the default. Seeding time is counted for all torrents either way, from when this version first sees them.
 
 ## Personal libraries
 

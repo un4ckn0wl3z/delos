@@ -20,6 +20,7 @@ func (s *Server) flushAll() {
 	s.parties.flush()
 	s.musicStates.flush()
 	s.trafficHist.save()
+	s.seeds.flush()
 }
 
 func (s *Server) flushOnExit() {

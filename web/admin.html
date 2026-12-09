@@ -261,12 +261,14 @@
     </div>
     <div id="tor-list"></div>
     <form class="add" id="seed-form" style="font-size:13px;flex-wrap:wrap">
-      <span class="dim" title="For torrents added through Delos. Each download can override it.">Seeding rule</span>
+      <span class="dim" title="Hours count only time actually seeding. A tracker rule below comes first; each torrent can have its own.">Seeding rule</span>
       stop at ratio <input type="number" name="ratio" min="0" step="0.1" style="width:80px" placeholder="∞">
       or after <input type="number" name="hours" min="0" step="1" style="width:80px" placeholder="∞"> hours seeding, then
       <select name="action"><option value="stop">stop seeding</option><option value="remove">remove the torrent (keep files)</option></select>
+      <label style="display:inline-flex;gap:5px;align-items:center" title="Torrents added straight into rtorrent / ruTorrent follow the seeding rules too (off: only Delos's own downloads)"><input type="checkbox" name="outside"> also torrents added outside Delos</label>
       <button class="primary">Save</button>
     </form>
+    <div id="seed-rules" style="padding:0 16px 10px;font-size:13px"></div>
     <form class="add" id="thr-form" style="font-size:13px">
       <span class="dim" title="Applies to all of rtorrent until it restarts (put throttle.global_*.max_rate in .rtorrent.rc to keep it)">Speed limits</span>
       ↓ <input type="number" name="down" min="0" style="width:100px" placeholder="unlimited"> KB/s
@@ -1485,8 +1487,78 @@
     return b.join('');
   }
   const limTxt = (r, h) => [r > 0 ? `ratio ${r}` : '', h > 0 ? `${h} h` : ''].filter(Boolean).join(' or ') || 'no limit';
+  const hrs = (sec) => { const h = sec / 3600; return h < 10 ? h.toFixed(1) : Math.floor(h); };
+  const fromTxt = (l) => l.from === 'own' ? 'own' : l.from === 'default' ? 'default' : l.from === 'none' ? '' : l.from;
+  // under each torrent: how long it has seeded, against the limit that applies (seedrules.go)
+  function seedLine(t) {
+    const sd = t.seed;
+    if (!sd || t.size <= 0 || t.done < t.size) return '';
+    if (sd.autoStopped) return `<div style="font-size:12px;color:var(--warn)">auto-stopped: ${esc(sd.autoStopped)}</div>`;
+    const l = sd.limit || {};
+    const goal = sd.off ? '<span title="Added outside Delos: turn on “also torrents added outside Delos” for the rules to stop it">no rule (outside Delos)</span>'
+      : l.from === 'none' ? 'no limit' : `limit ${esc(limTxt(l.ratio, l.hours))}${fromTxt(l) ? ` · ${esc(fromTxt(l))}` : ''}`;
+    const tm = l.hours > 0 && !sd.off ? `${hrs(sd.seeded)} of ${l.hours} h` : `${hrs(sd.seeded)} h`;
+    return `<div class="dim" style="font-size:12px">🌱 seeded ${tm} · ${goal}</div>`;
+  }
+  // tracker rules: a tracker's hit-and-run terms (hours can go by size), before the default
+  function sizesTxt(r) {
+    const parts = (r.sizes || []).map((x) => `< ${x.underGB} GB ${x.hours} h`);
+    if (r.hours) parts.push(`${r.sizes && r.sizes.length ? 'larger ' : ''}${r.hours} h`);
+    return parts.join(' · ');
+  }
+  function drawSeedRules() {
+    const el = $('#seed-rules'), rules = seedRule.rules || [];
+    el.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Tracker rules</b><span class="dim">a tracker's hit-and-run terms; whichever is met first stops the torrent</span><button id="sr-add" style="font-size:12px">＋ Add rule</button></div>
+      ${rules.length ? `<table style="margin-top:6px"><tr><th>Tracker</th><th>Ratio</th><th>Time seeding</th><th>Then</th><th></th></tr>${rules.map((r, i) => `<tr data-i="${i}">
+        <td><b>${esc(r.tracker)}</b></td><td>${r.ratio || '—'}</td><td>${esc(sizesTxt(r)) || '—'}</td><td>${r.action === 'remove' ? 'remove (keep files)' : r.action === 'stop' ? 'stop' : 'as default'}</td>
+        <td><div class="actions"><button data-e>Edit</button><button data-d class="danger">Delete</button></div></td></tr>`).join('')}</table>` : ''}`;
+    el.querySelector('#sr-add').onclick = () => editSeedRule(-1);
+    el.querySelectorAll('tr[data-i]').forEach((tr) => {
+      const i = +tr.dataset.i;
+      tr.querySelector('[data-e]').onclick = () => editSeedRule(i);
+      tr.querySelector('[data-d]').onclick = () => confirmBox(`Delete the rule for ${rules[i].tracker}?`, 'Delete', () => saveSeedRules(rules.filter((_, k) => k !== i)));
+    });
+  }
+  async function saveSeedRules(rules) {
+    try { const r = await api('admin/settings', { method: 'POST', body: { seedRules: rules } }); seedRule = r.seed; drawSeedRules(); toast('Tracker rules saved'); loadTorrents(); loadDownloads(); return true; }
+    catch (x) { toast(x.message); return false; }
+  }
+  function editSeedRule(i) {
+    const rules = (seedRule.rules || []).slice(), r = i >= 0 ? rules[i] : { tracker: '', ratio: 1, hours: 0, sizes: [] };
+    const sizeRow = (x) => `<div class="sz" style="display:flex;gap:6px;align-items:center;margin-top:4px">under <input type="number" class="g" min="0" step="0.1" style="width:70px" value="${x ? x.underGB : ''}"> GB → <input type="number" class="h" min="0" step="0.5" style="width:70px" value="${x ? x.hours : ''}"> h <button type="button" class="x">✕</button></div>`;
+    modal(`<h3>${i >= 0 ? 'Edit' : 'Add'} tracker rule</h3>
+      <label>Tracker <input id="tk" value="${esc(r.tracker)}" placeholder="bearbit.org — or paste the announce URL" style="width:100%"></label>
+      <div class="dim" style="font-size:12px;margin:2px 0 8px">Its subdomains count too (tracker.bearbit.org).</div>
+      <label>Ratio <input type="number" id="ra" min="0" step="0.1" style="width:90px" value="${r.ratio || ''}" placeholder="none"></label>
+      <div class="dim" style="font-size:12px;margin:2px 0 8px">1 = uploaded as much as the torrent's size.</div>
+      <div><b style="font-size:13px">Time seeding</b> — by size (smallest first), then for anything larger:</div>
+      <div id="szs">${(r.sizes || []).map(sizeRow).join('')}</div>
+      <button type="button" id="sz-add" style="font-size:12px;margin-top:4px">＋ size step</button>
+      <div style="margin-top:6px"><span id="lg">${(r.sizes || []).length ? 'larger' : 'any size'}</span>: <input type="number" id="hr" min="0" step="0.5" style="width:80px" value="${r.hours || ''}" placeholder="none"> h</div>
+      <label style="display:block;margin-top:8px">Then <select id="ac"><option value="">as the default rule</option><option value="stop">stop seeding</option><option value="remove">remove the torrent (keep files)</option></select></label>
+      <div class="dim" style="font-size:12px;margin-top:8px">Stops when the ratio <b>or</b> the time is reached, whichever first — with a small margin (15 min, ratio +0.01). Hours count only time actually seeding. 1 GB = 1,000,000,000 bytes, so a torrent near a step gets the longer time.</div>
+      <div class="row"><button data-close>Cancel</button><button class="primary" id="ok">Save</button></div>`, (b, close) => {
+      b.querySelector('#ac').value = r.action || '';
+      const szs = b.querySelector('#szs');
+      const bindX = () => { szs.querySelectorAll('.x').forEach((x) => { x.onclick = () => { x.parentElement.remove(); lab(); }; }); };
+      const lab = () => { b.querySelector('#lg').textContent = szs.children.length ? 'larger' : 'any size'; };
+      b.querySelector('#sz-add').onclick = () => { szs.insertAdjacentHTML('beforeend', sizeRow(null)); bindX(); lab(); };
+      bindX();
+      b.querySelector('#ok').onclick = async () => {
+        const nr = { tracker: b.querySelector('#tk').value.trim(), ratio: +b.querySelector('#ra').value || 0, hours: +b.querySelector('#hr').value || 0,
+          sizes: [...szs.children].map((x) => ({ underGB: +x.querySelector('.g').value || 0, hours: +x.querySelector('.h').value || 0 })).filter((x) => x.underGB || x.hours),
+          action: b.querySelector('#ac').value };
+        if (i >= 0) rules[i] = nr; else rules.push(nr);
+        if (await saveSeedRules(rules)) close();
+      };
+    });
+  }
   function seedLimitText(j) {
     if (j.seedRatio === -1 && j.seedHours === -1) return 'seeds without limit';
+    if (j.limit) { // what applies now (a tracker rule, its own, the default) and the time seeded so far
+      const l = j.limit;
+      return l.from === 'none' ? 'seeds without limit' : `seed limit: ${limTxt(l.ratio, l.hours)} (${fromTxt(l)})${j.seeded ? ` · seeded ${hrs(j.seeded)} h` : ''}`;
+    }
     const r = j.seedRatio ? Math.max(j.seedRatio, 0) : seedRule.ratio, h = j.seedHours ? Math.max(j.seedHours, 0) : seedRule.hours;
     const own = j.seedRatio || j.seedHours;
     return `seed limit: ${limTxt(r, h)}${own ? '' : ' (default)'}`;
@@ -1509,26 +1581,27 @@
     const j = o.job;
     modal(`<h3>Torrent</h3><div class="file" style="margin-bottom:8px">${esc(o.name)}</div>
       <div class="actions" style="justify-content:flex-start"><button id="rc">🔁 Recheck files</button></div>
-      ${j ? `<h4 style="margin:14px 0 4px">Seeding limit for this torrent</h4>
+      ${o.size > 0 ? `<h4 style="margin:14px 0 4px">Seeding limit for this torrent</h4>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px">
-          <select id="mode"><option value="def">Server default (${esc(limTxt(seedRule.ratio, seedRule.hours))})</option><option value="none">No limit</option><option value="own">Custom</option></select>
+          <select id="mode"><option value="def">Tracker rule / server default</option><option value="none">No limit</option><option value="own">Custom</option></select>
           <span id="own">ratio <input type="number" id="sr" min="0" step="0.1" style="width:70px"> or <input type="number" id="sh" min="0" style="width:70px"> h</span>
           <button class="primary" id="sv">Save</button></div>` : ''}
       <h4 style="margin:14px 0 4px">Trackers & files</h4><div id="det" class="dim" style="font-size:12.5px;max-height:260px;overflow:auto">Loading…</div>
       <div class="row"><button data-close>Close</button></div>`,
       async (b, close) => {
         b.querySelector('#rc').onclick = () => { close(); o.act('recheck'); };
-        if (j) {
+        if (o.size > 0) {
+          const sd = o.seed || {}, oj = j || { seedRatio: sd.ratio || 0, seedHours: sd.hours || 0 };
           const mode = b.querySelector('#mode'), own = b.querySelector('#own');
-          mode.value = j.seedRatio === -1 && j.seedHours === -1 ? 'none' : (j.seedRatio || j.seedHours ? 'own' : 'def');
-          b.querySelector('#sr').value = j.seedRatio > 0 ? j.seedRatio : ''; b.querySelector('#sh').value = j.seedHours > 0 ? j.seedHours : '';
+          mode.value = oj.seedRatio === -1 && oj.seedHours === -1 ? 'none' : (oj.seedRatio || oj.seedHours ? 'own' : 'def');
+          b.querySelector('#sr').value = oj.seedRatio > 0 ? oj.seedRatio : ''; b.querySelector('#sh').value = oj.seedHours > 0 ? oj.seedHours : '';
           const sync = () => { own.style.display = mode.value === 'own' ? '' : 'none'; };
           mode.onchange = sync; sync();
           b.querySelector('#sv').onclick = async () => {
             let ratio = 0, hours = 0;
             if (mode.value === 'none') { ratio = -1; hours = -1; }
             if (mode.value === 'own') { ratio = +b.querySelector('#sr').value || -1; hours = +b.querySelector('#sh').value || -1; }
-            try { await api(`downloads/${encodeURIComponent(j.id)}/seed`, { method: 'POST', body: { ratio, hours } }); close(); toast('Seeding limit saved'); loadDownloads(); loadTorrents(); }
+            try { await api(`admin/torrents/${encodeURIComponent(o.hash)}/seed`, { method: 'POST', body: { ratio, hours } }); close(); toast('Seeding limit saved'); loadDownloads(); loadTorrents(); }
             catch (x) { toast(x.message); }
           };
         }
@@ -1548,7 +1621,9 @@
     const sf = $('#seed-form');
     if (!sf.contains(document.activeElement)) {
       sf.ratio.value = seedRule.ratio || ''; sf.hours.value = seedRule.hours || ''; sf.action.value = seedRule.action || 'stop';
+      sf.outside.checked = !!seedRule.outside;
     }
+    drawSeedRules();
     const th = d.throttle, tf = $('#thr-form');
     if (th && !tf.contains(document.activeElement)) { tf.down.value = th.downMax ? Math.round(th.downMax / 1024) : ''; tf.up.value = th.upMax ? Math.round(th.upMax / 1024) : ''; }
     $('#tor-rates').innerHTML = d.error ? `⚠ ${esc(d.error)}` : th ? `↓ ${size(th.down)}/s${th.downMax ? ` (max ${size(th.downMax)}/s)` : ''} · ↑ ${size(th.up)}/s${th.upMax ? ` (max ${size(th.upMax)}/s)` : ''}` : '';
@@ -1566,7 +1641,7 @@
         <td><b class="file" title="${esc(t.path)}">${esc(t.name)}</b>
           <div class="dim" style="font-size:12px">${size(t.size)}${t.files > 1 ? ` · ${t.files} files` : ''} · added ${ago(t.added)}${t.job ? ` · 👤 ${esc(t.job.user)}${t.job.libName ? ' → ' + esc(t.job.libName) : ''}` : t.label ? ` · ${esc(t.label)}` : ''}</div>
           ${t.message ? `<div style="font-size:12px;color:var(--warn)">${esc(t.message)}</div>` : ''}
-          ${t.job && t.job.autoStopped ? `<div style="font-size:12px;color:var(--warn)">auto-stopped: ${esc(t.job.autoStopped)}</div>` : ''}</td>
+          ${seedLine(t)}</td>
         <td style="min-width:130px"><span class="badge ts-${esc(t.status)}" style="margin:0">${tName[t.status] || t.status}</span>
           ${pct < 100 ? `<div style="height:5px;background:rgba(128,128,128,.25);border-radius:3px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${pct.toFixed(1)}%;background:#4a9eff"></div></div><div class="dim" style="font-size:11.5px">${pct.toFixed(1)}%</div>` : ''}</td>
         <td class="h-m"><b>${t.ratio.toFixed(2)}</b><div class="dim" style="font-size:11.5px">↑ ${size(t.uploaded)}</div></td>
@@ -1585,7 +1660,7 @@
     if (TOR_ACTIONS[a]) return run(a).catch((x) => toast(x.message));
     if (a === 'more') {
       const job = t.job && lastJobs.find((j) => j.id === t.job.id);
-      return torMore({ name: t.name, detail: `admin/torrents/${h}`, act: (x) => torAction(x, t), job });
+      return torMore({ name: t.name, hash: t.hash, size: t.size, seed: t.seed, detail: `admin/torrents/${h}`, act: (x) => torAction(x, t), job });
     }
     if (a === 'remove') return torRemove(t.name, t.status === 'downloading', (data) => run(data ? 'remove_data' : 'remove'));
   }
@@ -2072,7 +2147,7 @@
     e.preventDefault();
     const f = e.target;
     try {
-      const r = await api('admin/settings', { method: 'POST', body: { seedRatio: Math.max(0, +f.ratio.value || 0), seedHours: Math.max(0, +f.hours.value || 0), seedAction: f.action.value } });
+      const r = await api('admin/settings', { method: 'POST', body: { seedRatio: Math.max(0, +f.ratio.value || 0), seedHours: Math.max(0, +f.hours.value || 0), seedAction: f.action.value, seedOutside: f.outside.checked } });
       seedRule = r.seed; f.blur && document.activeElement.blur(); toast('Seeding rule saved'); loadTorrents(); loadDownloads();
     } catch (x) { toast(x.message); }
   };
