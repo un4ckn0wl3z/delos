@@ -130,6 +130,10 @@ jobs:
 
   publish:
     needs: [meta, android, ios, desktop]
+    # GitHub sometimes gives no macOS runner at all ("not acquired… after multiple attempts"):
+    # a cancelled iOS / macOS build then leaves its files out instead of holding the whole
+    # release back as a draft. A build that fails still stops it.
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.android.result == 'success' && !contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     steps:
       - env:
