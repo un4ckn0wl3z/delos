@@ -319,6 +319,7 @@ func (d *Downloads) runYouTube(id string) {
 			j.State, j.Error = JobFailed, err.Error()
 		default:
 			j.State, j.Finished, j.Error = JobDone, time.Now().Unix(), ""
+			d.s.discord.downloadDone(j)
 			if err != nil {
 				j.Error = err.Error() // some playlist entries failed
 			}

@@ -278,6 +278,9 @@ func (s *Server) handleAdminAnnouncementSave(w http.ResponseWriter, r *http.Requ
 	a.mu.Unlock()
 	if r.PathValue("id") == "" || b.Resend {
 		a.push(&cp)
+		if len(cp.Users) == 0 { // for everyone: to Discord too
+			s.discord.Notify("announcement", map[string]string{"title": cp.Title, "body": clipText(cp.Body, 1500)}, nil)
+		}
 	} else {
 		a.push(&Announcement{ID: cp.ID, Users: cp.Users}) // refresh lists
 	}

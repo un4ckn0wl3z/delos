@@ -410,6 +410,9 @@ func (s *Server) handleCrashReport(w http.ResponseWriter, r *http.Request) {
 		title = kind + " crash"
 	}
 	id := s.crashes.Add(kind, plat, title, where, sig, body.String(), o)
+	if g, ok := s.crashes.Get(id); ok && g.Count == 1 { // a crash not seen before
+		s.discord.Notify("crash", map[string]string{"title": title, "platform": plat, "version": o.Version}, nil)
+	}
 	writeJSON(w, 200, map[string]any{"ok": true, "id": id})
 }
 

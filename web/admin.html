@@ -443,6 +443,7 @@
       <button class="primary">Save</button>
       <span class="dim" style="flex-basis:100%;font-size:12px">Buttons are seen by everyone who looks at the profile (not by the user themself), so the web buttons show this server's address; people without an account land on the sign-in page.</span>
     </form>
+    <div id="wh" style="padding:4px 16px 14px;font-size:13px"></div>
   </section>
 
   <section id="tls-sec" data-tab="settings">
@@ -1150,6 +1151,7 @@
   // metadata settings
   function renderMeta(st) {
     if (st.guest) renderGuest(st.guest);
+    if (st.webhooks) drawWebhooks(st.webhooks);
     if (st.features) {
       const ff = $('#feat-form'), fe = st.features;
       if (document.activeElement.form !== ff) {
@@ -2131,6 +2133,61 @@
     };
     if (f.plain.checked) confirmBox('Allow plain FTP? Passwords and files would cross the internet unencrypted.', 'Allow', go); else go();
   };
+  // ---- posts to Discord channels (discord.go): named webhooks, then per event: on, webhook, mention, text
+  let WH = null, WHEV = null;
+  const maskHook = (u) => u.replace(/\/([A-Za-z0-9_-]{30,})$/, (m, t) => '/' + t.slice(0, 4) + '••••');
+  async function drawWebhooks(w) {
+    if (w) WH = w;
+    if (!WH) return;
+    if (!WHEV) { try { WHEV = await api('admin/discord/events'); } catch (_) { return; } }
+    let libs = []; try { libs = ((await api('admin/libraries')).libraries || []).filter((l) => l.type !== 'music'); } catch (_) {}
+    const el = $('#wh'), hooks = WH.hooks, evs = WH.events;
+    const opt = (sel) => hooks.map((h) => `<option${h.name === sel ? ' selected' : ''}>${esc(h.name)}</option>`).join('');
+    el.innerHTML = `<h3 style="margin:14px 0 4px;font-size:14px">Posts to Discord channels</h3>
+      <div class="dim" style="margin-bottom:8px">Delos posts to your Discord server's channels through webhooks (in Discord: channel ⚙ → Integrations → Webhooks → New Webhook → Copy Webhook URL). Links in posts use the <b>Link address</b> above${WH.link ? '' : ' — <span style="color:var(--warn)">empty now, so posts come without links</span>'}.</div>
+      <table>${hooks.map((h, i) => `<tr data-i="${i}"><td><b>${esc(h.name)}</b></td><td class="dim" style="font-size:12px;word-break:break-all">${esc(maskHook(h.url))}</td>
+        <td><div class="actions"><button data-t>Test</button><button data-d class="danger">Delete</button></div></td></tr>`).join('')}
+        <tr><td><input id="wh-name" placeholder="name, e.g. new-films" style="width:150px"></td><td><input id="wh-url" placeholder="https://discord.com/api/webhooks/…" style="width:100%"></td><td><button id="wh-add">＋ Add webhook</button></td></tr></table>
+      ${hooks.length ? `<table style="margin-top:10px"><tr><th>Post when…</th><th>To</th><th title="@here, @everyone, <@&role id> or <@user id> — the only thing a post pings">Mention</th><th>Text (empty = as shown)</th></tr>
+        ${WHEV.events.map((x) => { const e = evs[x.Key] || {}; return `<tr data-k="${x.Key}"><td style="white-space:nowrap"><label><input type="checkbox" class="on"${e.on ? ' checked' : ''}> ${esc(x.Label)}</label>${x.Admin ? ' <span class="dim" style="font-size:11px">· for admins</span>' : ''}</td>
+          <td><select class="hk">${opt(e.hook || (x.Admin ? '' : hooks[0].name))}</select></td>
+          <td><input class="mn" value="${esc(e.mention || '')}" placeholder="—" style="width:120px"></td>
+          <td><input class="tx" value="${esc(e.text || '')}" placeholder="${esc(x.Text)}" style="width:100%;min-width:220px" title="Values: ${x.Vars.map((v) => '{' + v + '}').join(' ')}"><div class="dim" style="font-size:11px">${x.Vars.map((v) => '{' + v + '}').join(' ')}</div></td></tr>`; }).join('')}</table>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:8px">
+          <span>New films from <span id="wh-libs">${libs.map((l) => `<label style="margin-right:8px"><input type="checkbox" value="${esc(l.id)}"${WH.addedLibs.includes(l.id) ? ' checked' : ''}> ${esc(l.name)}${l.owner ? ' <span class="dim">(' + esc(l.owner) + ')</span>' : ''}</label>`).join('')}</span> <span class="dim">(none ticked = the main and shared libraries, not music)</span></span>
+          <label>post after <input type="number" id="wh-wait" min="1" max="1440" value="${WH.addedWait}" style="width:70px"> quiet minutes</label>
+          <label>disk "almost full" under <input type="number" id="wh-disk" min="1" value="${WH.diskGB}" style="width:80px"> GB free</label>
+          <button class="primary" id="wh-save">Save</button></div>
+        ${WHEV.lastError ? `<div class="dim" style="font-size:12px;margin-top:6px;color:var(--warn)">Last problem: ${esc(WHEV.lastError)}</div>` : ''}` : ''}`;
+    const saveHooks = async (hs) => { try { const r = await api('admin/settings', { method: 'POST', body: { discordHooks: hs } }); drawWebhooks(r.webhooks); toast('Saved'); } catch (x) { toast(x.message); } };
+    el.querySelector('#wh-add').onclick = () => {
+      const name = el.querySelector('#wh-name').value.trim(), url = el.querySelector('#wh-url').value.trim();
+      if (!name || !url) return toast('A name and the webhook URL');
+      saveHooks([...hooks, { name, url }]);
+    };
+    el.querySelectorAll('tr[data-i]').forEach((tr) => {
+      const h = hooks[+tr.dataset.i];
+      tr.querySelector('[data-t]').onclick = async () => { try { await api('admin/discord/test', { method: 'POST', body: { name: h.name } }); toast(`Posted a test to ${h.name} — check the channel`); } catch (x) { toast(x.message); } };
+      tr.querySelector('[data-d]').onclick = () => {
+        const used = Object.entries(evs).filter(([, e]) => e.on && e.hook.toLowerCase() === h.name.toLowerCase()).length;
+        if (used) return toast(`Used by ${used} event${used > 1 ? 's' : ''} — turn them off or move them first`);
+        confirmBox(`Delete the webhook ${h.name}?`, 'Delete', () => saveHooks(hooks.filter((x) => x !== h)));
+      };
+    });
+    const sv = el.querySelector('#wh-save');
+    if (sv) sv.onclick = async () => {
+      const events = {};
+      el.querySelectorAll('tr[data-k]').forEach((tr) => {
+        events[tr.dataset.k] = { on: tr.querySelector('.on').checked, hook: tr.querySelector('.hk').value, mention: tr.querySelector('.mn').value.trim(), text: tr.querySelector('.tx').value.trim() };
+      });
+      try {
+        const r = await api('admin/settings', { method: 'POST', body: { discordEvents: events, discordAddedLibs: [...el.querySelectorAll('#wh-libs input:checked')].map((x) => x.value),
+          discordAddedWait: Math.max(1, parseInt(el.querySelector('#wh-wait').value, 10) || 10), discordDiskGB: Math.max(1, +el.querySelector('#wh-disk').value || 20) } });
+        drawWebhooks(r.webhooks); toast('Saved');
+      } catch (x) { toast(x.message); }
+    };
+  }
+
   $('#discord-form').off.onchange = (e) => { $('#discord-form').id.disabled = e.target.checked; };
   $('#discord-form').onsubmit = async (e) => {
     e.preventDefault();

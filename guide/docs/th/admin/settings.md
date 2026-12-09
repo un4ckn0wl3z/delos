@@ -69,6 +69,29 @@ rtorrent แสดงและทดสอบได้ที่นี่ แต�
 - **Button 1 / Button 2** — *Open this film / song on the web*, *Visit the web app*, *Get Delos (project page)*, *Join our Discord (invite link)* หรือไม่มี ปุ่มจะเห็นโดยคนที่ดูโปรไฟล์ ปุ่มเว็บใช้ address ของ server นี้
 - **Invite link** และ **Show a "Join our Discord" button to users** — เพิ่ม 💬 *Join our Discord* ในเว็บแอปและแอป
 
+### โพสต์ลงห้อง Discord {#discord-posts}
+
+Delos โพสต์ลงห้องในเซิร์ฟเวอร์ Discord ของคุณได้ ทั้งหนังเข้าใหม่ watch party คำขอหนัง และแจ้งเตือนสำหรับ admin
+
+1. ใน Discord: ⚙ ของห้อง → **Integrations → Webhooks → New Webhook → Copy Webhook URL** ทำห้องละอัน เช่น `#new-films` และห้องส่วนตัว `#admin`
+2. ที่นี่: ตั้งชื่อ วาง URL กด **＋ Add webhook** แล้วกด **Test** จะมีข้อความทดสอบขึ้นในห้อง
+3. แต่ละเหตุการณ์: ติ๊ก เลือก webhook ใส่ **mention** และ **ข้อความ** ของคุณเองได้ แล้วกด Save
+
+| เหตุการณ์ | โพสต์เมื่อ |
+|---|---|
+| New films & episodes | มีไฟล์ใหม่ใน library — รวบไว้จนเงียบไปสักพัก (*post after N quiet minutes*) แล้วโพสต์ครั้งเดียว มีโปสเตอร์ของแต่ละเรื่อง และตอนใหม่ของแต่ละซีรีส์ |
+| Watch party started | มีคนเปิดหรือนัด party แบบ **public** (มี 🔒 ถ้าตั้งรหัส) |
+| New request / Request available | มีคนขอหนัง / หนังที่ขอมาถึงแล้ว |
+| Announcement | ประกาศที่ส่งถึงทุกคน |
+| Download finished · Seeding rule stopped a torrent · New crash in the apps · Disk almost full | สำหรับห้องของ admin; *disk*: เหลือพื้นที่ต่ำกว่า *N GB* บนดิสก์ของ library หรือโฟลเดอร์ data แจ้งครั้งเดียวจนกว่าพื้นที่จะกลับมา |
+
+- **Mention** — `@here`, `@everyone`, role `<@&role id>` หรือคน `<@user id>` (Discord: เปิด Developer Mode → คลิกขวา → Copy ID) มีแค่ช่องนี้ที่ ping คน ชื่อหรือชื่อเรื่องในข้อความจะไม่ ping ใคร
+- **Text** — ข้อความของคุณเอง ใส่ค่าในวงเล็บปีกกาตามที่แสดงใต้ช่อง เช่น `🍿 {count} new: {titles}` เว้นว่าง = ใช้ข้อความที่แสดงอยู่
+- **New films from** — เลือก library ถ้าไม่ติ๊กเลย = library หลักและ library ที่แชร์ (library ส่วนตัวของใครจะโพสต์ก็ต่อเมื่อติ๊กเลือก) เพลงไม่โพสต์ การสแกนครั้งแรกของ library ก็ไม่โพสต์
+- ลิงก์ในโพสต์ไปที่ **Link address** ด้านบน ถ้าเว้นว่าง โพสต์จะไม่มีลิงก์ โปสเตอร์มาจาก TMDB Discord จึงแสดงได้
+
+URL ของ webhook เป็นความลับ (ใครมี URL ก็โพสต์ลงห้องนั้นได้) เฉพาะ admin เห็น และเห็นไม่ครบ
+
 ## HTTPS {#https}
 
 ใบรับรองที่ใช้อยู่ ชื่อที่ครอบคลุม และ **Let's Encrypt** ผ่าน Cloudflare DNS ดู [HTTPS และโดเมน](../get-started/https.md)

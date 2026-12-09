@@ -427,6 +427,7 @@ func (ix *Indexer) scan(lib Library, refresh bool) error {
 		old[k] = *v
 	}
 	ix.mu.Unlock()
+	var newPaths []string // files not there before (for the Discord post, discord.go)
 
 	ix.setErr("") // only report errors from the latest scan
 	ix.setStatus(ScanStatus{Running: true, Lib: lib.ID, Phase: "Scanning files"})
@@ -473,6 +474,9 @@ func (ix *Indexer) scan(lib Library, refresh bool) error {
 		it := &Item{Path: lib.ID + "/" + rel, Name: d.Name(), Dir: dir, Size: info.Size(), MTime: info.ModTime().Unix(), Added: now}
 		if had && prev.Added > 0 {
 			it.Added = prev.Added
+		}
+		if !had {
+			newPaths = append(newPaths, it.Path)
 		}
 		parseItem(lib.Type, it)
 		if lib.Type == LibMusic {
@@ -533,6 +537,9 @@ func (ix *Indexer) scan(lib Library, refresh bool) error {
 	ix.save(li)
 	if ix.s.tmdbImgs != nil && lib.Type != LibMusic {
 		ix.s.tmdbImgs.Kick() // copy any new TMDB pictures (tmdbimg.go)
+	}
+	if len(old) > 0 { // not a library's first scan (that's everything at once)
+		ix.s.discord.Added(lib.ID, newPaths)
 	}
 	return nil
 }

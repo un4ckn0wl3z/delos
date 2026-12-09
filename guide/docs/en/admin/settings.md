@@ -69,7 +69,29 @@ For the *Watching … / Listening to …* status in the desktop app and in brows
 - **Button 1 / Button 2** — *Open this film / song on the web*, *Visit the web app*, *Get Delos (project page)*, *Join our Discord (invite link)* or none. Buttons are seen by people looking at the profile; the web buttons use this server's address.
 - **Invite link** and **Show a "Join our Discord" button to users** — adds 💬 *Join our Discord* to the web app and the app.
 
-## HTTPS
+### Posts to Discord channels {#discord-posts}
+
+Delos can post to your Discord server's channels: new films, watch parties, requests — and notes for admins.
+
+1. In Discord: the channel's ⚙ → **Integrations → Webhooks → New Webhook → Copy Webhook URL**. One per channel you want, e.g. `#new-films` and a private `#admin`.
+2. Here: give it a name, paste the URL, **＋ Add webhook**, then **Test** — a test message appears in the channel.
+3. For each event: tick it, pick the webhook, and optionally a **mention** and your own **text**. Save.
+
+| Event | Posted when |
+|---|---|
+| New films & episodes | new files in a library — gathered until it's been quiet for a few minutes (*post after N quiet minutes*), one post with each film's poster and each series' new episodes |
+| Watch party started | someone starts or schedules a **public** party (🔒 when it has a password) |
+| New request / Request available | someone asks for a title / it has arrived |
+| Announcement | an announcement for everyone |
+| Download finished · Seeding rule stopped a torrent · New crash in the apps · Disk almost full | for an admins' channel; *disk*: under *N GB free* on a library's or the data folder's disk, once until it has room again |
+
+- **Mention** — `@here`, `@everyone`, a role `<@&role id>` or a person `<@user id>` (Discord: Developer Mode → right-click → Copy ID). Only this pings anyone — never a name or title in the text.
+- **Text** — your own wording, with the values in braces shown under each, e.g. `🍿 {count} new: {titles}`. Empty = the text shown.
+- **New films from** — which libraries; none ticked = the main and shared libraries (someone's own library only if you tick it). Music isn't posted. A library's first scan isn't posted either.
+- Links in posts go to the **Link address** above; empty = posts without links. Posters come from TMDB, so Discord can show them.
+
+The webhook URLs are secrets (anyone with one can post to that channel): only admins see them, and only partly.
+
 
 The certificate in use, the names it covers, and **Let's Encrypt** with Cloudflare DNS. See [HTTPS and your domain](../get-started/https.md).
 

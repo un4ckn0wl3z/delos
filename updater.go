@@ -308,6 +308,14 @@ type ServerSettings struct {
 	// Invite link to the community's Discord server, and whether users get a "Join" button.
 	DiscordInvite   string `json:"discordInvite,omitempty"`
 	DiscordInviteOn bool   `json:"discordInviteOn,omitempty"`
+	// Discord webhooks (discord.go): named channel webhooks, and per event: on, which webhook,
+	// a mention, its own text. New films: which libraries ("" = the shared ones that aren't
+	// music) and how many quiet minutes before posting; disk: the free space that's "low".
+	DiscordHooks     []DiscordHook           `json:"discordHooks,omitempty"`
+	DiscordEvents    map[string]DiscordEvent `json:"discordEvents,omitempty"`
+	DiscordAddedLibs []string                `json:"discordAddedLibs,omitempty"`
+	DiscordAddedWait int                     `json:"discordAddedWait,omitempty"`
+	DiscordDiskGB    float64                 `json:"discordDiskGB,omitempty"`
 	// FTP / FTPS (ftp.go): port (0 = off), passive port range "26490-26499" ("" = any),
 	// address for PASV replies ("" = the one the client reached), clear-text FTP allowed.
 	FTPPort     int    `json:"ftpPort,omitempty"`
@@ -402,38 +410,43 @@ func (s *Server) handleUpdateInstall(w http.ResponseWriter, r *http.Request) {
 // POST /api/admin/settings — partial update: {"autoUpdate"?, "tmdbKey"?, "tmdbLang"?}
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		AutoUpdate      *bool       `json:"autoUpdate"`
-		TMDBKey         *string     `json:"tmdbKey"`
-		TMDBLang        *string     `json:"tmdbLang"`
-		RTorrent        *string     `json:"rtorrent"`
-		UserLibRoot     *string     `json:"userLibRoot"`
-		MaxRemux        *int        `json:"maxRemux"`
-		MaxTranscode    *int        `json:"maxTranscode"`
-		MaxPerUser      *int        `json:"maxPerUser"`
-		SeedRatio       *float64    `json:"seedRatio"`
-		SeedHours       *float64    `json:"seedHours"`
-		SeedAction      *string     `json:"seedAction"`
-		SeedRules       *[]SeedRule `json:"seedRules"`
-		SeedOutside     *bool       `json:"seedOutside"`
-		ChatMaxMB       *int        `json:"chatMaxMB"`
-		ChatKeepDays    *int        `json:"chatKeepDays"`
-		Lyrics          *bool       `json:"lyrics"`
-		LyricsSource    *string     `json:"lyricsSource"`
-		Trickplay       *bool       `json:"trickplay"`
-		Requests        *bool       `json:"requests"`
-		Trailers        *bool       `json:"trailers"`
-		DiscordAppID    *string     `json:"discordAppId"`
-		DiscordButtons  *[]string   `json:"discordButtons"`
-		DiscordURL      *string     `json:"discordUrl"`
-		DiscordInvite   *string     `json:"discordInvite"`
-		DiscordInviteOn *bool       `json:"discordInviteOn"`
-		FTPPort         *int        `json:"ftpPort"`
-		FTPPassive      *string     `json:"ftpPassive"`
-		FTPPublicIP     *string     `json:"ftpPublicIp"`
-		FTPPlain        *bool       `json:"ftpPlain"`
-		GuestOn         *bool       `json:"guestOn"`
-		GuestUser       *string     `json:"guestUser"`
-		GuestUntil      *int64      `json:"guestUntil"`
+		AutoUpdate       *bool                    `json:"autoUpdate"`
+		TMDBKey          *string                  `json:"tmdbKey"`
+		TMDBLang         *string                  `json:"tmdbLang"`
+		RTorrent         *string                  `json:"rtorrent"`
+		UserLibRoot      *string                  `json:"userLibRoot"`
+		MaxRemux         *int                     `json:"maxRemux"`
+		MaxTranscode     *int                     `json:"maxTranscode"`
+		MaxPerUser       *int                     `json:"maxPerUser"`
+		SeedRatio        *float64                 `json:"seedRatio"`
+		SeedHours        *float64                 `json:"seedHours"`
+		SeedAction       *string                  `json:"seedAction"`
+		SeedRules        *[]SeedRule              `json:"seedRules"`
+		SeedOutside      *bool                    `json:"seedOutside"`
+		ChatMaxMB        *int                     `json:"chatMaxMB"`
+		ChatKeepDays     *int                     `json:"chatKeepDays"`
+		Lyrics           *bool                    `json:"lyrics"`
+		LyricsSource     *string                  `json:"lyricsSource"`
+		Trickplay        *bool                    `json:"trickplay"`
+		Requests         *bool                    `json:"requests"`
+		Trailers         *bool                    `json:"trailers"`
+		DiscordAppID     *string                  `json:"discordAppId"`
+		DiscordButtons   *[]string                `json:"discordButtons"`
+		DiscordURL       *string                  `json:"discordUrl"`
+		DiscordInvite    *string                  `json:"discordInvite"`
+		DiscordHooks     *[]DiscordHook           `json:"discordHooks"`
+		DiscordEvents    *map[string]DiscordEvent `json:"discordEvents"`
+		DiscordAddedLibs *[]string                `json:"discordAddedLibs"`
+		DiscordAddedWait *int                     `json:"discordAddedWait"`
+		DiscordDiskGB    *float64                 `json:"discordDiskGB"`
+		DiscordInviteOn  *bool                    `json:"discordInviteOn"`
+		FTPPort          *int                     `json:"ftpPort"`
+		FTPPassive       *string                  `json:"ftpPassive"`
+		FTPPublicIP      *string                  `json:"ftpPublicIp"`
+		FTPPlain         *bool                    `json:"ftpPlain"`
+		GuestOn          *bool                    `json:"guestOn"`
+		GuestUser        *string                  `json:"guestUser"`
+		GuestUntil       *int64                   `json:"guestUntil"`
 	}
 	if !decodeJSON(w, r, &b) {
 		return
@@ -571,6 +584,44 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		cur.DiscordURL = v
 	}
+	if b.DiscordHooks != nil || b.DiscordEvents != nil {
+		hooks, events := cur.DiscordHooks, cur.DiscordEvents
+		if b.DiscordHooks != nil {
+			hooks = *b.DiscordHooks
+		}
+		if b.DiscordEvents != nil {
+			events = *b.DiscordEvents
+		}
+		h, e, err := cleanDiscord(hooks, events)
+		if err != nil {
+			httpErr(w, 400, err.Error())
+			return
+		}
+		cur.DiscordHooks, cur.DiscordEvents = h, e
+	}
+	if b.DiscordAddedLibs != nil {
+		ids := []string{}
+		for _, id := range *b.DiscordAddedLibs {
+			if _, ok := s.libs.Get(id); ok {
+				ids = append(ids, id)
+			}
+		}
+		cur.DiscordAddedLibs = ids
+	}
+	if b.DiscordAddedWait != nil {
+		if *b.DiscordAddedWait < 0 || *b.DiscordAddedWait > 24*60 {
+			httpErr(w, 400, "wait 0–1440 minutes")
+			return
+		}
+		cur.DiscordAddedWait = *b.DiscordAddedWait
+	}
+	if b.DiscordDiskGB != nil {
+		if *b.DiscordDiskGB < 0 || *b.DiscordDiskGB > 100000 {
+			httpErr(w, 400, "disk: 0–100000 GB")
+			return
+		}
+		cur.DiscordDiskGB = *b.DiscordDiskGB
+	}
 	if b.DiscordInvite != nil {
 		v := strings.TrimSpace(*b.DiscordInvite)
 		if v != "" && !discordInviteRe.MatchString(v) {
@@ -677,7 +728,8 @@ func (s *Server) adminSettings() map[string]any {
 		"seed":     s.seedSettings(),
 		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff},
 		"chat":     map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
-		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus()}
+		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(),
+		"webhooks": s.webhookSettings()}
 }
 
 // discordConfig: what the desktop app needs for Rich Presence (also in /api/me).

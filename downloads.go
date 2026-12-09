@@ -5,6 +5,7 @@ package main
 // library is rescanned when a job finishes.
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -299,6 +300,7 @@ func (d *Downloads) runHTTP(id string) {
 			j.State, j.Error = JobFailed, err.Error()
 		default:
 			j.State, j.Finished, j.Error = JobDone, time.Now().Unix(), ""
+			d.s.discord.downloadDone(j)
 		}
 	})
 	if err == nil {
@@ -590,6 +592,7 @@ func (d *Downloads) syncTorrents() {
 		}
 		if it.Complete && j.State != JobDone {
 			j.State, j.Finished = JobDone, time.Now().Unix()
+			d.s.discord.downloadDone(j)
 			finished = append(finished, j.Lib)
 			finishedIDs = append(finishedIDs, id)
 			// magnets leave "<HASH>.meta" next to the download
@@ -622,6 +625,7 @@ func (d *Downloads) syncTorrents() {
 		} else {
 			rt.Do(x.hash, "stop")
 		}
+		d.s.discord.Notify("seeding", map[string]string{"name": cmp.Or(d.s.seeds.Get(x.hash).Name, x.hash), "why": x.why, "action": what}, nil)
 	}
 	if len(needTr) > 0 {
 		go d.learnTrackers(rt, needTr)

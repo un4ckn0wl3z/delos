@@ -81,6 +81,7 @@ type Server struct {
 	introRun    introRunner
 	tmdbImgs    *tmdbImages
 	seeds       *SeedBook
+	discord     *Discord
 	requests    *Requests
 	started     time.Time
 }
@@ -219,6 +220,7 @@ func main() {
 	}
 	s.index = NewIndexer(s)
 	s.seeds = NewSeedBook(cfg.DataDir) // before the downloads: their loop uses it
+	s.discord = NewDiscord(s)
 	s.dl = NewDownloads(s)
 	s.chat = NewChat(s)
 	s.parties = NewParties(s, cfg.DataDir)
@@ -299,6 +301,7 @@ func main() {
 	s.dataRoutes(mux)
 	s.introRoutes(mux)
 	s.tmdbImgRoutes(mux)
+	s.discordRoutes(mux)
 
 	s.flushOnExit()
 	srv := &http.Server{

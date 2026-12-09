@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -153,6 +154,17 @@ func (ix *Indexer) OwnedTMDB() (movies, shows map[int]ownedAt) {
 
 // notify tells everyone who asked for it that something changed.
 func (q *Requests) notify(x *MediaRequest, actor string) {
+	if x.Status == ReqAvailable {
+		var em []discordEmbed
+		if pic := publicPic(x.Poster); pic != "" || x.Overview != "" {
+			em = []discordEmbed{{Title: x.Title, Description: clipText(x.Overview, 200), Color: 0x3ab07a}}
+			if pic != "" {
+				em[0].Thumbnail = &discordImage{URL: pic}
+			}
+		}
+		q.s.discord.Notify("available", map[string]string{"title": x.Title, "year": fmt.Sprint(x.Year), "users": strings.Join(x.Votes, ", "),
+			"link": q.s.discord.link("#/requests")}, em)
+	}
 	ev := map[string]any{"id": x.ID, "title": x.Title, "year": x.Year, "status": x.Status, "note": x.Note, "lib": x.Lib, "where": x.Where, "kind": x.Kind}
 	for _, u := range x.Votes {
 		if u != actor {
@@ -400,6 +412,11 @@ func (s *Server) requestRoutes(mux *http.ServeMux) {
 			x = y
 		} else {
 			q.list = append(q.list, x)
+			var em []discordEmbed
+			if pic := publicPic(x.Poster); pic != "" {
+				em = []discordEmbed{{Title: x.Title, Description: clipText(x.Overview, 200), Thumbnail: &discordImage{URL: pic}, Color: 0x8a6be0}}
+			}
+			s.discord.Notify("request", map[string]string{"user": u, "title": x.Title, "year": fmt.Sprint(x.Year)}, em)
 		}
 		q.saveLocked()
 		v := view(r, x)

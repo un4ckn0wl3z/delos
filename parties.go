@@ -14,11 +14,13 @@ package main
 //   parties      {}                                           the list changed (refetch)
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -384,6 +386,18 @@ func (s *Server) handlePartyCreate(w http.ResponseWriter, r *http.Request) {
 	s.parties.mu.Unlock()
 	if x.Visibility == "public" {
 		s.parties.broadcastList()
+		what := cmp.Or(x.Name, "music")
+		if x.Scheduled > 0 {
+			what += fmt.Sprintf(" — starts <t:%d:R>", x.Scheduled) // Discord shows it in each reader's time
+		}
+		if x.PassHash != "" {
+			what += " 🔒"
+		}
+		var em []discordEmbed
+		if l := s.discord.link("#/party"); l != "" {
+			em = []discordEmbed{{Title: clipText(x.Title, 250), URL: l, Description: clipText(x.Note, 300), Color: 0xe0a33a}}
+		}
+		s.discord.Notify("party", map[string]string{"user": x.Host, "title": x.Title, "what": what, "link": s.discord.link("#/party")}, em)
 	}
 	writeJSON(w, 200, d)
 }
