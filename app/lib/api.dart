@@ -26,7 +26,10 @@ class ApiException implements Exception {
 /// Client for the Delos server API.
 class Api {
   Api(this.settings) {
-    TmdbImages.api = this; // TMDB pictures come from the server's copy (img_cache.dart)
+    // TMDB pictures come from the server's copy (img_cache.dart). The home screen sets the one
+    // in use; this only fills in when there's none yet (Apis made to check other servers, or
+    // for the offline player, must not take it over).
+    TmdbImages.api ??= this;
   }
   final Settings settings;
   final _client = http.Client();

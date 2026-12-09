@@ -19,8 +19,24 @@ import 'api.dart';
 class TmdbImages {
   static const tmdb = 'https://image.tmdb.org/t/p/';
 
-  /// The app's connection to the server (set when it's made).
+  /// The signed-in connection to the server the library comes from. Set by the home screen
+  /// (an Api made only to check another server, or for the offline player, must not take it).
   static Api? api;
+
+  /// How the pictures are doing, for Settings: fetched now / failed, and why the last one failed.
+  static int fetched = 0, failed = 0;
+  static String lastError = '';
+  static final status = ValueNotifier<int>(0);
+  static void _note(String? err) {
+    if (err == null) {
+      fetched++;
+    } else {
+      failed++;
+      lastError = err;
+      debugPrint('pictures: $err');
+    }
+    status.value++;
+  }
 
   /// Pictures typed into an edit (from another site), kept on the server: "api/img/ext/<file>".
   static const ext = 'api/img/ext/';
@@ -36,11 +52,20 @@ class TmdbImages {
     return RegExp(r'^[a-z0-9]+/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp|svg)$').hasMatch(k) ? k : null;
   }
 
-  static Future<Directory>? _dir;
-  static Future<Directory> _folder() => _dir ??= () async {
-        final d = Directory('${(await getApplicationCacheDirectory()).path}${Platform.pathSeparator}tmdb-images');
-        await d.create(recursive: true);
-        return d;
+  static Future<Directory?>? _dir;
+
+  /// The folder pictures are kept in; null when there's none (then they're only fetched, and
+  /// it's tried again next time — a failure must never stop every picture from showing).
+  static Future<Directory?> _folder() => _dir ??= () async {
+        try {
+          final d = Directory('${(await getApplicationCacheDirectory()).path}${Platform.pathSeparator}tmdb-images');
+          await d.create(recursive: true);
+          return d;
+        } catch (e) {
+          debugPrint('pictures: no cache folder ($e)');
+          _dir = null;
+          return null;
+        }
       }();
 
   static final _loading = <String, Future<Uint8List?>>{};
@@ -52,18 +77,20 @@ class TmdbImages {
   /// The file on this device, downloading it first if needed ('' when it can't be had).
   static Future<String> file(String key) async {
     if (await bytes(key) == null) return '';
-    return _path(await _folder(), key);
+    final d = await _folder();
+    return d == null ? '' : _path(d, key);
   }
 
   static String _path(Directory d, String key) => '${d.path}${Platform.pathSeparator}${key.replaceAll('/', '_')}';
 
   static Future<Uint8List?> _load(String key) async {
     final d = await _folder();
-    final f = File(_path(d, key));
+    final f = d == null ? null : File(_path(d, key));
     try {
-      if (await f.exists() && await f.length() > 0) return await f.readAsBytes();
+      if (f != null && await f.exists() && await f.length() > 0) return await f.readAsBytes();
     } catch (_) {}
     final a = api;
+    final why = <String>[];
     final tries = <(Uri, Map<String, String>?)>[
       if (a != null && a.settings.server.isNotEmpty) (Uri.parse(a.settings.server).resolve('api/img/$key'), a.authHeaders),
       if (!key.startsWith('ext/')) (Uri.parse('$tmdb$key'), null), // TMDB itself, for an older server
@@ -72,15 +99,24 @@ class TmdbImages {
       try {
         final r = await http.get(u, headers: h).timeout(const Duration(seconds: 20));
         final ct = r.headers['content-type'] ?? 'image/';
-        if (r.statusCode != 200 || r.bodyBytes.isEmpty || !ct.startsWith('image/')) continue;
-        try {
-          final tmp = File('${f.path}.part');
-          await tmp.writeAsBytes(r.bodyBytes, flush: true);
-          await tmp.rename(f.path);
-        } catch (_) {} // can't keep it: still show it
+        if (r.statusCode != 200 || r.bodyBytes.isEmpty || !ct.startsWith('image/')) {
+          why.add('${u.host}: ${r.statusCode != 200 ? 'HTTP ${r.statusCode}' : 'not a picture ($ct)'}');
+          continue;
+        }
+        if (f != null) {
+          try {
+            final tmp = File('${f.path}.part');
+            await tmp.writeAsBytes(r.bodyBytes, flush: true);
+            await tmp.rename(f.path);
+          } catch (_) {} // can't keep it: still show it
+        }
+        _note(null);
         return r.bodyBytes;
-      } catch (_) {}
+      } catch (e) {
+        why.add('${u.host}: $e');
+      }
     }
+    _note('$key — ${why.isEmpty ? 'no server to ask' : why.join('; ')}');
     return null;
   }
 }

@@ -9,6 +9,7 @@ import '../dlna/direct_cast_screen.dart';
 import '../dlna/dlna_host.dart';
 import '../dlna/dlna_screen.dart';
 import '../enhance.dart';
+import '../img_cache.dart';
 import '../servers.dart';
 import '../settings.dart';
 import '../social.dart';
@@ -329,6 +330,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
           const _Section('About'),
           ListTile(title: const Text('App version'), subtitle: Text(appVersion)),
+          ValueListenableBuilder<int>(
+            valueListenable: TmdbImages.status,
+            builder: (context, _, __) => ListTile(
+              leading: const Icon(Icons.image_outlined),
+              title: const Text('Posters'),
+              subtitle: Text([
+                'From ${Uri.tryParse(TmdbImages.api?.settings.server ?? '')?.host ?? '—'}: ${TmdbImages.fetched} fetched, ${TmdbImages.failed} couldn\'t be had',
+                if (TmdbImages.lastError.isNotEmpty) 'Last problem: ${TmdbImages.lastError}',
+              ].join('\n')),
+              isThreeLine: TmdbImages.lastError.isNotEmpty,
+              trailing: IconButton(
+                tooltip: 'Try again',
+                icon: const Icon(Icons.refresh),
+                onPressed: () {
+                  TmdbImages.fetched = TmdbImages.failed = 0;
+                  TmdbImages.lastError = '';
+                  TmdbImages.status.value++;
+                  PaintingBinding.instance.imageCache.clear();
+                },
+              ),
+            ),
+          ),
           ListTile(
             leading: const Icon(Icons.system_update),
             title: const Text('Check for app updates'),

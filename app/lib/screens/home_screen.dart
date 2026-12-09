@@ -15,6 +15,7 @@ import 'announcements.dart';
 import '../offline/offline_view.dart';
 import '../offline/store.dart';
 import '../fullscreen.dart';
+import '../img_cache.dart';
 import '../party.dart';
 import '../remote.dart';
 import '../servers.dart';
@@ -193,6 +194,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    TmdbImages.api = widget.api; // posters come from this server's copy (img_cache.dart)
     _load();
     widget.api.me().then((m) {
       app.admin = m['admin'] == true;
