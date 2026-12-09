@@ -22,6 +22,8 @@ GET  /api/me                → {user, admin, editor, downloader, offline, roles
 GET  /api/libraries         → [{id,name,type,count,scanned}]   (only libraries this user may see)
 GET  /api/lib/{id}          → {library, items[] (+pos/watched), movies{}, shows{}}   (ETag)
 GET  /api/cover/{key}       → image
+GET  /api/img/{size}/{file}  → a TMDB picture from the server's copy (fetched and kept the first time); clients swap https://image.tmdb.org/t/p/ for it
+GET  /api/admin/tmdb-images  → {files,bytes,missing,failed,running,progress,lastRun} · POST /api/admin/tmdb-images/fetch: copy the missing ones now
 GET  /api/probe     ?path=  → {duration, start, video, audio[], subs[]}
 GET  /api/raw       ?path=  → the original file (HTTP Range)
 GET  /api/stream    ?path=&audio=N&start=S&v=copy|transcode&burn=N&maxh=1080  → fragmented MP4

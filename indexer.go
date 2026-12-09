@@ -497,6 +497,9 @@ func (ix *Indexer) scan(lib Library, refresh bool) error {
 	li.Scanned = time.Now().Unix()
 	ix.mu.Unlock()
 	ix.save(li)
+	if ix.s.tmdbImgs != nil && lib.Type != LibMusic {
+		ix.s.tmdbImgs.Kick() // copy any new TMDB pictures (tmdbimg.go)
+	}
 	return nil
 }
 

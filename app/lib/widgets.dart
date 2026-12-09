@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'img_cache.dart';
+
 /// "📄 File names": the original file name under every title, to check what TMDB / the tags matched.
 class RawNames {
   static final on = ValueNotifier<bool>(false);
@@ -81,7 +83,8 @@ class NetImage extends StatelessWidget {
       // artwork cached on this device (offline library)
       return Image.file(File(url), fit: fit, errorBuilder: (_, __, ___) => ph);
     }
-    return Image.network(url, headers: headers, fit: fit, errorBuilder: (_, __, ___) => ph,
+    // TMDB pictures: kept on this device, from the server's copy (img_cache.dart)
+    return Image(image: netImageProvider(url, headers: headers), fit: fit, errorBuilder: (_, __, ___) => ph,
         frameBuilder: (_, child, frame, sync) => frame == null && !sync ? ph : child);
   }
 }

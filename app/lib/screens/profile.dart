@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../img_cache.dart';
 import '../library.dart';
 import '../widgets.dart';
 import 'chat.dart';
@@ -152,7 +153,7 @@ class _Poster extends StatelessWidget {
             child: Stack(fit: StackFit.expand, children: [
               Container(color: const Color(0xFF1D2430)),
               if (poster.startsWith('http'))
-                Image.network(poster, fit: BoxFit.cover, headers: music ? app.api.authHeaders : null, errorBuilder: (_, __, ___) => const SizedBox.shrink())
+                Image(image: netImageProvider(poster, headers: music ? app.api.authHeaders : null), fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox.shrink())
               else
                 Center(child: Padding(padding: const EdgeInsets.all(8), child: Text('${c['title']}', textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF8B95A5))))),
               if (pos > 0 && dur > 0)

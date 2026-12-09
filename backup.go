@@ -183,7 +183,7 @@ func (b *Snapshots) dataFiles(artwork bool) ([]dataFile, error) {
 		top := strings.SplitN(rel, "/", 2)[0]
 		if d.IsDir() {
 			abs, _ := filepath.Abs(p)
-			if snapshotSkipDirs[top] || (top == "covers" && !artwork) || abs == backupDir {
+			if snapshotSkipDirs[top] || ((top == "covers" || top == tmdbImgDir) && !artwork) || abs == backupDir {
 				return filepath.SkipDir
 			}
 			return nil
@@ -527,7 +527,7 @@ func applyPendingRestore(dataDir string) {
 	for _, e := range entries {
 		staged[e.Name()] = true
 	}
-	keepIfMissing := map[string]bool{"covers": true, "tls": true}
+	keepIfMissing := map[string]bool{"covers": true, tmdbImgDir: true, "tls": true}
 	cur, _ := os.ReadDir(dataDir)
 	for _, e := range cur {
 		n := e.Name()

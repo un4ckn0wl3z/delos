@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'img_cache.dart';
 import 'library.dart';
 import 'models.dart';
 import 'settings.dart';
@@ -24,7 +25,9 @@ class ApiException implements Exception {
 
 /// Client for the Delos server API.
 class Api {
-  Api(this.settings);
+  Api(this.settings) {
+    TmdbImages.api = this; // TMDB pictures come from the server's copy (img_cache.dart)
+  }
   final Settings settings;
   final _client = http.Client();
 

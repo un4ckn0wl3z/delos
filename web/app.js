@@ -264,13 +264,17 @@
 
     // tells admins which app / version people use (the page's version = the server's when it loaded)
     const clientHdr = () => ({ 'X-Delos-Client': 'web/' + ((BR.me && BR.me.version) || '') });
+    // TMDB pictures come from the server's own copy (tmdbimg.go), so they still show when TMDB is down
+    const TMDB_IMG = 'https://image.tmdb.org/t/p/', OWN_IMG = new URL('api/img/', BASE).href;
+    const tmdbLocal = (u) => typeof u === 'string' && u.startsWith(TMDB_IMG) ? OWN_IMG + u.slice(TMDB_IMG.length) : u;
+    const jsonOf = async (r) => { const t = await r.text(); return JSON.parse(t.includes(TMDB_IMG) ? t.replaceAll(TMDB_IMG, OWN_IMG) : t); };
     async function api(path, params = {}, opts = {}, retried = false) {
       const u = new URL('api/' + path, BASE);
       for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
       const r = await fetch(u, { credentials: 'same-origin', headers: clientHdr() });
       if (r.status === 401 && !retried) { await ensureLogin(); return api(path, params, opts, true); }
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-      return opts.text ? r.text() : r.json();
+      return opts.text ? r.text() : jsonOf(r);
     }
 
     async function apiPost(path, body, retried = false) {
@@ -280,12 +284,12 @@
       });
       if (r.status === 401 && !retried) { await ensureLogin(); return apiPost(path, body, true); }
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-      return r.json();
+      return jsonOf(r);
     }
     async function apiSend(method, path, body) {
       const r = await fetch(new URL('api/' + path, BASE), { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-      return r.json();
+      return jsonOf(r);
     }
     // watch progress is stored on the server (shared with the app / other browsers);
     // GM storage is only a fallback
@@ -2839,7 +2843,7 @@
       });
       return close;
     }
-    const actImg = (img) => img.startsWith('cover:') ? coverUrl(img.slice(6)) : img;
+    const actImg = (img) => img.startsWith('cover:') ? coverUrl(img.slice(6)) : tmdbLocal(img);
     function actLine(a) {
       if (!a) return '';
       const t = a.kind === 'music' ? '♪ ' : '▶ ';

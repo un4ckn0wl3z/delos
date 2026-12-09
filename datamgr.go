@@ -101,7 +101,7 @@ func (s *Server) handleDataList(w http.ResponseWriter, r *http.Request) {
 		rel, _ := filepath.Rel(s.cfg.DataDir, p)
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if rel != "." && (snapshotSkipDirs[rel] || rel == dataEditsDir || rel == "tls" || strings.HasPrefix(rel, ".") || rel == "covers" || rel == "avatars") {
+			if rel != "." && (snapshotSkipDirs[rel] || rel == dataEditsDir || rel == "tls" || strings.HasPrefix(rel, ".") || rel == "covers" || rel == tmdbImgDir || rel == "avatars") {
 				return filepath.SkipDir
 			}
 			return nil

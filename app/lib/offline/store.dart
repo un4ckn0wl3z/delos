@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../api.dart';
+import '../img_cache.dart';
 import '../library.dart';
 import '../settings.dart';
 import 'meta.dart';
@@ -463,7 +464,15 @@ class OfflineStore extends ChangeNotifier {
     if (await f.exists()) return f.path;
     try {
       await _posters.create(recursive: true);
-      final r = await http.get(Uri.parse(url), headers: url.contains('image.tmdb.org') ? null : headers).timeout(const Duration(seconds: 30));
+      final k = TmdbImages.keyOf(url);
+      if (k != null) {
+        // the server's copy (or this device's): works when TMDB is down
+        final b = await TmdbImages.bytes(k);
+        if (b == null) return '';
+        await f.writeAsBytes(b);
+        return f.path;
+      }
+      final r = await http.get(Uri.parse(url), headers: headers).timeout(const Duration(seconds: 30));
       if (r.statusCode != 200 || r.bodyBytes.isEmpty) return '';
       await f.writeAsBytes(r.bodyBytes);
       return f.path;

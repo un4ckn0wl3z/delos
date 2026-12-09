@@ -53,6 +53,15 @@ When a match is wrong anyway, fix it in the web app with **✎ Edit** — see [F
 
 Without a key, films and series still play — just without posters and info. Results are cached in `<data>/index/` and covers in `<data>/covers/`, so a rescan only looks up new titles.
 
+### Pictures kept on the server {#pictures-kept-on-the-server}
+
+Every TMDB picture the libraries use — posters, backdrops, cast photos, episode pictures — is copied to `<data>/tmdb-images/`. Browsers and the apps get them from the server, not from TMDB, so the library still looks right when TMDB is down or the server has no internet.
+
+- New pictures are copied in the background after each scan, one at a time. Until a picture is copied, it's fetched the first time someone sees it.
+- Under **Metadata** you see how many are kept and how much space they take, and **Copy now**. If TMDB can't be reached, the copying stops and tries again after the next scan.
+- Browsers keep each picture for a year; the apps keep them on the device, so they show even with no connection to the server.
+- In a [snapshot](snapshots.md) they're part of *with artwork*.
+
 ## Who sees which library
 
 - **Roles** give a set of libraries to their members — see [Users, roles & permissions](users-roles.md).

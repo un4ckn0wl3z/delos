@@ -290,6 +290,7 @@
     </form>
     <div class="empty" id="meta-note" style="padding-top:0"></div>
     <div id="meta-test" style="padding:0 16px 12px;font-size:13px;line-height:1.7"></div>
+    <div id="tmdb-imgs" style="padding:0 16px 12px;font-size:13px;line-height:1.7"></div>
   </section>
 
   <section data-tab="settings">
@@ -1202,6 +1203,21 @@
     try { renderMeta(await api('admin/settings', { method: 'POST', body })); f.key.value = ''; toast('Saved — refreshing metadata'); setTimeout(loadLibs, 800); }
     catch (x) { toast(x.message); }
   };
+
+  // the server's own copy of TMDB pictures (tmdbimg.go): posters keep showing when TMDB is down
+  let tiTimer = null;
+  async function loadTmdbImgs() {
+    clearTimeout(tiTimer);
+    const el = $('#tmdb-imgs');
+    let st; try { st = await api('admin/tmdb-images'); } catch (_) { return; }
+    el.innerHTML = `🖼 <b>TMDB pictures on this server</b> — ${st.files} (${size(st.bytes)})`
+      + (st.running ? ` · copying ${st.progress} of ${st.progress + st.missing}…` : st.missing ? ` · <span style="color:#e7b04a">${st.missing} not copied yet</span>${st.failed ? ' (TMDB not reachable last time)' : ''}` : st.lastRun ? ' · all copied ✅' : '')
+      + ` <button class="btn ghost" id="ti-go" style="padding:2px 10px;margin-left:6px"${st.running ? ' disabled' : ''}>Copy now</button>`
+      + `<div class="dim">Posters, backdrops, cast photos and episode pictures are kept here, so the library still looks right if TMDB is down or the server is offline. New ones are copied after each scan.</div>`;
+    $('#ti-go').onclick = async () => { try { await api('admin/tmdb-images/fetch', { method: 'POST', body: {} }); toast('Copying — it starts in a few seconds'); setTimeout(loadTmdbImgs, 6000); } catch (x) { toast(x.message); } };
+    if (st.running && !document.hidden) tiTimer = setTimeout(loadTmdbImgs, 3000);
+  }
+  loadTmdbImgs();
 
   $('#meta-test-btn').onclick = async () => {
     const f = $('#meta-form'), out = $('#meta-test'), body = { tmdbLang: f.lang.value };

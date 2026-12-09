@@ -79,6 +79,7 @@ type Server struct {
 	trafficHist *TrafficHistory
 	intros      *Intros
 	introRun    introRunner
+	tmdbImgs    *tmdbImages
 	requests    *Requests
 	started     time.Time
 }
@@ -226,6 +227,7 @@ func main() {
 	s.guestLive = NewGuestLive()
 	s.trafficHist = NewTrafficHistory(cfg.DataDir)
 	s.intros = NewIntros(cfg.DataDir)
+	s.tmdbImgs = newTMDBImages(s)
 	s.requests = NewRequests(s)
 	s.playlists = NewPlaylists(cfg.DataDir)
 	s.stats = NewStats(cfg.DataDir)
@@ -238,6 +240,7 @@ func main() {
 	s.ftp = NewFTPServer(s)
 	s.ftp.Apply()
 	go s.index.Loop()
+	s.tmdbImgs.Loop()
 	s.updater = NewUpdater(s, s.settings)
 	go s.updater.Loop()
 
@@ -293,6 +296,7 @@ func main() {
 	s.trafficHistoryRoutes(mux)
 	s.dataRoutes(mux)
 	s.introRoutes(mux)
+	s.tmdbImgRoutes(mux)
 
 	s.flushOnExit()
 	srv := &http.Server{
