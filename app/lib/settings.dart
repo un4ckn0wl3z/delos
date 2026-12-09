@@ -239,6 +239,10 @@ class Settings {
   String get ytAudio => _p.getString('ytAudio') ?? 'm4a';
   set ytAudio(String v) => _p.setString('ytAudio', v);
 
+  /// Play on… a TV straight from this phone (no PC): the TVs on its Wi-Fi show up as devices.
+  bool get directCast => _p.getBool('directCast') ?? true;
+  set directCast(bool v) => _p.setBool('directCast', v);
+
   /// Play on…: the TVs on this computer's network show up on the phone's device list.
   bool get dlnaCast => _p.getBool('dlnaCast') ?? true;
   set dlnaCast(bool v) => _p.setBool('dlnaCast', v);

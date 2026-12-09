@@ -1,7 +1,7 @@
 name: desktop
 on:
   push:
-    branches: [main]
+    branches: [main, dlna-video-convert] # dlna-video-convert: test builds of that branch (drop after merging)
     paths: ['app/**', '.github/workflows/desktop.yml']
   workflow_dispatch:
   workflow_call:

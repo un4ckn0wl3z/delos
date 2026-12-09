@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../crash.dart';
 import '../discord.dart';
+import '../dlna/direct_cast.dart';
+import '../dlna/direct_cast_screen.dart';
 import '../dlna/dlna_host.dart';
 import '../dlna/dlna_screen.dart';
 import '../enhance.dart';
@@ -267,6 +269,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               subtitle: Text(DlnaHost.instance.running ? 'On — "${DlnaHost.instance.name}"' : 'Off — let a TV play your offline files'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DlnaScreen())).then((_) => setState(() {})),
+            ),
+          ],
+          if (DirectCast.supported) ...[
+            const _Section('TV'),
+            ListTile(
+              leading: const Icon(Icons.cast),
+              title: const Text('Play on TV from this phone'),
+              subtitle: Text(s.directCast
+                  ? 'On — TVs on this Wi-Fi play straight from the server, no PC needed'
+                  : 'Off — TVs only through a PC at home'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const DirectCastScreen())).then((_) => setState(() {})),
             ),
           ],
           if (AppTray.supported) ...[

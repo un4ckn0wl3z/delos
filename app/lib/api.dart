@@ -461,9 +461,16 @@ class Api {
 
   String rawUrl(String path) => _u('raw', {'path': path, 'token': settings.token ?? ''}).toString();
 
+  /// A TV token for playing [path] on a TV straight from this device (tvcast.go): {token, exp, convert}.
+  Future<Map> tvToken(String path) async => await _req('POST', 'tvtoken', body: {'path': path}) as Map;
+
+  /// The file as it is, for a TV (with a TV token instead of this session).
+  String tvRawUrl(String path, String tvt) => _u('raw', {'path': path, 'tvt': tvt}).toString();
+
   /// For TVs (DLNA via this PC): video as it is, audio → AC3, Matroska with the subtitles, from [start].
   /// A TV's stream (DLNA): video copied, every audio track ([audio] first), those in [bad] as AC3.
-  String tvStreamUrl(String path, {required int audio, required double start, List<String> bad = const ['dts', 'truehd']}) => _u('stream', {
+  /// [tvt]: a TV token (Play on… straight from a phone) instead of this session's.
+  String tvStreamUrl(String path, {required int audio, required double start, List<String> bad = const ['dts', 'truehd'], String? tvt}) => _u('stream', {
         'path': path,
         'audio': '$audio',
         'aall': '1',
@@ -472,7 +479,7 @@ class Api {
         'v': 'copy',
         'fmt': 'mkv',
         'acodec': 'ac3',
-        'token': settings.token ?? '',
+        if (tvt != null) 'tvt': tvt else 'token': settings.token ?? '',
       }).toString();
 
   String streamUrl(String path, {required int audio, required double start, required int maxh, int? burn}) =>

@@ -1037,6 +1037,7 @@
         <div class="smkv-files">${items.map((it) => `<div class="smkv-file" data-p="${esc(it.path)}">
           <button class="smkv-play">${it.pos ? '▶ Resume ' + fmtTime(it.pos) : '▶ Play'}</button>
           ${it.pos ? '<button class="smkv-restart" title="Start from the beginning">↺</button>' : ''}
+          ${guest() ? '' : '<button class="smkv-playon" title="Play on another device or a TV (you get a remote here)">📺</button>'}
           <span>${esc(it.name)}<br><small>${fmtSize(it.size)}${it.dir ? ' · ' + esc(it.dir) : ''}${items.length > 1 && canEditLib(lib) && lib !== '_legacy' ? ' · <a href="#" class="smkv-fixone" title="This file is a different film: match just this one">✎ Not this film? Match this file…</a>' : ''}</small></span>
           ${BR.me && BR.me.offline ? `<a class="smkv-del smkv-save" href="${esc(new URL('api/download?path=' + encodeURIComponent(it.path), BASE).href)}" title="Save to this computer" download>⬇</a>` : ''}
           ${canDelete(lib) ? '<button class="smkv-del" title="Delete this file from the server">🗑</button>' : ''}</div>`).join('')}</div>
@@ -1055,6 +1056,8 @@
           };
           root.querySelectorAll('.smkv-file').forEach((row) => {
             row.querySelector('.smkv-play').onclick = () => { close(); playVideo(row.dataset.p); };
+            const po = row.querySelector('.smkv-playon');
+            if (po) po.onclick = () => { close(); playOn(row.dataset.p, t); };
             const r = row.querySelector('.smkv-restart');
             if (r) r.onclick = () => { close(); playVideo(row.dataset.p, { fromStart: true }); };
             const sv = row.querySelector('.smkv-save');
@@ -1410,13 +1413,14 @@
             </div>` : `
             <div class="smkv-ep" data-p="${esc(e.path)}">
               <div class="smkv-still">${e.still ? `<img loading="lazy" src="${esc(e.still)}">` : '<span>▶</span>'}${progressBar(e)}</div>
-              <div style="flex:1"><b>${e.episode ? epLabel(e) + ' · ' : ''}${esc(e.episodeTitle || e.name)}</b>${guest() ? '' : `<button class="smkv-epedit smkv-epdone${e.done ? ' on' : ''}" data-p="${esc(e.path)}" title="${e.done ? esc(doneWhen(e.done)) + ' — click to mark it not watched' : 'Mark watched'}">${e.done ? '✓' : '○'}</button>`}${canEditLib(lib) ? `<button class="smkv-epedit" data-p="${esc(e.path)}" title="Edit episode">✎</button>` : ''}${canDelete(lib) ? `<button class="smkv-epedit smkv-epdel" data-p="${esc(e.path)}" title="Delete this episode file">🗑</button>` : ''}
+              <div style="flex:1"><b>${e.episode ? epLabel(e) + ' · ' : ''}${esc(e.episodeTitle || e.name)}</b>${guest() ? '' : `<button class="smkv-epedit smkv-epdone${e.done ? ' on' : ''}" data-p="${esc(e.path)}" title="${e.done ? esc(doneWhen(e.done)) + ' — click to mark it not watched' : 'Mark watched'}">${e.done ? '✓' : '○'}</button>`}${guest() ? '' : `<button class="smkv-epedit smkv-epon" data-p="${esc(e.path)}" data-t="${esc(sh.title + ' · ' + (e.episode ? epLabel(e) + ' · ' : '') + (e.episodeTitle || e.name))}" title="Play on another device or a TV">📺</button>`}${canEditLib(lib) ? `<button class="smkv-epedit" data-p="${esc(e.path)}" title="Edit episode">✎</button>` : ''}${canDelete(lib) ? `<button class="smkv-epedit smkv-epdel" data-p="${esc(e.path)}" title="Delete this episode file">🗑</button>` : ''}
                 <div class="smkv-dim2">${[e.duration ? fmtTime(e.duration) : '', e.pos ? 'watched to ' + fmtTime(e.pos) : '', e.done && !e.pos ? '✓ ' + doneWhen(e.done) : ''].filter(Boolean).join(' · ')}</div>
                 ${rawNames([e], (e.dir ? e.dir + '/ · ' : '') + `S${e.season}E${e.episode}${e.episodeEnd ? '–E' + e.episodeEnd : ''}`)}
                 ${e.episodeOverview ? `<p>${esc(e.episodeOverview)}</p>` : ''}</div>
             </div>`).join('')}</div>`;
         view.querySelectorAll('.smkv-tabs button[data-s]').forEach((b) => b.onclick = () => { season = +b.dataset.s; lsSet('season:' + lib + ':' + key, season); draw(); });
         view.querySelectorAll('.smkv-ep[data-p]').forEach((r) => r.onclick = () => playVideo(r.dataset.p));
+        view.querySelectorAll('.smkv-epon').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); playOn(b.dataset.p, b.dataset.t); });
         view.querySelectorAll('.smkv-epdone').forEach((b) => b.onclick = async (ev) => {
           ev.stopPropagation();
           const e = eps.find((x) => x.path === b.dataset.p);
@@ -2969,6 +2973,7 @@
       const es = SO.es = new EventSource(new URL('api/events', BASE), { withCredentials: true });
       partySocial(es);
       es.addEventListener('remote-cmd', (e) => { const c = JSON.parse(e.data); if (c.to === RM.id) remoteCmd(c).catch((x) => toast(x.message, 3000)); });
+      es.addEventListener('remote-state', poState);
       es.addEventListener('open', () => remoteHello(true));
       es.addEventListener('people', (e) => { SO.people = JSON.parse(e.data); drawPeople(); });
       es.addEventListener('announcement', () => loadAnnouncements());
@@ -5459,6 +5464,87 @@
 
     // ------------------------------------------------------------ remote control
     // This page is a device your phone (the Delos app) can drive: open, play/pause, seek, volume…
+    // ------------------------------------------------------------ Play on… another device / a TV
+    // Your other devices (apps, web pages) and the TVs they see: a TV a PC at home drives ("through
+    // the PC") and / or a phone drives ("straight from the server"). A TV reachable both ways is one
+    // entry, and you pick the way — never the page. Then this dialog is the remote.
+    const PO = { dev: null, state: null, draw: null };
+    const poDirect = (d) => d.state && d.state.route === 'direct';
+    const poRoute = (d) => poDirect(d) ? 'Straight from the server' : `Through ${(d.state && d.state.via) || 'your computer'} (PC)`;
+    const poRouteText = (d) => poDirect(d)
+      ? `The TV fetches the film from the server itself; ${(d.state && d.state.via) || 'a phone'} is the remote. Sound the TV can't play is converted on the server; a picture it can't play can't be sent this way.`
+      : `${(d.state && d.state.via) || 'The PC'} passes the film on and converts sound and picture the TV can't play (graphics card), using its TV copies. It has to stay on.`;
+    const poIcon = (d) => d.kind === 'dlna' ? '📺' : d.kind === 'web' ? '🌐' : /android|ios/i.test(d.platform || '') ? '📱' : '💻';
+    function poSub(d) {
+      const s = d.state || {};
+      const kind = d.kind === 'dlna' ? (poDirect(d) ? `TV · straight from the server (via ${s.via || 'a phone'})` : `TV via ${s.via || 'your computer'} (PC)`) : d.kind === 'web' ? 'Web' : 'App';
+      if (s.idle || !s.title) return kind + (s.error ? ' · ' + s.error : ' · idle');
+      return `${kind} · ${s.playing ? '▶' : '⏸'} ${s.title}`;
+    }
+    async function playOn(path, title) {
+      let devs = [];
+      try { devs = (await api('remote/devices', { self: RM.id })).devices || []; } catch (x) { return toast(x.message); }
+      const groups = [], by = {};
+      for (const d of devs) {
+        const u = d.kind === 'dlna' && d.state && d.state.udn;
+        if (!u) groups.push([d]);
+        else if (by[u]) by[u].push(d);
+        else groups.push(by[u] = [d]);
+      }
+      groups.forEach((g) => g.sort((a, b) => (poDirect(a) ? 1 : 0) - (poDirect(b) ? 1 : 0)));
+      const list = (items, sub) => items.map((x, i) => `<button class="smkv-pon" data-i="${i}"><b>${x.icon} ${esc(x.title)}</b><small>${esc(sub(x))}</small></button>`).join('');
+      detailModal(`<h2>📺 Play on…</h2><div class="smkv-dim2" style="margin:4px 0 12px">${esc(title)}</div><div class="smkv-ponlist"></div>`, (root, close) => {
+        const box = root.querySelector('.smkv-ponlist');
+        const start = async (d) => {
+          try {
+            await apiPost(`remote/devices/${encodeURIComponent(d.id)}/cmd`, { cmd: 'open', path, from: deviceName() });
+          } catch (x) { return toast(x.message, 5000); }
+          PO.dev = d; PO.state = d.state || {};
+          poRemote(root, close);
+        };
+        const pickRoute = (g) => {
+          root.querySelector('h2').textContent = `📺 ${g[0].name}: how should it play?`;
+          box.innerHTML = list(g.map((d) => ({ icon: poDirect(d) ? '☁' : '💻', title: poRoute(d), d })), (x) => poRouteText(x.d));
+          box.querySelectorAll('.smkv-pon').forEach((b) => b.onclick = () => start(g[+b.dataset.i]));
+        };
+        if (!groups.length) {
+          box.innerHTML = '<p class="smkv-dim2">No other device is online. Open Delos on your PC, phone or TV, signed in as you. TVs show up while Delos on a computer at home runs its DLNA server, or while the Android app is open on the TV\'s Wi-Fi.</p>';
+          return;
+        }
+        box.innerHTML = list(groups.map((g) => ({ icon: poIcon(g[0]), title: g[0].name, g })), (x) => x.g.length > 1 ? `${x.g.length} ways: ${x.g.map(poRoute).join(' · ')}` : poSub(x.g[0]));
+        box.querySelectorAll('.smkv-pon').forEach((b) => b.onclick = () => { const g = groups[+b.dataset.i]; g.length > 1 ? pickRoute(g) : start(g[0]); });
+      });
+    }
+    // the remote, in the same dialog: follows the device's state (remote-state events)
+    function poRemote(root, close) {
+      const d = PO.dev;
+      const send = (cmd, args = {}) => apiPost(`remote/devices/${encodeURIComponent(d.id)}/cmd`, Object.assign({ cmd, from: deviceName() }, args)).catch((x) => toast(x.message, 4000));
+      root.querySelector('h2').textContent = `${poIcon(d)} ${d.name}`;
+      const box = root.querySelector('.smkv-ponlist');
+      PO.draw = () => {
+        if (!box.isConnected || !root.classList.contains('show') || PO.dev !== d) { PO.draw = null; return; }
+        const s = PO.state || {};
+        const pos = (s.pos || 0) + (s.playing && PO.at ? (Date.now() - PO.at) / 1000 : 0);
+        box.innerHTML = `<div class="smkv-dim2" style="margin-bottom:8px">${esc(d.kind === 'dlna' ? poRoute(d) : poSub(d))}</div>
+          <div><b>${esc(s.idle || !s.title ? (s.error || 'Starting…') : s.title)}</b>${s.sub ? `<div class="smkv-dim2">${esc(s.sub)}</div>` : ''}</div>
+          ${s.dur ? `<div class="smkv-dim2" style="margin:6px 0">${fmtTime(Math.min(pos, s.dur))} / ${fmtTime(s.dur)}</div>` : ''}
+          <div class="smkv-ponctl"><button data-c="seekBy" data-by="-30">⏪ 30</button><button data-c="toggle">${s.playing ? '⏸ Pause' : '▶ Play'}</button><button data-c="seekBy" data-by="30">30 ⏩</button><button data-c="stop">⏹ Stop</button>${s.next ? `<button data-c="nextEp">⏭ ${esc(s.next)}</button>` : ''}</div>`;
+        box.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => send(b.dataset.c, b.dataset.by ? { by: +b.dataset.by } : {}));
+      };
+      PO.at = Date.now();
+      PO.draw();
+      clearInterval(PO.tick);
+      PO.tick = setInterval(() => { if (PO.draw) PO.draw(); else clearInterval(PO.tick); }, 1000);
+    }
+    function poState(e) {
+      try {
+        const x = JSON.parse(e.data);
+        if (!PO.dev || x.id !== PO.dev.id) return;
+        PO.state = x.state || {}; PO.at = Date.now();
+        if (PO.draw) PO.draw();
+      } catch (_) {}
+    }
+
     const RM = { id: lsGet('deviceId', null), timer: 0, last: 0 };
     if (!RM.id) { RM.id = 'w' + Math.random().toString(36).slice(2, 12); lsSet('deviceId', RM.id); }
     function deviceName() {
@@ -6222,6 +6308,10 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 .smkv-ulink{color:inherit;text-decoration:none}.smkv-ulink:hover{text-decoration:underline}
 .smkv-dhead .smkv-trlslot{margin-top:10px}
 .smkv-trlbtn{display:inline-flex;align-items:center;gap:6px}
+.smkv-ponlist{display:flex;flex-direction:column;gap:6px;min-width:min(420px,80vw)}
+.smkv-pon{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:10px 12px}
+.smkv-pon small{color:#8b94a3;font-weight:400}
+.smkv-ponctl{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .smkv-trlbtn small{background:#2a313c;border-radius:9px;padding:0 6px;font-size:11px}
 .smkv-showbtns{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 #smkv-detail{position:fixed;inset:0;background:rgba(4,5,7,.78);display:none;place-items:center;z-index:20;padding:20px}

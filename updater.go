@@ -293,6 +293,10 @@ type ServerSettings struct {
 	TrickplayOff bool `json:"trickplayOff,omitempty"`
 	RequestsOff  bool `json:"requestsOff,omitempty"`
 	TrailersOff  bool `json:"trailersOff,omitempty"` // YouTube trailers (via TMDB)
+	// Play on a TV straight from a phone / the web (tvcast.go): off = only through a PC at home.
+	TVCastOff bool `json:"tvCastOff,omitempty"`
+	// …and this server turning sound a TV can't play (DTS, TrueHD) into AC3 for it (light work).
+	TVConvertOff bool `json:"tvConvertOff,omitempty"`
 	// Where lyrics are looked up online: "" = LRCLIB (lrclib.net), "off" = only
 	// .lrc files and tags, or the address of another LRCLIB-compatible server
 	// (LRCLIB is open source and can be self-hosted).
@@ -430,6 +434,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		Trickplay        *bool                    `json:"trickplay"`
 		Requests         *bool                    `json:"requests"`
 		Trailers         *bool                    `json:"trailers"`
+		TVCast           *bool                    `json:"tvCast"`
+		TVConvert        *bool                    `json:"tvConvert"`
 		DiscordAppID     *string                  `json:"discordAppId"`
 		DiscordButtons   *[]string                `json:"discordButtons"`
 		DiscordURL       *string                  `json:"discordUrl"`
@@ -536,6 +542,12 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.Trailers != nil {
 		cur.TrailersOff = !*b.Trailers
+	}
+	if b.TVCast != nil {
+		cur.TVCastOff = !*b.TVCast
+	}
+	if b.TVConvert != nil {
+		cur.TVConvertOff = !*b.TVConvert
 	}
 	if b.LyricsSource != nil {
 		v := strings.TrimRight(strings.TrimSpace(*b.LyricsSource), "/")
@@ -726,7 +738,8 @@ func (s *Server) adminSettings() map[string]any {
 	cur := s.settings.Get()
 	return map[string]any{"autoUpdate": cur.AutoUpdate, "tmdbKeySet": cur.TMDBKey != "", "tmdbLang": cur.TMDBLang, "rtorrent": cur.RTorrent, "userLibRoot": s.userLibRoot(),
 		"seed":     s.seedSettings(),
-		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff},
+		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff,
+			"tvCast": !cur.TVCastOff, "tvConvert": !cur.TVConvertOff},
 		"chat":     map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
 		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(),
 		"webhooks": s.webhookSettings()}

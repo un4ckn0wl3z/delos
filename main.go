@@ -289,6 +289,7 @@ func main() {
 	s.profileRoutes(mux)
 	s.partyRoutes(mux)
 	s.remoteRoutes(mux)
+	s.tvCastRoutes(mux)
 	s.roleRoutes(mux)
 	s.requestRoutes(mux)
 	s.toolRoutes(mux)
@@ -421,6 +422,17 @@ func (s *Server) validToken(tok string) (string, bool, bool) {
 
 func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// a TV playing one file (Play on… straight from a phone): its own narrow token, nothing else
+		if t := r.URL.Query().Get("tvt"); t != "" {
+			user, ok := s.tvTokenUser(r, t)
+			if !ok {
+				httpErr(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			noteTrafficUser(r.Context(), user)
+			h(w, r.WithContext(context.WithValue(context.WithValue(r.Context(), ctxUser, user), ctxAdmin, false)))
+			return
+		}
 		// candidates: ?token=, Bearer, then every session cookie (an old one may sit beside a fresh one)
 		var toks []string
 		if q := r.URL.Query().Get("token"); q != "" {
@@ -588,5 +600,5 @@ func envInt(key string, def int) int {
 func (s *Server) features() map[string]bool {
 	st := s.settings.Get()
 	return map[string]bool{"lyrics": !st.LyricsOff, "trickplay": !st.TrickplayOff, "requests": !st.RequestsOff,
-		"trailers": !st.TrailersOff}
+		"trailers": !st.TrailersOff, "tvCast": !st.TVCastOff, "tvConvert": !st.TVCastOff && !st.TVConvertOff}
 }

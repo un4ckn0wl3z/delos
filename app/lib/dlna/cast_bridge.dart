@@ -123,6 +123,8 @@ class CastBridge extends ChangeNotifier {
         'playing': st.playing,
         'volume': st.volume < 0 ? 100 : st.volume,
         'via': _pc,
+        'route': 'pc',
+        'udn': r.id,
         if (c.audios.length > 1) 'audios': c.audios,
         if (c.audios.length > 1) 'audioSel': c.audio,
         if (c.next != null) 'next': c.next!.$2,
@@ -139,7 +141,7 @@ class CastBridge extends ChangeNotifier {
         _finished(c);
         _now.remove(id);
       }
-      s = {'idle': true, 'via': _pc, if (st.volume >= 0) 'volume': st.volume};
+      s = {'idle': true, 'via': _pc, 'route': 'pc', 'udn': r.id, if (st.volume >= 0) 'volume': st.volume};
     }
     final key = '${s['path']}|${s['playing']}|${s['volume']}|${s['idle']}|${s['audioSel']}';
     final pos = ((s['pos'] as num?) ?? 0).toDouble();

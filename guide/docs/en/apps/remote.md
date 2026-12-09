@@ -19,7 +19,7 @@ sequenceDiagram
 
 ## Start something on another device
 
-On the phone, long-press a film, episode or song → **Play on…** → pick the device. It starts there, and the phone shows the remote.
+On the phone, long-press a film, episode or song → **Play on…** → pick the device. It starts there, and the phone shows the remote. On the **web**, the 📺 button next to a film's file or an episode does the same, and the dialog becomes the remote.
 
 ## The remote
 
@@ -36,3 +36,11 @@ Rename a device with **🪪** (e.g. *Living room PC*). Commands go through your 
 ## TVs without Delos
 
 While the [desktop app](tv-dlna.md) runs its DLNA server at home, the smart TVs on its network appear on your phone too, as *"TV via PC name"*. **Play on…** → the TV plays the film from the PC, and the remote drives it: play/pause, seek, ±10/30 s, volume, stop, **next episode** and **audio track** (the TV can't switch tracks, so it restarts from the same spot with the track you chose, converted). Progress is saved as usual. Turn this off in the desktop app: *Settings → Share to TV (DLNA) → Show the TVs on your phone*.
+
+### Straight from the phone (no PC)
+
+The **Android app** finds the TVs on its own Wi-Fi too, and plays on them **straight from the server**: the TV fetches the film itself with a token good for that one file (a few hours, read-only) — nothing passes through the phone, and no PC is needed. Sound the TV can't play is sent as the server's light AC3 stream (picture copied); a picture the TV can't play (e.g. 10-bit H.264) can't go this way — *Play on…* says so, play it through a PC. Close the app and the TV keeps playing; open it again and the remote and watch progress carry on. *Settings → Play on TV from this phone* (on/off, and which sound / picture your TV can't play). Admins can switch it off (and the AC3 stream for it) in the dashboard: *Play on TV without a PC*.
+
+### Which way?
+
+When a TV can be reached more than one way — a PC at home sees it **and** your phone does — *Play on…* shows it once and asks: **Through the PC** (it converts sound and picture the TV can't play on its graphics card, uses its TV copies; the PC has to stay on) or **Straight from the server**. It never picks for you, and the remote always shows which way is playing.

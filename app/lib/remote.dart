@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'audio.dart';
+import 'dlna/direct_cast.dart';
 import 'dlna/dlna_host.dart';
 import 'library.dart';
 import 'party.dart';
@@ -55,7 +56,16 @@ class RemoteController extends ChangeNotifier {
     hello(withState: true);
     _hello = Timer.periodic(const Duration(seconds: 30), (_) => hello(withState: true));
     _watch = Timer.periodic(const Duration(milliseconds: 1500), (_) => _checkState());
+    if (DirectCast.supported) {
+      // TVs on this phone's Wi-Fi: Play on… straight from the server, no PC needed
+      _castMsgs = DirectCast.instance.messages.stream.listen((m) {
+        if (!_disposed) notices.add(m);
+      });
+      DirectCast.instance.start(api, id, name);
+    }
   }
+
+  StreamSubscription<String>? _castMsgs;
 
   static String _defaultName() {
     if (kIsWeb) return 'Browser';
@@ -74,6 +84,7 @@ class RemoteController extends ChangeNotifier {
     if (n.isEmpty) return;
     name = n;
     (await SharedPreferences.getInstance()).setString('remoteName', n);
+    if (DirectCast.supported) DirectCast.instance.rename(n);
     hello(withState: true);
     notifyListeners();
   }
@@ -369,6 +380,9 @@ class RemoteController extends ChangeNotifier {
         } else if (DlnaHost.supported && DlnaHost.instance.cast.owns('${v['to']}')) {
           // a TV this computer plays to (Play on… → TV, via this computer's DLNA server)
           DlnaHost.instance.cast.handle(v);
+        } else if (DirectCast.supported && DirectCast.instance.owns('${v['to']}')) {
+          // a TV this phone drives (Play on… → TV, straight from the server)
+          DirectCast.instance.handle(v);
         }
       case 'remote-devices':
         if (hasListeners) refresh();
@@ -391,6 +405,8 @@ class RemoteController extends ChangeNotifier {
     _sub?.cancel();
     _hello?.cancel();
     _watch?.cancel();
+    _castMsgs?.cancel();
+    if (DirectCast.supported) DirectCast.instance.stop();
     if (id.isNotEmpty) api.remoteBye(id).catchError((_) {});
     super.dispose();
   }

@@ -380,6 +380,8 @@
       <label title="Small frames above the seek bar, made once per video from its keyframes (uses some CPU the first time)"><input type="checkbox" name="trick"> Seek-bar previews</label>
       <label title="Users can ask for films and series that aren't here yet"><input type="checkbox" name="req"> Requests</label>
       <label title="A Trailer button on films and series: the trailer on YouTube, found through TMDB"><input type="checkbox" name="trl"> Trailers</label>
+      <label title="Play on… → a TV straight from a phone or the web, with no PC at home: the TV fetches the file from this server with a token for that one file (a few hours, read-only)"><input type="checkbox" name="tvc"> Play on TV without a PC</label>
+      <label title="For those TVs, this server turns sound they can't play (DTS, TrueHD) into AC3 — the picture is copied, never re-encoded. Off: such files can only go through a PC at home"><input type="checkbox" name="tvconv"> …and convert their sound here</label>
       <span class="sp" style="flex:1"></span>
       <button class="primary">Save</button>
     </form>
@@ -1156,6 +1158,7 @@
       const ff = $('#feat-form'), fe = st.features;
       if (document.activeElement.form !== ff) {
         ff.lyrics.checked = fe.lyrics; ff.trick.checked = fe.trickplay; ff.req.checked = fe.requests; ff.trl.checked = fe.trailers !== false;
+        ff.tvc.checked = fe.tvCast !== false; ff.tvconv.checked = fe.tvConvert !== false; ff.tvconv.disabled = !ff.tvc.checked;
         const src = fe.lyricsSource || '';
         ff.lsrc.value = src === '' || src === 'off' ? src : 'custom';
         ff.lurl.value = ff.lsrc.value === 'custom' ? src : '';
@@ -1720,13 +1723,14 @@
   $('#tor-q').oninput = () => { pageReset('tor'); if (torData) renderTorrents(torData); };
   $('#feat-form').lsrc.onchange = (e) => { const f = e.target.form; f.lurl.hidden = f.lsrc.value !== 'custom'; if (!f.lurl.hidden) f.lurl.focus(); };
   $('#feat-form').lyrics.onchange = (e) => { e.target.form.lsrc.disabled = !e.target.checked; };
+  $('#feat-form').tvc.onchange = (e) => { e.target.form.tvconv.disabled = !e.target.checked; };
   $('#feat-form').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
     const src = f.lsrc.value === 'custom' ? f.lurl.value.trim() : f.lsrc.value;
     if (f.lsrc.value === 'custom' && !/^https?:\/\//.test(src)) return toast('Enter the server address (http:// or https://)');
     try {
-      renderMeta(await api('admin/settings', { method: 'POST', body: { lyrics: f.lyrics.checked, lyricsSource: src, trickplay: f.trick.checked, requests: f.req.checked, trailers: f.trl.checked } }));
+      renderMeta(await api('admin/settings', { method: 'POST', body: { lyrics: f.lyrics.checked, lyricsSource: src, trickplay: f.trick.checked, requests: f.req.checked, trailers: f.trl.checked, tvCast: f.tvc.checked, tvConvert: f.tvconv.checked } }));
       document.activeElement.blur(); toast('Saved');
     } catch (x) { toast(x.message); }
   };

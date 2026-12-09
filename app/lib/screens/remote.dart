@@ -17,13 +17,32 @@ IconData _deviceIcon(Map d) {
   return Icons.computer;
 }
 
+/// A TV reached straight from the server (a phone drives it), not through a PC at home.
+bool _direct(Map d) => (d['state'] as Map?)?['route'] == 'direct';
+
+/// How a TV is reached: "via DESKTOP-1 (PC)" / "straight from the server (Pixel is the remote)".
+String _routeTitle(Map d) {
+  final via = '${(d['state'] as Map?)?['via'] ?? 'your computer'}';
+  return _direct(d) ? 'Straight from the server' : 'Through $via (PC)';
+}
+
+String _routeText(Map d) {
+  final via = '${(d['state'] as Map?)?['via'] ?? 'your computer'}';
+  return _direct(d)
+      ? 'The TV fetches the film from the server itself; $via is the remote. Sound the TV can\'t play is converted on the server; '
+          'a picture it can\'t play can\'t be sent this way.'
+      : '$via passes the film on and converts sound and picture the TV can\'t play (graphics card), using its TV copies. '
+          '$via has to stay on.';
+}
+
 String _deviceSub(Map d) {
   final s = d['state'] as Map?;
   final kind = d['kind'] == 'dlna'
-      ? 'TV via ${s?['via'] ?? 'your computer'}'
+      ? (_direct(d) ? 'TV · straight from the server (via ${s?['via'] ?? 'a phone'})' : 'TV via ${s?['via'] ?? 'your computer'} (PC)')
       : d['kind'] == 'web'
           ? 'Web'
           : 'App';
+  if (s?['error'] != null && (s?['idle'] == true)) return '$kind · ${s!['error']}';
   if (s == null || s['idle'] == true || s['title'] == null) return '$kind · idle';
   return '$kind · ${s['playing'] == true ? '▶' : '⏸'} ${s['title']}';
 }
@@ -389,13 +408,63 @@ Future<int?> _pickTrack(BuildContext context, String title, List labels, int sel
   );
 }
 
+/// The devices for Play on…: a TV that's reachable several ways (a PC at home sees it, this phone
+/// sees it too) is one entry with its routes, so the user picks the way — never the app.
+List<List<Map>> _groupTvs(List<Map> devices) {
+  final out = <List<Map>>[];
+  final byUdn = <String, List<Map>>{};
+  for (final d in devices) {
+    final udn = d['kind'] == 'dlna' ? '${(d['state'] as Map?)?['udn'] ?? ''}' : '';
+    if (udn.isEmpty) {
+      out.add([d]);
+      continue;
+    }
+    final g = byUdn[udn];
+    if (g != null) {
+      g.add(d);
+    } else {
+      out.add(byUdn[udn] = [d]);
+    }
+  }
+  for (final g in out) {
+    g.sort((a, b) => (_direct(a) ? 1 : 0).compareTo(_direct(b) ? 1 : 0)); // PCs first, then straight
+  }
+  return out;
+}
+
+/// Which way to play on a TV that several devices can reach.
+Future<Map?> _pickRoute(BuildContext context, List<Map> routes) => showModalBottomSheet<Map>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => SheetBody(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text('${routes.first['name']}: how should it play?', style: Theme.of(ctx).textTheme.titleMedium),
+          ),
+          for (final d in routes)
+            ListTile(
+              leading: Icon(_direct(d) ? Icons.cloud_outlined : Icons.computer),
+              title: Text(_routeTitle(d)),
+              subtitle: Text(_routeText(d)),
+              isThreeLine: true,
+              onTap: () => Navigator.pop(ctx, d),
+            ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+
 /// "Play on…": pick one of your devices and start [it] there (then open the remote).
 Future<void> playOnDevice(BuildContext context, AppCtx app, Item it) async {
   final rc = app.remote;
   if (rc == null) return;
   await rc.refresh();
   if (!context.mounted) return;
-  final dev = await showModalBottomSheet<Map>(
+  final groups = _groupTvs(rc.devices);
+  final picked = await showModalBottomSheet<List<Map>>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
@@ -410,18 +479,23 @@ Future<void> playOnDevice(BuildContext context, AppCtx app, Item it) async {
           const Padding(
             padding: EdgeInsets.fromLTRB(20, 8, 20, 24),
             child: Text('No other device is online. Open Delos on your PC or TV (app or web page), signed in as you. '
-                'TVs show up here while the Delos app on a computer at home runs its DLNA server (Settings → DLNA).'),
+                'TVs show up here while the Delos app on a computer at home runs its DLNA server (Settings → DLNA), '
+                'and — on Android — the TVs on this phone\'s Wi-Fi.'),
           ),
-        for (final d in rc.devices)
+        for (final g in groups)
           ListTile(
-            leading: Icon(_deviceIcon(d)),
-            title: Text('${d['name']}'),
-            subtitle: Text(_deviceSub(d), maxLines: 1, overflow: TextOverflow.ellipsis),
-            onTap: () => Navigator.pop(ctx, d),
+            leading: Icon(_deviceIcon(g.first)),
+            title: Text('${g.first['name']}'),
+            subtitle: Text(g.length > 1 ? '${g.length} ways: ${g.map(_routeTitle).join(' · ')}' : _deviceSub(g.first),
+                maxLines: 2, overflow: TextOverflow.ellipsis),
+            trailing: g.length > 1 ? const Icon(Icons.chevron_right) : null,
+            onTap: () => Navigator.pop(ctx, g),
           ),
       ]),
     ),
   );
+  if (picked == null || picked.isEmpty || !context.mounted) return;
+  final dev = picked.length == 1 ? picked.first : await _pickRoute(context, picked);
   if (dev == null || !context.mounted) return;
   final messenger = ScaffoldMessenger.of(context);
   try {

@@ -206,6 +206,17 @@ func (us *UserStore) Authenticate(name, pw string) (int, bool) {
 	return gen, checkPassword(hash, pw)
 }
 
+// GenOf is the user's token generation (bumped when they change password / are signed out everywhere).
+func (us *UserStore) GenOf(name string) (int, bool) {
+	us.mu.Lock()
+	defer us.mu.Unlock()
+	u, ok := us.users[name]
+	if !ok {
+		return 0, false
+	}
+	return u.Gen, true
+}
+
 // Valid reports whether a token for (name, gen) is still acceptable, and whether the user is admin.
 func (us *UserStore) Valid(name string, gen int) (admin, ok bool) {
 	us.mu.Lock()
