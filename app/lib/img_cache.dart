@@ -24,7 +24,36 @@ class TmdbImages {
   static Api? api;
 
   /// How the pictures are doing, for Settings: fetched now / failed, and why the last one failed.
-  static int fetched = 0, failed = 0, cached = 0;
+  static int fetched = 0, failed = 0, cached = 0, shown = 0;
+
+  /// The latest pictures, decoded-ready, so a card scrolled back into view shows at once (and
+  /// Flutter's image cache sees the same bytes again).
+  static final _mem = <String, Uint8List>{};
+  static Uint8List? peek(String key) {
+    final b = _mem.remove(key);
+    if (b != null) _mem[key] = b; // most recent last
+    return b;
+  }
+
+  static void _keep(String key, Uint8List b) {
+    _mem.remove(key);
+    _mem[key] = b;
+    while (_mem.length > 300) {
+      _mem.remove(_mem.keys.first);
+    }
+  }
+
+  /// A picture that came but doesn't show (it doesn't decode): why, for Settings.
+  static void noteShowError(String key, Object error, Uint8List b) {
+    final head = String.fromCharCodes(b.take(24).map((c) => c >= 32 && c < 127 ? c : 46));
+    _mem.remove(key);
+    scheduleMicrotask(() => _note('$key — doesn\'t show (${b.length} bytes, starts "$head"): $error'));
+  }
+
+  static void noteShown() => scheduleMicrotask(() {
+        shown++;
+        status.value++;
+      });
   static String lastError = '';
   static final status = ValueNotifier<int>(0);
   static void _note(String? err) {
@@ -71,8 +100,14 @@ class TmdbImages {
   static final _loading = <String, Future<Uint8List?>>{};
 
   /// The picture's bytes: from this device, else downloaded (and kept). Null when it can't be had.
-  static Future<Uint8List?> bytes(String key) =>
-      _loading[key] ??= _load(key).whenComplete(() => _loading.remove(key));
+  static Future<Uint8List?> bytes(String key) {
+    final m = peek(key);
+    if (m != null) return SynchronousFuture<Uint8List?>(m);
+    return _loading[key] ??= _load(key).then((b) {
+      if (b != null) _keep(key, b);
+      return b;
+    }).whenComplete(() => _loading.remove(key));
+  }
 
   /// The file on this device, downloading it first if needed ('' when it can't be had).
   static Future<String> file(String key) async {
@@ -126,7 +161,9 @@ class TmdbImages {
             final tmp = File('${f.path}.part');
             await tmp.writeAsBytes(r.bodyBytes, flush: true);
             await tmp.rename(f.path);
-          } catch (_) {} // can't keep it: still show it
+          } catch (_) {
+            _dir = null; // the folder went (cache cleared while running): made again next time
+          }
         }
         _note(null);
         return r.bodyBytes;
