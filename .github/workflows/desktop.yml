@@ -179,7 +179,9 @@ jobs:
         run: |
           APP=build/macos/Build/Products/Release/Delos.app
           codesign --force --deep --sign - "$APP"   # ad-hoc signature (required on Apple Silicon)
-          lipo -info "$APP/Contents/MacOS/Delos" || true
+          lipo -info "$APP/Contents/MacOS/Delos"
+          # built on an Intel Mac: make sure Apple-silicon Macs still get their own code
+          lipo -info "$APP/Contents/MacOS/Delos" | grep -q arm64 || { echo "::error::Delos.app has no arm64 code"; exit 1; }
           ditto -c -k --sequesterRsrc --keepParent "$APP" ../dist/streammkv-macos.zip
           ls -la ../dist
       - uses: actions/upload-artifact@v4
