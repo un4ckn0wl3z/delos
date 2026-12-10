@@ -1,9 +1,9 @@
 package main
 
-// Seasonal decorations on the web app (web/app.js: DECOR): snow at Christmas, fireworks at New
-// Year, ghosts at Halloween… and the logo dressed to match. /admin turns each one on and sets
-// its dates; the browser draws it (a light canvas; nothing on the server), never over the
-// player, and each viewer can hide it.
+// Seasonal decorations on the web app (web/app.js: DECOR) and the apps (app/lib/decor.dart):
+// snow at Christmas, fireworks at New Year, ghosts at Halloween… and the logo dressed to match.
+// /admin turns each one on, sets its dates and where; the browser / app draws it (nothing on
+// the server), never over the player, and each viewer can hide it.
 
 import (
 	"errors"
@@ -78,7 +78,8 @@ func (s *Server) decorFor() map[string]any {
 			on = append(on, d)
 		}
 	}
-	return map[string]any{"themes": on, "amount": decorAmount(st.DecorAmount)}
+	w := splashWhere(st.DecorWhere)
+	return map[string]any{"themes": on, "amount": decorAmount(st.DecorAmount), "web": w != "apps", "apps": w != "web"}
 }
 
 func decorAmount(a string) string {
@@ -104,5 +105,5 @@ func (s *Server) decorAdmin() map[string]any {
 		}
 		list = append(list, map[string]any{"id": t.ID, "name": t.Name, "on": d.On, "from": d.From, "to": d.To, "usualFrom": t.From, "usualTo": t.To})
 	}
-	return map[string]any{"on": st.DecorOn, "amount": decorAmount(st.DecorAmount), "themes": list}
+	return map[string]any{"on": st.DecorOn, "amount": decorAmount(st.DecorAmount), "where": splashWhere(st.DecorWhere), "themes": list}
 }

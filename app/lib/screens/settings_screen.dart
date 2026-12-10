@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../decor.dart';
 import '../api.dart';
 import '../crash.dart';
 import '../discord.dart';
@@ -206,6 +207,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               items: [for (final m in enhanceModes()) DropdownMenuItem(value: m, child: Text(enhanceLabel(m)))],
               onChanged: (v) => setState(() => s.enhance = v ?? 'off'),
             ),
+          ),
+          SwitchListTile(
+            title: const Text('Seasonal decorations'),
+            subtitle: const Text('When the server has them on: snow, fireworks, ghosts… over the library on those days (never in the player).'),
+            value: !s.decorOff,
+            onChanged: (v) => setState(() {
+              s.decorOff = !v;
+              final t = Decor.theme.value; // let the layer look again
+              Decor.theme.value = null;
+              Decor.theme.value = t;
+            }),
           ),
           SwitchListTile(
             title: const Text('Splash screen when Delos opens'),

@@ -6335,7 +6335,7 @@
     }
 
     function decorStart(d) {
-      const id = decorToday(d);
+      const id = d && d.web === false && !new URLSearchParams(location.search).get('decor') ? '' : decorToday(d);
       document.getElementById('smkv-decor-badge')?.remove();
       const logo = $('#smkv-side header b');
       if (logo) logo.style.backgroundImage = '';

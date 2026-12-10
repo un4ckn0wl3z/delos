@@ -138,6 +138,14 @@ func (s *Server) splashFor(r *http.Request) map[string]any {
 	return out
 }
 
+// splashWhere: both / web / apps (the splash screen and the decorations).
+func splashWhere(w string) string {
+	if w == "web" || w == "apps" {
+		return w
+	}
+	return "both"
+}
+
 func splashSecs(n int) int {
 	if n < 1 || n > 10 {
 		return 3
@@ -166,10 +174,7 @@ func (s *Server) splashAdmin() map[string]any {
 		p, ok := names[k]
 		list = append(list, map[string]any{"id": k, "title": p.Title, "year": p.Year, "lib": p.Lib, "kind": p.Kind, "missing": !ok})
 	}
-	where := st.SplashWhere
-	if where != "web" && where != "apps" {
-		where = "both"
-	}
+	where := splashWhere(st.SplashWhere)
 	from := "all"
 	if st.SplashFrom == "list" {
 		from = "list"

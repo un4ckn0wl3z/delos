@@ -66,14 +66,14 @@ It never holds anything up: a click, a tap or a key skips it, and a film whose p
 
 ## Seasonal decorations {#decorations}
 
-Dresses up the **web app** on the days you choose: fireworks at New Year, lanterns at Chinese New Year, hearts at Valentine's, water at Songkran, ghosts and bats at Halloween (or **Halloween, gory**: blood running down from the top of the window and splattering over the page, bats and skulls), floating lanterns at Loy Krathong and snow at Christmas — and the **Delos** logo gets that day's colours and a little badge. Turn on **Decorate the web app on these days**, tick the ones you want and give their dates:
+Dresses up the **web app and the apps** on the days you choose: fireworks at New Year, lanterns at Chinese New Year, hearts at Valentine's, water at Songkran, ghosts and bats at Halloween (or **Halloween, gory**: blood running down from the top of the window and splattering over the page, bats and skulls), floating lanterns at Loy Krathong and snow at Christmas — and the **Delos** logo gets that day's colours and a little badge. Turn on **Decorate Delos on these days** (**On**: the web and the apps, or just one), tick the ones you want and give their dates:
 
 - `12-20` to `12-26` comes back **every year** (`12-31` to `01-02` goes over New Year).
 - `2027-02-05` to `2027-02-08` is for **that year only** — for days that move, like Chinese New Year and Loy Krathong.
 
 **How many** sets a few / normal / lots. **Preview** opens the web app with that decoration whatever the date; **Today** says which one viewers see today (by their own date).
 
-It's drawn in each viewer's browser — nothing extra on the server — and only on the web: not in the phone, TV or desktop apps. It never covers a playing film or episode, stops in a hidden tab, after 3 idle minutes and when the computer is set to reduce motion, and each viewer can hide it by clicking the badge next to the logo. Open pages pick up a change when they reload.
+It's drawn on each viewer's device — nothing extra on the server. It never covers a playing film or episode (in the apps it's on the library screens only), stops in a hidden tab or a backgrounded app, after 3 idle minutes on the web and when the device is set to reduce motion / remove animations, and each viewer can hide it by tapping the badge next to the logo (in the apps: Settings → Seasonal decorations too). Open pages and apps pick up a change when they reload / reopen.
 
 ## Chat files
 

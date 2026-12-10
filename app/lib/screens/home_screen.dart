@@ -14,6 +14,7 @@ import '../offline/local_player.dart';
 import 'announcements.dart';
 import '../offline/offline_view.dart';
 import '../offline/store.dart';
+import '../decor.dart';
 import '../fullscreen.dart';
 import '../img_cache.dart';
 import '../party.dart';
@@ -214,6 +215,7 @@ class _HomeScreenState extends State<HomeScreen> {
       app.audio.lyrics = app.features['lyrics'] != false;
       if (!app.downloader && section == 3) section = 0;
       if (mounted) setState(() {});
+      Decor.set(m['decor'], widget.api.settings);
       if (mounted) unawaited(Splash.maybe(context, app, m['splash']));
       // carry on listening: what played last, here or on another device, paused where it was
       if (AutoTest.config == null) {
@@ -412,7 +414,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Row(children: [
             const Icon(Icons.movie_filter_rounded, color: Color(0xFF4A9EFF)),
             const SizedBox(width: 10),
-            Text('Delos', style: Theme.of(context).textTheme.titleLarge),
+            DecorLogo(style: Theme.of(context).textTheme.titleLarge),
           ]),
         ),
         // which server this is; the others are a tap away
@@ -604,9 +606,18 @@ class _HomeScreenState extends State<HomeScreen> {
     ];
     final idx = dests.indexWhere((d) => d.$4 == section).clamp(0, dests.length - 1);
     void goIdx(int i) => _go(dests[i].$4);
+    // seasonal decorations over the library screens (decor.dart); screens on top of this one
+    // (a film, the player) cover them
+    return Stack(children: [
+      _scaffold(context, wide, title, dests, idx, goIdx),
+      const Positioned.fill(child: IgnorePointer(child: DecorLayer())),
+    ]);
+  }
+
+  Widget _scaffold(BuildContext context, bool wide, String title, List<(IconData, IconData, String, int)> dests, int idx, void Function(int) goIdx) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(title),
+        title: Row(mainAxisSize: MainAxisSize.min, children: [Flexible(child: Text(title, overflow: TextOverflow.ellipsis)), const DecorBadge()]),
         automaticallyImplyLeading: !wide && (section == 0 || (section == 1 && _musicNav)),
         actions: [
           if (app.social != null)

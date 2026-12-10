@@ -453,7 +453,8 @@
     <h2>Seasonal decorations</h2>
     <form id="decor-form" style="font-size:13px">
       <div class="add" style="border-top:none;flex-wrap:wrap;gap:10px 18px">
-        <label title="On the web app only — snow, fireworks, ghosts… over the pages, and the logo dressed for the day. Never over a playing film or episode; each viewer can hide it by clicking the badge next to the logo. The phone, TV and desktop apps don't show it."><input type="checkbox" name="on"> Decorate the web app on these days</label>
+        <label title="Snow, fireworks, ghosts… over the pages, and the logo dressed for the day. Never over a playing film or episode; each viewer can hide it from the badge next to the logo (in the apps: Settings too)."><input type="checkbox" name="on"> Decorate Delos on these days</label>
+        <label class="dim">On <select name="where"><option value="both">the web and the apps</option><option value="web">the web only</option><option value="apps">the apps only</option></select></label>
         <label class="dim">How many <select name="amount"><option value="light">A few</option><option value="normal">Normal</option><option value="lots">Lots</option></select></label>
         <span class="dim" id="decor-today"></span>
         <span class="sp" style="flex:1"></span>
@@ -1924,7 +1925,7 @@
   function drawDecor() {
     const f = $('#decor-form'), d = DECO;
     if (!d || f.contains(document.activeElement)) return;
-    f.on.checked = d.on; f.amount.value = d.amount || 'normal';
+    f.on.checked = d.on; f.amount.value = d.amount || 'normal'; f.where.value = d.where || 'both';
     $('#decor-rows').innerHTML = d.themes.map((t) => `<tr data-id="${esc(t.id)}">
       <td><input type="checkbox" class="on" ${t.on ? 'checked' : ''}></td>
       <td>${esc(t.name)}</td>
@@ -1950,7 +1951,7 @@
     const f = e.target;
     const decor = [...$('#decor-rows').rows].map((r) => ({ id: r.dataset.id, on: r.querySelector('.on').checked, from: r.querySelector('.from').value.trim(), to: r.querySelector('.to').value.trim() }));
     try {
-      const st = await api('admin/settings', { method: 'POST', body: { decorOn: f.on.checked, decorAmount: f.amount.value, decor } });
+      const st = await api('admin/settings', { method: 'POST', body: { decorOn: f.on.checked, decorAmount: f.amount.value, decorWhere: f.where.value, decor } });
       document.activeElement.blur(); renderMeta(st); toast('Saved — open web pages pick it up when they reload');
     } catch (x) { toast(x.message); }
   };

@@ -325,6 +325,10 @@ class Settings {
   bool get playerStats => _p.getBool('playerStats') ?? false;
   set playerStats(bool v) => _p.setBool('playerStats', v);
 
+  /// The server's seasonal decorations (decor.dart): this device can say no.
+  bool get decorOff => _p.getBool('decorOff') ?? false;
+  set decorOff(bool v) => _p.setBool('decorOff', v);
+
   /// The server's splash screen when the app opens (screens/splash.dart): this device can say no.
   bool get splashOff => _p.getBool('splashOff') ?? false;
   set splashOff(bool v) => _p.setBool('splashOff', v);
