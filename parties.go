@@ -64,6 +64,37 @@ type Party struct {
 	Seq        int              `json:"seq"`
 	Msgs       []PartyMsg       `json:"msgs"`
 	lastActive time.Time
+	offSince   map[string]time.Time // members not online, since when (loop)
+	onlineSig  string               // who of it was online at the last look (loop)
+}
+
+// partyOfflineLeave: a member offline this long leaves the party by themselves (while someone
+// of it is still on — a party nobody is in ends on its own, see loop). Long enough for a
+// reload, a phone locking for a moment or a network change.
+const partyOfflineLeave = 3 * time.Minute
+
+// leaveLocked: u leaves; a host hands over to the earliest other member. Returns the message
+// to send the others, or ended = true when nobody is left.
+func (p *Parties) leaveLocked(x *Party, u, why string) (m PartyMsg, ended bool) {
+	delete(x.Members, u)
+	delete(x.offSince, u)
+	if x.Host == u {
+		next, at := "", int64(0)
+		for v, t := range x.Members {
+			if next == "" || t < at {
+				next, at = v, t
+			}
+		}
+		if next == "" {
+			delete(p.by, x.ID)
+			p.saveLocked()
+			return PartyMsg{}, true
+		}
+		x.Host = next
+		p.sysLocked(x, "👑 "+next+" is the host now")
+	}
+	p.saveLocked()
+	return p.sysLocked(x, "🚪 "+u+why), false
 }
 
 type Parties struct {
@@ -120,7 +151,12 @@ func (p *Parties) loop() {
 	for range time.Tick(20 * time.Second) {
 		now := time.Now()
 		var remind []*Party
-		var ended []string
+		var ended, changed []string
+		type note struct {
+			x *Party
+			m PartyMsg
+		}
+		var notes []note
 		p.mu.Lock()
 		for id, x := range p.by {
 			if !x.Live && x.Scheduled > 0 && now.Unix() >= x.Scheduled-60 {
@@ -135,11 +171,41 @@ func (p *Parties) loop() {
 			// live and nobody of it online for 30 min, or a scheduled one 6 h past its time
 			if x.Live {
 				anyone := false
+				on := map[string]bool{}
 				for u := range x.Members {
 					if p.s.chat.isOnline(u) {
-						anyone = true
-						break
+						anyone, on[u] = true, true
 					}
+				}
+				if anyone {
+					// members gone offline a while leave by themselves (a host hands over)
+					if x.offSince == nil {
+						x.offSince = map[string]time.Time{}
+					}
+					for u := range x.Members {
+						if on[u] {
+							delete(x.offSince, u)
+						} else if since, ok := x.offSince[u]; !ok {
+							x.offSince[u] = now
+						} else if now.Sub(since) > partyOfflineLeave {
+							if m, gone := p.leaveLocked(x, u, " left (offline)"); !gone {
+								notes = append(notes, note{x, m})
+							}
+						}
+					}
+				}
+				// someone came or went: the members' dots follow
+				sig := ""
+				for _, pp := range p.people(x.Members) {
+					if pp.Online {
+						sig += pp.Name + "\n"
+					}
+				}
+				if sig != x.onlineSig {
+					if x.onlineSig != "" || sig == "" {
+						changed = append(changed, id)
+					}
+					x.onlineSig = sig
 				}
 				if anyone {
 					x.lastActive = now
@@ -153,6 +219,13 @@ func (p *Parties) loop() {
 			p.saveLocked()
 		}
 		p.mu.Unlock()
+		for _, n := range notes {
+			p.toMembers(n.x, "party-msg", map[string]any{"id": n.x.ID, "msg": n.m})
+			changed = append(changed, n.x.ID)
+		}
+		for _, id := range changed {
+			p.pushParty(id)
+		}
 		for _, x := range remind {
 			p.mu.Lock()
 			to := p.audienceLocked(x)
@@ -163,7 +236,7 @@ func (p *Parties) loop() {
 			}
 			p.pushParty(x.ID)
 		}
-		if len(ended) > 0 || len(remind) > 0 {
+		if len(ended) > 0 || len(remind) > 0 || len(notes) > 0 {
 			p.broadcastList()
 		}
 		p.flush()
@@ -597,27 +670,14 @@ func (s *Server) handlePartyAction(w http.ResponseWriter, r *http.Request) {
 		if !member {
 			break
 		}
-		delete(x.Members, me)
-		if host {
-			// the earliest other member takes over; nobody left → the party ends
-			next, at := "", int64(0)
-			for u, t := range x.Members {
-				if next == "" || t < at {
-					next, at = u, t
-				}
-			}
-			if next == "" {
-				delete(p.by, x.ID)
-				listChanged = true
-				p.saveLocked()
-				break
-			}
-			x.Host = next
-			p.sysLocked(x, "👑 "+next+" is the host now")
+		// the earliest other member takes over from a host; nobody left → the party ends
+		m, ended := p.leaveLocked(x, me, " left")
+		listChanged = true
+		if ended {
+			break
 		}
-		m := p.sysLocked(x, "🚪 "+me+" left")
 		after = append(after, func() { p.toMembers(x, "party-msg", map[string]any{"id": x.ID, "msg": m}) })
-		partyChanged, listChanged = true, true
+		partyChanged = true
 	case "request":
 		if member {
 			break
