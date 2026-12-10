@@ -41,6 +41,13 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libmpv-dev libx11-dev libxi-dev
+      # the image's default Xcode (16.x) is too old for some plugins (connectivity_plus needs the
+      # iOS / macOS 26 SDK); the newest one installed is
+      - name: Newest Xcode
+        if: matrix.platform == 'macos'
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -E '/Xcode_[0-9.]+\.app$' | sort -V | tail -1)
+          echo "using $X"; sudo xcode-select -s "$X"; xcodebuild -version
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
