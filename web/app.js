@@ -3782,7 +3782,7 @@
       const [cx, W, H] = f, big = c.id === 'smkv-np-viz', mode = MP.cfg.viz;
       cx.clearRect(0, 0, W, H);
       if (!MP.freq) return;
-      cx.globalAlpha = big ? 0.95 : 0.3;
+      cx.globalAlpha = big ? 0.95 : 0.85;
       if (mode === 'wave') {
         cx.lineWidth = big ? 3 : 2; cx.shadowBlur = big ? 12 : 6; cx.shadowColor = mpCol(0.7);
         const g = cx.createLinearGradient(0, 0, W, 0); for (let i = 0; i <= 4; i++) g.addColorStop(i / 4, mpCol(i / 4));
@@ -3798,9 +3798,13 @@
         let v = 0; for (let k = lo; k < hi; k++) v = Math.max(v, MP.freq[k] || 0);
         v = Math.pow(v / 255, 1.4);
         const x = i * (bw + gap) + gap / 2, col = mpCol(i / bars);
-        if (mode === 'mirror') {
+        if (mode === 'mirror' && big) {
           const h = v * H * 0.48;
           cx.fillStyle = col; cx.fillRect(x, H / 2 - h, bw, h * 2 || 1);
+        } else if (mode === 'mirror') {
+          // on the bar's top edge: the low end in the middle, mirrored out to both sides
+          const h = Math.max(1, v * H * 0.95), half = W / 2, w2 = half / bars - gap, o = i * (w2 + gap);
+          cx.fillStyle = col; cx.fillRect(half + o, H - h, w2, h); cx.fillRect(half - o - w2, H - h, w2, h);
         } else {
           const h = Math.max(1, v * H * 0.95);
           const g = cx.createLinearGradient(0, H, 0, H - h); g.addColorStop(0, mpCol(0, 1)); g.addColorStop(1, col);
@@ -7727,8 +7731,8 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 #smkv-abar button{background:transparent;border:none;color:#c9cfd8;font-size:16px}
 #smkv-abar button.big{background:#fff;color:#000;border-radius:50%;width:34px;height:34px;padding:0;font-size:13px}
 #smkv-arep{opacity:.45}#smkv-arep.on{opacity:1}
-#smkv-abar>.smkv-viz{position:absolute;left:0;right:0;top:0;bottom:0;width:100%;height:100%;z-index:-1;pointer-events:none}
-#smkv-np-viz{display:block;width:100%;height:90px;margin-top:14px}
+#smkv-abar>.smkv-viz{position:absolute;left:0;right:0;bottom:100%;width:100%;height:42px;pointer-events:none}
+#smkv-np-viz{display:block;width:100%;height:90px;margin:14px 0 -12px}
 .smkv-seekfx{position:relative;flex:1;display:block;min-width:0}
 .smkv-seekfx>canvas{position:absolute;left:0;right:0;top:-16px;height:calc(100% + 32px);width:100%;pointer-events:none;display:none}
 .smkv-seekfx>input{position:relative;z-index:1;display:block}
