@@ -6136,6 +6136,217 @@
       catch (_) { lsSet('partyId', null); }
     }
 
+    // ------------------------------------------------------------ seasonal decorations (decor.go)
+    // One see-through canvas over the page (clicks go through), ~30 frames a second, a few dozen
+    // sprites drawn once. It stops while a film or episode plays, in a hidden tab, after 3 idle
+    // minutes, with "reduce motion" (the logo stays dressed) and when the viewer hides it.
+    const DECOR_THEMES = {
+      newyear: { badge: '🎆', hello: 'Happy New Year!', kind: 'fireworks', logo: 'linear-gradient(90deg,#ffd76a,#fff3c4,#ffb347)' },
+      cny: { badge: '🧧', hello: 'Happy Chinese New Year!', kind: 'rise', em: ['🏮', '🏮', '🧧'], logo: 'linear-gradient(90deg,#ff4d4d,#ffd24d)' },
+      valentine: { badge: '💝', hello: 'Happy Valentine’s Day!', kind: 'rise', em: ['❤️', '💕', '💖', '🌹'], logo: 'linear-gradient(90deg,#ff7eb3,#ff4d6d)' },
+      songkran: { badge: '💦', hello: 'สุขสันต์วันสงกรานต์!', kind: 'rain', em: ['💧'], logo: 'linear-gradient(90deg,#5ee7ff,#3b8bff)' },
+      halloween: { badge: '🎃', hello: 'Happy Halloween!', kind: 'fly', em: ['👻', '🦇', '🦇', '🦇'], logo: 'linear-gradient(90deg,#ff9a1f,#b45cff)' },
+      loykrathong: { badge: '🪷', hello: 'สุขสันต์วันลอยกระทง!', kind: 'rise', em: ['🏮'], glow: '#ffb84d', logo: 'linear-gradient(90deg,#ffd27a,#ff9f43)' },
+      xmas: { badge: '🎄', hello: 'Merry Christmas!', kind: 'snow', logo: 'linear-gradient(90deg,#ff5e5e,#ffffff,#3ddc84)' },
+    };
+    const DECOR = { id: '', t: null, cv: null, cx: null, raf: 0, last: 0, parts: [], spr: {}, w: 0, h: 0, dpr: 1, mul: 1, idle: 0, boom: 0 };
+
+    // decorToday: the theme for today (the viewer's date), or ?decor=<id> (the /admin preview).
+    function decorToday(d) {
+      const q = new URLSearchParams(location.search).get('decor');
+      if (q && DECOR_THEMES[q]) return q;
+      if (!d || !d.themes) return '';
+      const now = new Date(), p = (n) => String(n).padStart(2, '0');
+      const md = p(now.getMonth() + 1) + '-' + p(now.getDate()), ymd = now.getFullYear() + '-' + md;
+      const inside = (t) => t.from.length === 10 ? ymd >= t.from && ymd <= t.to
+        : t.from <= t.to ? md >= t.from && md <= t.to : md >= t.from || md <= t.to; // 12-31 → 01-02 goes over New Year
+      const hit = d.themes.filter((t) => DECOR_THEMES[t.id] && inside(t));
+      hit.sort((a, b) => b.from.length - a.from.length); // this year's dates win over every year's
+      return hit.length ? hit[0].id : '';
+    }
+
+    function decorStart(d) {
+      const id = decorToday(d);
+      document.getElementById('smkv-decor-badge')?.remove();
+      const logo = $('#smkv-side header b');
+      if (logo) logo.style.backgroundImage = '';
+      document.body.classList.toggle('smkv-decor', !!id);
+      DECOR.id = id; DECOR.t = DECOR_THEMES[id] || null;
+      if (!id) { decorStop(); return; }
+      const amount = new URLSearchParams(location.search).get('decoramount') || (d && d.amount) || 'normal';
+      DECOR.mul = { light: 0.5, normal: 1, lots: 1.8 }[amount] || 1;
+      // the logo, dressed for the day; a click on the badge hides / shows the animation
+      if (logo) {
+        logo.style.backgroundImage = DECOR.t.logo;
+        const b = document.createElement('button');
+        b.id = 'smkv-decor-badge'; b.type = 'button'; b.textContent = DECOR.t.badge;
+        const tip = () => b.title = `${DECOR.t.hello} — click to ${lsGet('decorHide', false) ? 'show' : 'hide'} the decorations`;
+        tip();
+        b.onclick = () => { lsSet('decorHide', !lsGet('decorHide', false)); tip(); decorWake(); };
+        // the badge sits on the logo's corner (like a hat), taking no room from the header
+        let wrap = logo.parentElement;
+        if (!wrap.classList.contains('smkv-logo-wrap')) { wrap = document.createElement('span'); wrap.className = 'smkv-logo-wrap'; logo.before(wrap); wrap.appendChild(logo); }
+        wrap.appendChild(b);
+      }
+      const seen = DECOR.id + new Date().getFullYear();
+      if (lsGet('decorHello', '') !== seen) { lsSet('decorHello', seen); setTimeout(() => toast(DECOR.t.badge + ' ' + DECOR.t.hello), 1200); }
+      if (!DECOR.cv) {
+        const cv = document.createElement('canvas');
+        cv.id = 'smkv-decor';
+        document.body.appendChild(cv);
+        DECOR.cv = cv; DECOR.cx = cv.getContext('2d');
+        addEventListener('resize', () => { if (DECOR.raf) decorSize(); }, { passive: true });
+        document.addEventListener('visibilitychange', decorWake);
+        for (const ev of ['pointermove', 'keydown', 'wheel', 'touchstart']) addEventListener(ev, () => { DECOR.idle = performance.now(); if (!DECOR.raf) decorWake(); }, { passive: true });
+        const w = $('#smkv-watch');
+        if (w) new MutationObserver(decorWake).observe(w, { attributes: true, attributeFilter: ['class'] });
+        try { matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', decorWake); } catch { /* old browser */ }
+      }
+      DECOR.parts = []; DECOR.filled = false; DECOR.boom = 0; DECOR.idle = performance.now();
+      decorWake();
+    }
+
+    // decorCanRun: everything that stops the animation (none of it costs anything while stopped).
+    const decorCanRun = () => !!DECOR.t && !document.hidden && !lsGet('decorHide', false)
+      && !$('#smkv-watch')?.classList.contains('show')
+      && performance.now() - DECOR.idle < 180000
+      && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function decorWake() {
+      if (!decorCanRun()) { decorStop(); return; }
+      if (DECOR.raf) return;
+      DECOR.cv.style.display = 'block';
+      decorSize();
+      DECOR.last = 0;
+      DECOR.raf = requestAnimationFrame(decorFrame);
+    }
+
+    function decorStop() {
+      if (DECOR.raf) cancelAnimationFrame(DECOR.raf);
+      DECOR.raf = 0;
+      if (DECOR.cv) { DECOR.cv.style.display = 'none'; DECOR.cx.clearRect(0, 0, DECOR.cv.width, DECOR.cv.height); }
+    }
+
+    function decorSize() {
+      DECOR.dpr = Math.min(devicePixelRatio || 1, 1.5);
+      DECOR.w = innerWidth; DECOR.h = innerHeight;
+      DECOR.cv.width = Math.round(DECOR.w * DECOR.dpr); DECOR.cv.height = Math.round(DECOR.h * DECOR.dpr);
+      DECOR.cx.setTransform(DECOR.dpr, 0, 0, DECOR.dpr, 0, 0);
+    }
+
+    // decorSprite: an emoji drawn once onto its own little canvas.
+    function decorSprite(e, glow) {
+      const k = e + (glow || '');
+      if (DECOR.spr[k]) return DECOR.spr[k];
+      const s = 64, c = document.createElement('canvas');
+      c.width = c.height = s;
+      const g = c.getContext('2d');
+      g.font = `${s * 0.7}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      if (glow) { g.shadowColor = glow; g.shadowBlur = 14; }
+      g.fillText(e, s / 2, s / 2 + 2);
+      return (DECOR.spr[k] = c);
+    }
+
+    // how many at a time: by screen size, times the admin's amount
+    const decorCount = (base) => Math.max(3, Math.round(base * DECOR.mul * Math.min(1.4, (DECOR.w * DECOR.h) / (1600 * 900))));
+    const rnd = (a, b) => a + Math.random() * (b - a);
+
+    function decorNew(kind, fresh) {
+      const W = DECOR.w, H = DECOR.h, em = DECOR.t.em || [];
+      const e = em[Math.floor(Math.random() * em.length)];
+      switch (kind) {
+        case 'snow': {
+          const flake = Math.random() < 0.12;
+          return { x: rnd(0, W), y: fresh ? rnd(-H, 0) : rnd(0, H), r: flake ? rnd(14, 22) : rnd(1.2, 3.4), vy: rnd(18, 55), ph: rnd(0, 6.3), sw: rnd(0.4, 1.2), a: rnd(0.5, 0.95), img: flake ? decorSprite('❄️') : null };
+        }
+        case 'rain':
+          return { x: rnd(-40, W), y: fresh ? rnd(-H, -20) : rnd(0, H), r: rnd(12, 20), vy: rnd(220, 360), vx: rnd(30, 60), a: rnd(0.55, 0.9), img: decorSprite(e) };
+        case 'rise':
+          return { x: rnd(0, W), y: fresh ? H + rnd(10, H * 0.6) : rnd(0, H), r: rnd(18, 32), vy: -rnd(14, 34), ph: rnd(0, 6.3), sw: rnd(0.3, 0.8), a: rnd(0.6, 0.95), img: decorSprite(e, DECOR.t.glow) };
+        case 'fly': {
+          const bat = e === '🦇', dir = Math.random() < 0.5 ? 1 : -1;
+          return { x: fresh ? (dir > 0 ? -60 : W + 60) : rnd(0, W), y: rnd(H * 0.08, H * 0.85), r: bat ? rnd(16, 24) : rnd(26, 40), vx: dir * (bat ? rnd(70, 130) : rnd(22, 45)), ph: rnd(0, 6.3), bat, dir, a: bat ? 0.85 : 0.7, img: decorSprite(e) };
+        }
+      }
+    }
+
+    function decorFrame(now) {
+      DECOR.raf = requestAnimationFrame(decorFrame);
+      if (DECOR.last && now - DECOR.last < 32) return; // ~30 frames a second is plenty
+      const dt = DECOR.last ? Math.min(0.1, (now - DECOR.last) / 1000) : 0.016;
+      DECOR.last = now;
+      if (now - DECOR.idle > 180000) { decorStop(); return; } // nobody's here: stop until they are
+      const cx = DECOR.cx, W = DECOR.w, H = DECOR.h, t = DECOR.t, P = DECOR.parts;
+      if (t.kind === 'fireworks') return decorFireworks(cx, W, H, dt, now);
+      cx.clearRect(0, 0, W, H);
+      const want = decorCount({ snow: 70, rain: 40, rise: 14, fly: 7 }[t.kind]);
+      while (P.length < want) P.push(decorNew(t.kind, DECOR.filled)); // the first ones spread over the screen
+      DECOR.filled = true;
+      if (P.length > want) P.length = want;
+      for (let i = 0; i < P.length; i++) {
+        const p = P[i];
+        p.ph = (p.ph || 0) + dt;
+        if (t.kind === 'fly') { p.x += p.vx * dt; p.y += Math.sin(p.ph * (p.bat ? 6 : 1.4)) * (p.bat ? 30 : 14) * dt; }
+        else { p.y += p.vy * dt; p.x += (p.vx || 0) * dt + (p.sw ? Math.sin(p.ph * p.sw) * 12 * dt : 0); }
+        const gone = t.kind === 'fly' ? (p.dir > 0 ? p.x > W + 80 : p.x < -80) : t.kind === 'rise' ? p.y < -p.r * 2 : p.y > H + p.r * 2;
+        if (gone) { P[i] = decorNew(t.kind, true); continue; }
+        let a = p.a;
+        if (t.kind === 'rise') a *= Math.min(1, p.y / (H * 0.25)); // lanterns fade away near the top
+        cx.globalAlpha = Math.max(0, a);
+        if (p.img) {
+          const s = p.r * 2;
+          if (p.bat || (t.kind === 'fly' && p.dir < 0)) {
+            // bats flap (squash), and everything faces the way it flies
+            cx.save(); cx.translate(p.x, p.y); cx.scale(p.dir < 0 ? -1 : 1, p.bat ? 0.55 + 0.45 * Math.abs(Math.sin(p.ph * 12)) : 1);
+            cx.drawImage(p.img, -p.r, -p.r, s, s); cx.restore();
+          } else cx.drawImage(p.img, p.x - p.r, p.y - p.r, s, s);
+        } else {
+          cx.fillStyle = '#fff';
+          cx.beginPath(); cx.arc(p.x, p.y, p.r, 0, 6.2832); cx.fill();
+        }
+      }
+      cx.globalAlpha = 1;
+    }
+
+    // fireworks: a rocket goes up and bursts into sparks that fall and fade (with short trails)
+    function decorFireworks(cx, W, H, dt, now) {
+      cx.globalCompositeOperation = 'destination-out';
+      cx.fillStyle = 'rgba(0,0,0,0.2)';
+      cx.fillRect(0, 0, W, H);
+      cx.globalCompositeOperation = 'lighter';
+      const P = DECOR.parts;
+      if (now > DECOR.boom) {
+        DECOR.boom = now + rnd(700, 1700) / DECOR.mul;
+        P.push({ rocket: true, x: rnd(W * 0.1, W * 0.9), y: H + 5, vx: rnd(-25, 25), vy: -rnd(H * 0.75, H * 1.05), top: rnd(H * 0.12, H * 0.45), hue: Math.floor(rnd(0, 360)) });
+      }
+      for (let i = P.length - 1; i >= 0; i--) {
+        const p = P[i];
+        p.x += p.vx * dt; p.y += p.vy * dt;
+        if (p.rocket) {
+          p.vy += H * 0.35 * dt;
+          if (p.y <= p.top || p.vy >= -30) {
+            P.splice(i, 1);
+            const n = Math.round(rnd(50, 80) * Math.min(1.3, DECOR.mul)), sp = rnd(130, 230), two = Math.random() < 0.35;
+            for (let k = 0; k < n; k++) {
+              const ang = (k / n) * 6.2832 + rnd(-0.05, 0.05), v = sp * rnd(0.6, 1);
+              P.push({ x: p.x, y: p.y, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v, life: rnd(1.3, 2.1), age: 0, hue: two && k % 2 ? (p.hue + 150) % 360 : p.hue });
+            }
+            continue;
+          }
+          cx.fillStyle = `hsla(${p.hue},100%,80%,1)`;
+          cx.fillRect(p.x - 2, p.y - 2, 4, 4);
+          continue;
+        }
+        p.age += dt; p.vy += 70 * dt; p.vx *= 0.985; p.vy *= 0.985;
+        if (p.age >= p.life) { P.splice(i, 1); continue; }
+        const f = 1 - p.age / p.life;
+        cx.fillStyle = `hsla(${p.hue},100%,${62 + 25 * f}%,${Math.min(1, f * 1.4)})`;
+        cx.fillRect(p.x - 1.6, p.y - 1.6, 3.2, 3.2);
+      }
+      cx.globalCompositeOperation = 'source-over';
+    }
+
     // ------------------------------------------------------------ start
     document.body.classList.toggle('smkv-raw-on', !!lsGet('rawNames', false));
     (async () => {
@@ -6159,6 +6370,7 @@
         ver.title = `Delos ${v} · signed in as ${BR.me.user}`;
         drawSecBar();
         drawWhoami();
+        decorStart(BR.me.decor);
       } catch { /* old server */ }
       await loadLibs();
       route();
@@ -6310,6 +6522,12 @@ body.smkv-audio-on #smkv-app{height:calc(100vh - 76px)}
 #smkv-side{display:flex;flex-direction:column;border-right:1px solid #1f242d;background:#11141a;min-height:0}
 #smkv-side header{display:flex;align-items:center;gap:5px;padding:12px 10px 10px 14px}
 #smkv-side header b{color:#fff;font-size:16px;letter-spacing:.3px}
+#smkv-side header b[style*="gradient"]{-webkit-background-clip:text;background-clip:text;color:transparent}
+.smkv-logo-wrap{position:relative;display:inline-flex;flex:none;margin-right:9px}
+#smkv-app #smkv-decor-badge{position:absolute;right:-14px;top:-10px;background:none;border:0;border-radius:0;padding:0;font-size:14px;line-height:1;cursor:pointer;animation:smkv-decor-pop 1.2s ease-out 1;filter:drop-shadow(0 0 4px rgba(255,255,255,.25))}
+#smkv-app #smkv-decor-badge:hover{background:none;transform:scale(1.2)}
+@keyframes smkv-decor-pop{0%{transform:scale(.2) rotate(-30deg)}60%{transform:scale(1.35) rotate(10deg)}100%{transform:none}}
+#smkv-decor{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:28;display:none}
 .smkv-sp{flex:1}
 button{font:inherit}
 #smkv-app button,#smkv-login button,#smkv-watch button,#smkv-abar button,#smkv-detail button{background:#1c212a;color:#c9cfd8;border:1px solid #2a313c;border-radius:6px;padding:5px 9px;cursor:pointer;font:inherit}
@@ -6990,6 +7208,9 @@ body.smkv-guest #smkv-mtabs a[data-t=watchlist],body.smkv-guest #smkv-mtabs a[da
 @media (min-width:821px){
   body.smkv-side-mini #smkv-app{grid-template-columns:62px 1fr}
   body.smkv-side-mini #smkv-side header{flex-direction:column;padding:10px 0 6px;gap:6px!important}
+  body.smkv-side-mini .smkv-logo-wrap{margin:0}
+  body.smkv-side-mini .smkv-logo-wrap>b{display:none}
+  body.smkv-side-mini #smkv-app #smkv-decor-badge{position:static;font-size:18px}
   body.smkv-side-mini #smkv-side header>b,body.smkv-side-mini #smkv-side header>small,body.smkv-side-mini #smkv-side header>.smkv-sp{display:none}
   body.smkv-side-mini #smkv-sidefoot{padding:6px 7px 8px}
   body.smkv-side-mini #smkv-sidefoot #smkv-fold{justify-content:center;padding:8px 0}

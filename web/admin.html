@@ -418,6 +418,21 @@
   </section>
 
   <section data-tab="settings">
+    <h2>Seasonal decorations</h2>
+    <form id="decor-form" style="font-size:13px">
+      <div class="add" style="border-top:none;flex-wrap:wrap;gap:10px 18px">
+        <label title="On the web app only — snow, fireworks, ghosts… over the pages, and the logo dressed for the day. Never over a playing film or episode; each viewer can hide it by clicking the badge next to the logo. The phone, TV and desktop apps don't show it."><input type="checkbox" name="on"> Decorate the web app on these days</label>
+        <label class="dim">How many <select name="amount"><option value="light">A few</option><option value="normal">Normal</option><option value="lots">Lots</option></select></label>
+        <span class="dim" id="decor-today"></span>
+        <span class="sp" style="flex:1"></span>
+        <button class="primary">Save</button>
+      </div>
+      <table style="margin-top:4px"><thead><tr><th></th><th>Decoration</th><th title="12-20 = every year · 2027-02-17 = that year only">From</th><th>To</th><th></th></tr></thead><tbody id="decor-rows"></tbody></table>
+      <div class="dim" style="margin-top:6px">Dates like <code>12-20</code> come back every year; with a year (<code>2027-02-05</code>) they're for that year only — for days that move, like Chinese New Year and Loy Krathong. Days are the viewer's own. It runs in each viewer's browser: nothing extra on this server.</div>
+    </form>
+  </section>
+
+  <section data-tab="settings">
     <h2>Chat files</h2>
     <form class="add" id="chatf-form" style="border-top:none;font-size:13px;flex-wrap:wrap">
       <label class="dim" title="0 turns attachments off">Largest file <input type="number" name="mb" min="0" max="4096" style="width:76px"> MB</label>
@@ -1197,6 +1212,7 @@
       }
     }
     if (st.minClient) { MINC = st.minClient; drawMinClient(true); }
+    if (st.decor) { DECO = st.decor; drawDecor(); }
     if (!rankLoaded) { rankLoaded = true; loadRank(); loadLp(); loadSnaps(); loadCrashes(); }
     if (st.chat) {
       const cf = $('#chatf-form');
@@ -1809,6 +1825,42 @@
   $('#log-dlall').onclick = () => { location.href = BASE + 'api/admin/logs/download?all=1'; };
   $('#log-keep').onchange = async (e) => {
     try { await api('admin/settings', { method: 'POST', body: { logKeepDays: +e.target.value } }); toast(`Log files kept ${e.target.value} days`); } catch (x) { toast(x.message); }
+  };
+
+  // seasonal decorations on the web app (decor.go; drawn by web/app.js)
+  let DECO = null;
+  function drawDecor() {
+    const f = $('#decor-form'), d = DECO;
+    if (!d || f.contains(document.activeElement)) return;
+    f.on.checked = d.on; f.amount.value = d.amount || 'normal';
+    $('#decor-rows').innerHTML = d.themes.map((t) => `<tr data-id="${esc(t.id)}">
+      <td><input type="checkbox" class="on" ${t.on ? 'checked' : ''}></td>
+      <td>${esc(t.name)}</td>
+      <td><input class="from" value="${esc(t.from)}" placeholder="${esc(t.usualFrom || 'MM-DD')}" style="width:104px"></td>
+      <td><input class="to" value="${esc(t.to)}" placeholder="${esc(t.usualTo || 'MM-DD')}" style="width:104px"></td>
+      <td><a href="./?decor=${encodeURIComponent(t.id)}" class="prev" target="_blank" title="Open the web app with this decoration, whatever the date">Preview</a></td></tr>`).join('');
+    decorToday();
+  }
+  function decorToday() {
+    const f = $('#decor-form'), now = new Date(), p = (n) => String(n).padStart(2, '0');
+    const md = p(now.getMonth() + 1) + '-' + p(now.getDate()), ymd = now.getFullYear() + '-' + md;
+    const on = [...$('#decor-rows').rows].filter((r) => r.querySelector('.on').checked).map((r) => ({ name: r.cells[1].textContent, from: r.querySelector('.from').value.trim(), to: r.querySelector('.to').value.trim() }))
+      .filter((t) => t.from && t.to && (t.from.length === 10 ? ymd >= t.from && ymd <= t.to : t.from <= t.to ? md >= t.from && md <= t.to : md >= t.from || md <= t.to));
+    $('#decor-today').textContent = !f.on.checked ? '' : on.length ? `Today: ${on[0].name.split(' — ')[0]}` : 'Nothing today';
+  }
+  $('#decor-form').addEventListener('input', decorToday);
+  $('#decor-form').addEventListener('click', (e) => {
+    const a = e.target.closest('a.prev');
+    if (a) a.href = a.href.split('&')[0] + '&decoramount=' + $('#decor-form').amount.value;
+  });
+  $('#decor-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const decor = [...$('#decor-rows').rows].map((r) => ({ id: r.dataset.id, on: r.querySelector('.on').checked, from: r.querySelector('.from').value.trim(), to: r.querySelector('.to').value.trim() }));
+    try {
+      const st = await api('admin/settings', { method: 'POST', body: { decorOn: f.on.checked, decorAmount: f.amount.value, decor } });
+      document.activeElement.blur(); renderMeta(st); toast('Saved — open web pages pick it up when they reload');
+    } catch (x) { toast(x.message); }
   };
 
   // the oldest app allowed (minclient.go): which apps used lately it would turn away

@@ -299,6 +299,10 @@ type ServerSettings struct {
 	TVConvertOff bool `json:"tvConvertOff,omitempty"`
 	// Apps older than MinClient may not use this server (minclient.go) — while MinClientOn.
 	MinClientOn bool   `json:"minClientOn,omitempty"`
+	// Seasonal decorations on the web app (decor.go).
+	DecorOn     bool         `json:"decorOn,omitempty"`
+	Decor       []Decoration `json:"decor,omitempty"`
+	DecorAmount string       `json:"decorAmount,omitempty"` // light / normal / lots
 	// Days of server log files kept in <data>/logs (logs.go); 0 = 14.
 	LogKeepDays int `json:"logKeepDays,omitempty"`
 	MinClient   string `json:"minClient,omitempty"`
@@ -444,6 +448,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		TVConvert        *bool                    `json:"tvConvert"`
 		MinClientOn      *bool                    `json:"minClientOn"`
 		LogKeepDays      *int                     `json:"logKeepDays"`
+		DecorOn          *bool                    `json:"decorOn"`
+		Decor            *[]Decoration            `json:"decor"`
+		DecorAmount      *string                  `json:"decorAmount"`
 		MinClient        *string                  `json:"minClient"`
 		DiscordAppID     *string                  `json:"discordAppId"`
 		DiscordButtons   *[]string                `json:"discordButtons"`
@@ -558,6 +565,20 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.TVConvert != nil {
 		cur.TVConvertOff = !*b.TVConvert
+	}
+	if b.Decor != nil {
+		list, err := checkDecor(*b.Decor)
+		if err != nil {
+			httpErr(w, 400, err.Error())
+			return
+		}
+		cur.Decor = list
+	}
+	if b.DecorOn != nil {
+		cur.DecorOn = *b.DecorOn
+	}
+	if b.DecorAmount != nil {
+		cur.DecorAmount = decorAmount(*b.DecorAmount)
 	}
 	if b.LogKeepDays != nil {
 		if *b.LogKeepDays < 1 || *b.LogKeepDays > 3650 {
@@ -781,7 +802,7 @@ func (s *Server) adminSettings() map[string]any {
 		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff,
 			"tvCast": !cur.TVCastOff, "tvConvert": !cur.TVConvertOff},
 		"chat":     map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
-		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(), "minClient": s.minClientStatus(),
+		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(), "minClient": s.minClientStatus(), "decor": s.decorAdmin(),
 		"webhooks": s.webhookSettings()}
 }
 
