@@ -44,6 +44,10 @@ class OfflineItem {
   // local watch state
   double pos = 0, duration = 0;
   int watched = 0, added = 0;
+  // ⏭ an episode's intro and end credits, as the server knew them when it was saved (0 = none)
+  double introStart = 0, introEnd = 0, creditsStart = 0;
+  // a song's lyrics, kept for playing it with no server (LRC, or plain text)
+  String lyricsSynced = '', lyricsPlain = '';
 
   bool get isServer => source == 'server';
   bool get ready => status == 'done' && file.isNotEmpty;
@@ -61,6 +65,9 @@ class OfflineItem {
         'progress': progress, 'taskId': taskId, 'error': error, 'folderId': folderId,
         'pos': pos, 'duration': duration, 'watched': watched, 'added': added,
         'artist': artist, 'album': album, 'albumArtist': albumArtist, 'track': track, 'disc': disc,
+        if (creditsStart > 0 || introEnd > 0) ...{'introStart': introStart, 'introEnd': introEnd, 'creditsStart': creditsStart},
+        if (lyricsSynced.isNotEmpty) 'lyricsSynced': lyricsSynced,
+        if (lyricsPlain.isNotEmpty) 'lyricsPlain': lyricsPlain,
       };
 
   bool get isMusic => kind == 'music';
@@ -110,7 +117,12 @@ class OfflineItem {
       ..album = s('album')
       ..albumArtist = s('albumArtist')
       ..track = i('track')
-      ..disc = i('disc');
+      ..disc = i('disc')
+      ..introStart = d('introStart')
+      ..introEnd = d('introEnd')
+      ..creditsStart = d('creditsStart')
+      ..lyricsSynced = s('lyricsSynced')
+      ..lyricsPlain = s('lyricsPlain');
   }
 }
 
@@ -357,6 +369,11 @@ class OfflineStore extends ChangeNotifier {
       ..albumArtist = '${info['albumArtist'] ?? ''}'
       ..track = (info['track'] as num? ?? 0).toInt()
       ..disc = (info['disc'] as num? ?? 0).toInt()
+      ..introStart = (info['introStart'] as num? ?? 0).toDouble()
+      ..introEnd = (info['introEnd'] as num? ?? 0).toDouble()
+      ..creditsStart = (info['creditsStart'] as num? ?? 0).toDouble()
+      ..lyricsSynced = '${info['lyricsSynced'] ?? ''}'
+      ..lyricsPlain = '${info['lyricsPlain'] ?? ''}'
       ..scraped = true;
     items[id] = it;
     changed();
@@ -366,12 +383,40 @@ class OfflineStore extends ChangeNotifier {
       it.error = "couldn't start the download";
       changed();
     }
+    // a song's lyrics, for when we're offline
+    if (it.isMusic && it.lyricsSynced.isEmpty && it.lyricsPlain.isEmpty) unawaited(keepLyrics(api, it));
     // artwork for when we're offline
     final headers = api.authHeaders;
     it.poster = await _cacheImage('${info['poster'] ?? ''}', headers);
     it.backdrop = await _cacheImage('${info['backdrop'] ?? ''}', headers);
     it.still = await _cacheImage('${info['still'] ?? ''}', headers);
     changed();
+  }
+
+  /// Keep a saved song's lyrics with it (the server's: .lrc, tags, LRCLIB), for playing it with
+  /// no server. Songs saved before this get theirs the first time they play while online.
+  Future<void> keepLyrics(Api api, OfflineItem it) async {
+    try {
+      final d = await api.lyrics(it.serverPath);
+      it.lyricsSynced = '${d['synced'] ?? ''}';
+      it.lyricsPlain = '${d['plain'] ?? ''}';
+      if (it.lyricsSynced.isNotEmpty || it.lyricsPlain.isNotEmpty) changed();
+    } catch (_) {}
+  }
+
+  /// The saved item for a file on this device.
+  OfflineItem? byFile(String file) => items.values.where((i) => i.file == file).firstOrNull;
+
+  /// The next episode of [it]'s series saved on this device (same series, later season /
+  /// episode), or null.
+  OfflineItem? nextEpisode(OfflineItem it) {
+    if (it.kind != 'episode' || it.show.isEmpty) return null;
+    int key(OfflineItem x) => x.season * 10000 + x.episode;
+    final later = items.values
+        .where((x) => x.ready && x.kind == 'episode' && x.show == it.show && x.server == it.server && key(x) > key(it))
+        .toList()
+      ..sort((a, b) => key(a).compareTo(key(b)));
+    return later.firstOrNull;
   }
 
   /// Save songs (an album, a playlist…) to this device.

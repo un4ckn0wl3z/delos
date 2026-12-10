@@ -13,6 +13,7 @@ import '../enhance.dart';
 import '../fullscreen.dart';
 import '../mkv.dart';
 import '../pgs_view.dart';
+import '../player_stats.dart';
 import '../settings.dart';
 import '../social.dart';
 import '../text_subs.dart';
@@ -44,7 +45,66 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
   late final Player _player = Player(configuration: PlayerConfiguration(title: widget.item.label));
   late final VideoController _video = VideoController(_player);
   late final Enhancer _enhance = Enhancer(_player, widget.settings);
+  late final PlayerStats _stats = PlayerStats(_player);
   final _subs = <StreamSubscription>[];
+
+  /// Stats on / off (i, ⚙ → Stats); remembered, as in the streaming player.
+  void _setStats(bool on) {
+    widget.settings?.playerStats = on;
+    on ? _stats.start() : _stats.stop();
+    if (mounted) setState(() {});
+  }
+
+  // ---- ⏭ skip intro / next episode (the series' next episode saved on this device)
+  late final OfflineItem? _next = OfflineStore.instance.nextEpisode(it);
+  String get _nextLabel {
+    final n = _next;
+    return n == null ? '' : 'S${n.season}E${n.episode}${n.episodeTitle.isNotEmpty ? ' · ${n.episodeTitle}' : ''}';
+  }
+  String _skip = ''; // '' | 'intro' | 'next'
+  bool _autoSkipped = false;
+  bool _upNextShown = false;
+
+  void _skipTick() {
+    final t = _position;
+    var what = '';
+    if (!_locked && _duration > 0) {
+      if (it.introEnd > it.introStart && t >= it.introStart && t < it.introEnd - 2) {
+        what = 'intro';
+      } else if (_next != null && it.creditsStart > 0 && t >= it.creditsStart && t < _duration - 1) {
+        what = 'next';
+      }
+    }
+    if (what == 'intro' && !_autoSkipped && (widget.settings?.autoSkipIntro ?? false)) {
+      _autoSkipped = true;
+      final back = t;
+      _seekTo(it.introEnd);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 6),
+        content: const Text('⏭ Skipped the intro'),
+        action: SnackBarAction(label: 'Watch it', onPressed: () => _seekTo(back)),
+      ));
+      what = '';
+    }
+    _skip = what;
+  }
+
+  void _playNext() {
+    final n = _next;
+    if (n == null || !mounted) return;
+    // as the streaming player does: close this one, open the next
+    final nav = Navigator.of(context);
+    nav.pop();
+    nav.push(MaterialPageRoute(builder: (_) => LocalPlayerScreen(item: n, api: widget.api, settings: widget.settings)));
+  }
+
+  void _skipPressed() {
+    if (_skip == 'intro') {
+      _seekTo(it.introEnd);
+    } else if (_skip == 'next') {
+      _playNext();
+    }
+  }
   OfflineItem get it => widget.item;
 
   final bool _desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
@@ -137,7 +197,18 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
     _subs.addAll([
       rememberVolume(_player, widget.settings, music: false),
       _player.stream.position.listen((_) {
-        if (mounted && _drag == null) setState(() {});
+        if (!mounted) return;
+        _skipTick();
+        if (_drag == null) setState(() {});
+      }),
+      _player.stream.completed.listen((done) {
+        if (!done || !mounted || _next == null || _upNextShown) return;
+        _upNextShown = true;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          duration: const Duration(seconds: 20),
+          content: Text('Up next: $_nextLabel'),
+          action: SnackBarAction(label: 'Play next', onPressed: _playNext),
+        ));
       }),
       _player.stream.duration.listen((_) {
         if (mounted) setState(() {});
@@ -173,6 +244,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
       debugPrint('not read as Matroska (${it.file}): $e'); // MP4 and others: mpv does it all
     });
     _start();
+    if (widget.settings?.playerStats ?? false) _stats.start();
     _saveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _savePos());
   }
 
@@ -276,6 +348,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
     }
     if (NowWatching.activity?['title'] != null) NowWatching.set(null);
     _enhance.dispose();
+    _stats.dispose();
     _player.dispose();
     _focus.dispose();
     if (_fullscreen && !_wasFullscreen) AppFullscreen.instance.set(false);
@@ -350,6 +423,8 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
         _toast(_gain > 1 ? 'Volume boost ${boostLabel(_gain)}' : 'Volume boost off');
       },
       LogicalKeyboardKey.keyF: _toggleFullscreen,
+      LogicalKeyboardKey.keyI: () => _setStats(!_stats.on),
+      LogicalKeyboardKey.keyN: _playNext,
       LogicalKeyboardKey.keyZ: () => _setSubDelay(_subDelay - .1).then((_) => _toast('Subtitle delay ${_subDelay.toStringAsFixed(1)}s')),
       LogicalKeyboardKey.keyX: () => _setSubDelay(_subDelay + .1).then((_) => _toast('Subtitle delay ${_subDelay.toStringAsFixed(1)}s')),
       LogicalKeyboardKey.escape: () => _fullscreen ? _toggleFullscreen() : Navigator.maybePop(context),
@@ -594,6 +669,16 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
             const _SheetTitle('Enhance (experimental)'),
             ...enhanceTiles(context, _enhance, setSheet),
           ],
+          SwitchListTile(
+            secondary: const Icon(Icons.query_stats),
+            title: const Text('Stats'),
+            subtitle: const Text('The picture and its decoder, dropped frames, what is loaded ahead (i). Off: nothing is measured.'),
+            value: _stats.on,
+            onChanged: (v) {
+              _setStats(v);
+              setSheet(() {});
+            },
+          ),
         ]));
   }
 
@@ -686,6 +771,24 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
         onLongPress: _locked ? _pokeLock : null,
       ),
       if (buffering) const Center(child: CircularProgressIndicator(color: Colors.white)),
+      if (_stats.on)
+        Positioned(
+          left: 12,
+          top: 64, // under the top bar
+          right: 12,
+          child: SafeArea(
+            bottom: false,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: PlayerStatsBox(
+                stats: _stats,
+                mode: 'local · ${it.isServer ? 'downloaded' : 'my folder'}, decoded on this device',
+                source: '${(it.size / 1048576).toStringAsFixed(0)} MB${it.size > 0 && _duration > 0 ? ' · ${(it.size * 8 / _duration / 1e6).toStringAsFixed(1)} Mbps average' : ''}',
+                onClose: () => _setStats(false),
+              ),
+            ),
+          ),
+        ),
       if (_flash != null)
         Align(
           alignment: _flashLeft ? const Alignment(-.6, 0) : const Alignment(.6, 0),
@@ -763,6 +866,10 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
                       _showControls();
                     },
                   ),
+                  if (_next != null) ...[
+                    const SizedBox(width: 28),
+                    IconButton(iconSize: 40, tooltip: 'Next episode: $_nextLabel (N)', icon: const Icon(Icons.skip_next, color: Colors.white), onPressed: _playNext),
+                  ],
                 ]),
               ),
             ),
@@ -800,6 +907,25 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
           ]),
         ),
       ),
+      if (_skip.isNotEmpty)
+        Positioned(
+          right: 24,
+          bottom: 96,
+          child: SafeArea(
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                backgroundColor: const Color(0xC8141A22),
+                side: const BorderSide(color: Colors.white70),
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              icon: const Icon(Icons.skip_next),
+              label: Text(_skip == 'intro' ? 'Skip intro' : 'Next: ${_nextLabel.split(' · ').first}'),
+              onPressed: _skipPressed,
+            ),
+          ),
+        ),
       if (_locked)
         Align(
           alignment: const Alignment(-.85, 0),

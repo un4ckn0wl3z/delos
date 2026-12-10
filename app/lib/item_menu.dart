@@ -422,6 +422,9 @@ Map<String, dynamic> offlineInfo(LibData d, Item it) {
     'size': it.size,
     'pos': it.pos,
     'duration': it.duration,
+    'introStart': it.introStart,
+    'introEnd': it.introEnd,
+    'creditsStart': it.creditsStart,
   };
 }
 

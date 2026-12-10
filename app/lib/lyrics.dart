@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'audio.dart';
 import 'library.dart';
+import 'offline/store.dart';
 
 /// One timed line of an LRC file.
 class LrcLine {
@@ -62,6 +63,16 @@ Future<Lyrics> loadLyrics(AudioController audio, Item t, {bool refresh = false})
       final txt = await lrc.readAsString();
       final lines = parseLrc(txt);
       l = Lyrics(lines, lines.isEmpty ? txt : '', 'file');
+    } else {
+      // a song saved from a server: its lyrics were kept with it (or are fetched now, once)
+      final it = OfflineStore.instance.byFile(f);
+      if (it != null && it.isServer) {
+        if (it.lyricsSynced.isEmpty && it.lyricsPlain.isEmpty) {
+          final api = OfflineStore.instance.api;
+          if (api != null && api.settings.server == it.server) await OfflineStore.instance.keepLyrics(api, it);
+        }
+        l = Lyrics(it.lyricsSynced.isEmpty ? const [] : parseLrc(it.lyricsSynced), it.lyricsPlain, 'saved');
+      }
     }
   } else {
     try {
