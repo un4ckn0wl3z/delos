@@ -14,7 +14,9 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -153,9 +155,80 @@ type Discord struct {
 func NewDiscord(s *Server) *Discord {
 	d := &Discord{s: s, q: make(chan discordMsg, 200), client: &http.Client{Timeout: 15 * time.Second},
 		added: map[string]map[string]bool{}, music: map[string]map[string]bool{}, diskLow: map[string]bool{}}
+	d.loadPending()
 	go d.sendLoop()
 	go d.tickLoop()
 	return d
+}
+
+// New files waiting for their post are kept on disk too: a restart (an update) while it's
+// waiting for things to go quiet used to lose them, and the post never came.
+func (d *Discord) pendingFile() string { return filepath.Join(d.s.cfg.DataDir, "discord-pending.json") }
+
+type discordPending struct {
+	Added   map[string]map[string]bool `json:"added,omitempty"`
+	Music   map[string]map[string]bool `json:"music,omitempty"`
+	AddedAt int64                      `json:"addedAt,omitempty"`
+}
+
+func (d *Discord) loadPending() {
+	b, err := os.ReadFile(d.pendingFile())
+	if err != nil {
+		return
+	}
+	var p discordPending
+	if json.Unmarshal(b, &p) != nil {
+		return
+	}
+	d.mu.Lock()
+	for lib, m := range p.Added {
+		d.added[lib] = m
+	}
+	for lib, m := range p.Music {
+		d.music[lib] = m
+	}
+	if p.AddedAt > 0 {
+		d.addedAt = time.Unix(p.AddedAt, 0)
+	}
+	d.mu.Unlock()
+}
+
+// savePending: locked by the caller.
+func (d *Discord) savePending() {
+	if d.s.cfg.DataDir == "" {
+		return
+	}
+	f := d.pendingFile()
+	if len(d.added) == 0 && len(d.music) == 0 {
+		os.Remove(f)
+		return
+	}
+	b, _ := json.Marshal(discordPending{d.added, d.music, d.addedAt.Unix()})
+	if os.WriteFile(f+".tmp", b, 0o600) == nil {
+		os.Rename(f+".tmp", f)
+	}
+}
+
+// Pending: new files waiting to be posted, and when (if nothing else arrives) — for /admin.
+func (d *Discord) Pending() map[string]any {
+	if d == nil {
+		return nil
+	}
+	set := d.s.settings.Get()
+	wait := time.Duration(cmp.Or(set.DiscordAddedWait, 10)) * time.Minute
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n, m := 0, 0
+	for _, x := range d.added {
+		n += len(x)
+	}
+	for _, x := range d.music {
+		m += len(x)
+	}
+	if n+m == 0 {
+		return nil
+	}
+	return map[string]any{"films": n, "songs": m, "at": d.addedAt.Add(wait).Unix()}
 }
 
 func (d *Discord) sendLoop() {
@@ -343,7 +416,9 @@ func (d *Discord) Added(lib string, paths []string) {
 		m[lib][p] = true
 	}
 	d.addedAt = time.Now()
+	d.savePending()
 	d.mu.Unlock()
+	log.Printf("discord: %d new in %s — posted after %d quiet minutes", len(paths), l.Name, cmp.Or(set.DiscordAddedWait, 10))
 }
 
 func (d *Discord) tickLoop() {
@@ -357,6 +432,7 @@ func (d *Discord) tickLoop() {
 		if (len(d.added) > 0 || len(d.music) > 0) && time.Since(d.addedAt) >= wait {
 			batch, d.added = d.added, map[string]map[string]bool{}
 			songs, d.music = d.music, map[string]map[string]bool{}
+			d.savePending()
 		}
 		d.mu.Unlock()
 		if len(batch) > 0 {
@@ -632,7 +708,7 @@ func (s *Server) discordRoutes(mux *http.ServeMux) {
 		s.discord.mu.Lock()
 		last := s.discord.lastError
 		s.discord.mu.Unlock()
-		writeJSON(w, 200, map[string]any{"events": discordEvents, "lastError": last})
+		writeJSON(w, 200, map[string]any{"events": discordEvents, "lastError": last, "pending": s.discord.Pending()})
 	}))
 	// POST {url} or {name}: a test post now
 	mux.HandleFunc("POST /api/admin/discord/test", s.adminOnly(func(w http.ResponseWriter, r *http.Request) {

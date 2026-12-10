@@ -2190,7 +2190,7 @@
   async function drawWebhooks(w) {
     if (w) WH = w;
     if (!WH) return;
-    if (!WHEV) { try { WHEV = await api('admin/discord/events'); } catch (_) { return; } }
+    try { WHEV = await api('admin/discord/events'); } catch (_) { if (!WHEV) return; } // fresh: what's waiting to be posted
     let all = []; try { all = (await api('admin/libraries')).libraries || []; } catch (_) {}
     const libs = all.filter((l) => l.type !== 'music'), mlibs = all.filter((l) => l.type === 'music');
     const libBox = (id, list, picked) => `<span id="${id}">${list.map((l) => `<label style="margin-right:8px"><input type="checkbox" value="${esc(l.id)}"${(picked || []).includes(l.id) ? ' checked' : ''}> ${esc(l.name)}${l.owner ? ' <span class="dim">(' + esc(l.owner) + ')</span>' : ''}</label>`).join('')}</span>`;
@@ -2212,6 +2212,7 @@
           <label>post after <input type="number" id="wh-wait" min="1" max="1440" value="${WH.addedWait}" style="width:70px"> quiet minutes</label>
           <label>disk "almost full" under <input type="number" id="wh-disk" min="1" value="${WH.diskGB}" style="width:80px"> GB free</label>
           <button class="primary" id="wh-save">Save</button></div>
+        ${WHEV.pending ? `<div class="dim" style="font-size:12px;margin-top:6px">Waiting to post: ${[WHEV.pending.films ? WHEV.pending.films + ' new film / episode file' + (WHEV.pending.films > 1 ? 's' : '') : '', WHEV.pending.songs ? WHEV.pending.songs + ' new song' + (WHEV.pending.songs > 1 ? 's' : '') : ''].filter(Boolean).join(' and ')} — posted around ${new Date(WHEV.pending.at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, if nothing else arrives before then</div>` : ''}
         ${WHEV.lastError ? `<div class="dim" style="font-size:12px;margin-top:6px;color:var(--warn)">Last problem: ${esc(WHEV.lastError)}</div>` : ''}` : ''}`;
     const saveHooks = async (hs) => { try { const r = await api('admin/settings', { method: 'POST', body: { discordHooks: hs } }); drawWebhooks(r.webhooks); toast('Saved'); } catch (x) { toast(x.message); } };
     el.querySelector('#wh-add').onclick = () => {

@@ -271,3 +271,26 @@ func TestDiscordMusic(t *testing.T) {
 		t.Errorf("other artist: %v", v)
 	}
 }
+
+func TestDiscordPendingSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	ls, _, err := NewLibraryStore(dir, dir, map[string]bool{".mkv": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{cfg: Config{DataDir: dir}, settings: NewSettingsStore(dir), libs: ls}
+	set := s.settings.Get()
+	set.DiscordEvents = map[string]DiscordEvent{"added": {On: true, Hook: "x"}}
+	s.settings.Set(set)
+	d := &Discord{s: s, added: map[string]map[string]bool{}, music: map[string]map[string]bool{}}
+	d.Added("main", []string{"main/Mud.2012.mkv"})
+	// a restart: a new Discord finds it waiting
+	d2 := &Discord{s: s, added: map[string]map[string]bool{}, music: map[string]map[string]bool{}}
+	d2.loadPending()
+	if !d2.added["main"]["main/Mud.2012.mkv"] || d2.addedAt.IsZero() {
+		t.Fatalf("lost on restart: %v", d2.added)
+	}
+	if p := d2.Pending(); p == nil || p["films"] != 1 {
+		t.Fatalf("pending: %v", p)
+	}
+}
