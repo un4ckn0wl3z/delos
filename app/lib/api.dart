@@ -359,11 +359,15 @@ class Api {
 
   // ---------------------------------------------------------------- music playlists
   Future<List<Map>> playlists() async => List<Map>.from((await _req('GET', 'playlists') as Map)['playlists'] as List? ?? const []);
-  Future<Map> playlist(String id) async => await _req('GET', 'playlists/${Uri.encodeComponent(id)}') as Map;
+  /// A playlist: mine, or someone's public one ({owner, plays}; [play] counts a play of it).
+  Future<Map> playlist(String id, {bool play = false}) async =>
+      await _req('GET', 'playlists/${Uri.encodeComponent(id)}', q: {if (play) 'play': '1'}) as Map;
+  /// Other people's public playlists, as I see them (Listen now → Playlists from others).
+  Future<List<Map>> publicPlaylists() async => List<Map>.from((await _req('GET', 'playlists-public') as Map)['playlists'] as List? ?? const []);
   Future<Map> createPlaylist(String name, List<String> tracks) async =>
       await _req('POST', 'playlists', body: {'name': name, 'tracks': tracks}) as Map;
-  Future<Map> updatePlaylist(String id, {String? name, List<String>? tracks}) async => await _req('PUT', 'playlists/${Uri.encodeComponent(id)}',
-      body: {if (name != null) 'name': name, if (tracks != null) 'tracks': tracks}) as Map;
+  Future<Map> updatePlaylist(String id, {String? name, List<String>? tracks, bool? public}) async => await _req('PUT', 'playlists/${Uri.encodeComponent(id)}',
+      body: {if (name != null) 'name': name, if (tracks != null) 'tracks': tracks, if (public != null) 'public': public}) as Map;
   Future<Map> addToPlaylist(String id, List<String> tracks) async =>
       await _req('POST', 'playlists/${Uri.encodeComponent(id)}/add', body: {'tracks': tracks}) as Map;
   Future<void> deletePlaylist(String id) => _req('DELETE', 'playlists/${Uri.encodeComponent(id)}');

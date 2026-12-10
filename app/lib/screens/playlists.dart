@@ -149,7 +149,7 @@ class _PlaylistsTabState extends State<PlaylistsTab> {
               ),
             ),
             title: Text('${p['name']}'),
-            subtitle: Text('${p['count']} songs'),
+            subtitle: Text('${p['public'] == true ? '🌐 Public · ' : ''}${p['count']} songs'),
             onTap: () async {
               await Navigator.push(context, MaterialPageRoute(builder: (_) => PlaylistScreen(app: widget.app, id: '${p['id']}')));
               _load();
@@ -174,6 +174,36 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
   String? error;
 
   AppCtx get app => widget.app;
+  /// Someone else's public playlist: play it or keep a copy; it can't be changed here.
+  bool get theirs => pl?['owner'] != null;
+  bool _counted = false;
+  void _countPlay() {
+    if (!theirs || _counted) return;
+    _counted = true;
+    app.api.playlist(widget.id, play: true).catchError((_) => <String, dynamic>{});
+  }
+
+  Future<void> _togglePublic() async {
+    final want = pl!['public'] != true;
+    try {
+      final r = await app.api.updatePlaylist(widget.id, public: want);
+      if (!mounted) return;
+      setState(() => pl = r);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(want ? '🌐 Public — others see it in Listen now → Playlists from others' : '🔒 Private again')));
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<void> _saveCopy(List<Item> tracks) async {
+    try {
+      await app.api.createPlaylist('${pl!['name']}', [for (final t in tracks) t.path]);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Saved “${pl!['name']}” to your playlists')));
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
 
   @override
   void initState() {
@@ -256,29 +286,55 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
           IconButton(tooltip: 'Play next / add to queue', icon: const Icon(Icons.queue_music), onPressed: () => queueMenu(context, app, tracks)),
         if (app.offline && tracks.isNotEmpty)
           IconButton(tooltip: 'Save to this device', icon: const Icon(Icons.download_for_offline_outlined), onPressed: () => saveMusic(context, app, tracks)),
-        PopupMenuButton<String>(
-          onSelected: (v) => v == 'rename' ? _rename() : _delete(),
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'rename', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Rename'))),
-            PopupMenuItem(value: 'delete', child: ListTile(leading: Icon(Icons.delete_outline), title: Text('Delete playlist'))),
-          ],
-        ),
+        if (theirs)
+          IconButton(tooltip: 'Save a copy to my playlists', icon: const Icon(Icons.playlist_add), onPressed: tracks.isEmpty ? null : () => _saveCopy(tracks))
+        else
+          PopupMenuButton<String>(
+            onSelected: (v) => switch (v) { 'rename' => _rename(), 'public' => _togglePublic(), _ => _delete() },
+            itemBuilder: (_) => [
+              if (app.features['publicPlaylists'] != false)
+                PopupMenuItem(
+                  value: 'public',
+                  child: ListTile(
+                    leading: Icon(pl!['public'] == true ? Icons.lock_outline : Icons.public),
+                    title: Text(pl!['public'] == true ? 'Make private' : 'Make public'),
+                    subtitle: Text(pl!['public'] == true ? 'Only you see it' : 'Others see it in Listen now'),
+                  ),
+                ),
+              const PopupMenuItem(value: 'rename', child: ListTile(leading: Icon(Icons.edit_outlined), title: Text('Rename'))),
+              const PopupMenuItem(value: 'delete', child: ListTile(leading: Icon(Icons.delete_outline), title: Text('Delete playlist'))),
+            ],
+          ),
       ]),
       body: Column(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
           child: Row(children: [
             Expanded(
-              child: Text('${tracks.length} songs · ${fmtDur(total)}${missing > 0 ? ' · $missing unavailable' : ''}',
+              child: Text(
+                  '${theirs ? 'by ${pl!['owner']} · ' : pl!['public'] == true ? '🌐 Public · ' : ''}${tracks.length} songs · ${fmtDur(total)}'
+                  '${missing > 0 ? ' · $missing unavailable' : ''}${theirs && (pl!['plays'] ?? 0) != 0 ? ' · played ${pl!['plays']}×' : ''}',
                   style: const TextStyle(color: Color(0xFF8B95A5))),
             ),
             FilledButton.icon(
-                icon: const Icon(Icons.play_arrow), label: const Text('Play'), onPressed: tracks.isEmpty ? null : () => app.audio.playQueue(tracks, 0)),
+                icon: const Icon(Icons.play_arrow),
+                label: const Text('Play'),
+                onPressed: tracks.isEmpty
+                    ? null
+                    : () {
+                        _countPlay();
+                        app.audio.playQueue(tracks, 0);
+                      }),
             const SizedBox(width: 8),
             OutlinedButton.icon(
                 icon: const Icon(Icons.shuffle),
                 label: const Text('Shuffle'),
-                onPressed: tracks.isEmpty ? null : () => app.audio.playQueue(tracks, 0, shuffled: true)),
+                onPressed: tracks.isEmpty
+                    ? null
+                    : () {
+                        _countPlay();
+                        app.audio.playQueue(tracks, 0, shuffled: true);
+                      }),
             if (app.playSave)
               IconButton(
                 tooltip: 'Play and save offline',
@@ -288,7 +344,32 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
           ]),
         ),
         Expanded(
-          child: tracks.isEmpty
+          child: theirs && tracks.isNotEmpty
+              ? ListenableBuilder(
+                  listenable: app.audio,
+                  builder: (context, _) => ListView.builder(
+                    padding: const EdgeInsets.only(bottom: 24),
+                    itemCount: tracks.length,
+                    itemBuilder: (_, i) {
+                      final t = tracks[i];
+                      final on = app.audio.current?.path == t.path;
+                      return ListTile(
+                        dense: true,
+                        selected: on,
+                        leading: on ? const Icon(Icons.graphic_eq, size: 18) : Text('${i + 1}', style: const TextStyle(color: Color(0xFF7D8696))),
+                        title: Text(t.title.isNotEmpty ? t.title : t.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text([t.artist, t.album].where((e) => e.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis),
+                        trailing: Text(t.duration > 0 ? fmtDur(t.duration) : '', style: const TextStyle(fontSize: 12, color: Color(0xFF7D8696))),
+                        onTap: () {
+                          _countPlay();
+                          app.audio.playQueue(tracks, i);
+                        },
+                        onLongPress: () => songMenu(context, app, t, list: tracks, index: i),
+                      );
+                    },
+                  ),
+                )
+              : tracks.isEmpty
               ? const Center(
                   child: Padding(
                   padding: EdgeInsets.all(24),

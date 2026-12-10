@@ -20,10 +20,17 @@ class MusicView extends StatefulWidget {
 class _MusicViewState extends State<MusicView> {
   LibData? d;
   String q = '';
+  /// Other people's public playlists (Listen now → Playlists from others).
+  List<Map> pub = const [];
 
   @override
   void initState() {
     super.initState();
+    if (widget.app.features['publicPlaylists'] != false) {
+      widget.app.api.publicPlaylists().then((v) {
+        if (mounted) setState(() => pub = v);
+      }).catchError((_) {});
+    }
     widget.app.repo.lib(widget.lib).then((v) {
       if (mounted) setState(() => d = v);
     });
@@ -143,6 +150,7 @@ extension on _MusicViewState {
     final app = widget.app;
     final names = artists.keys.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     final gs = genres.keys.where((g) => g != 'Unknown').toList()..sort((a, b) => genres[b]!.length.compareTo(genres[a]!.length));
+    final byPath = pub.isEmpty ? const <String, Item>{} : {for (final t in d!.items) t.path: t};
     return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
       ListenableBuilder(
         listenable: app.audio,
@@ -178,6 +186,23 @@ extension on _MusicViewState {
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AlbumScreen(app: app, data: d!, album: a))),
           ),
       ]),
+      if (pub.isNotEmpty) ...[
+        const SectionTitle('Playlists from others'),
+        HRow(itemWidth: 140, aspect: 1, children: [
+          for (final p in pub.take(18))
+            Builder(builder: (context) {
+              final cover = [for (final x in (p['first'] as List? ?? const [])) byPath['$x']].whereType<Item>().where((t) => t.cover.isNotEmpty).firstOrNull;
+              return PosterCard(
+                title: '${p['name']}',
+                subtitle: 'by ${p['owner']} · ${p['count']} songs',
+                image: cover == null ? '' : app.api.coverUrl(cover.cover),
+                headers: app.api.authHeaders,
+                aspect: 1,
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PlaylistScreen(app: app, id: '${p['id']}'))),
+              );
+            }),
+        ]),
+      ],
       const SectionTitle('Artists'),
       HRow(itemWidth: 120, aspect: 1, children: [
         for (final n in names.take(24))
