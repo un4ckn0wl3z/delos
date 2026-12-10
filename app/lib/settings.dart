@@ -317,6 +317,10 @@ class Settings {
   /// Jump over intros an admin found, instead of showing the ⏭ Skip intro button.
   bool get autoSkipIntro => _p.getBool('autoSkipIntro') ?? false;
 
+  /// Music → Songs in order of: artist (then album, track) · albumArtist · title · added.
+  String get songSort => _p.getString('songSort') ?? 'artist';
+  set songSort(String v) => _p.setString('songSort', v);
+
   /// The player's Stats box (player_stats.dart), off by default.
   bool get playerStats => _p.getBool('playerStats') ?? false;
   set playerStats(bool v) => _p.setBool('playerStats', v);

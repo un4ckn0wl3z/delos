@@ -1546,14 +1546,28 @@
       return [...m.values()];
     }
 
+    // Music → Songs in order of (remembered): artist, album artist, title, recently added
+    const SONG_SORTS = { artist: 'Artist', albumArtist: 'Album artist', title: 'Title', added: 'Recently added' };
+    function songOrder(by) {
+      const txt = (a, b) => (a || '').localeCompare(b || '', undefined, { sensitivity: 'base' });
+      const album = (a, b) => (a.album || '').localeCompare(b.album || '') || trackSort(a, b);
+      const title = (t) => t.title || t.name;
+      if (by === 'albumArtist') return (a, b) => txt(a.albumArtist || a.artist, b.albumArtist || b.artist) || album(a, b);
+      if (by === 'title') return (a, b) => txt(title(a), title(b)) || txt(a.artist, b.artist);
+      if (by === 'added') return (a, b) => (b.added || 0) - (a.added || 0) || album(a, b);
+      return (a, b) => txt(a.artist, b.artist) || album(a, b);
+    }
     const mbase = (lib) => lib === '_all' ? '#/music' : '#/lib/' + encodeURIComponent(lib);
     const ownerBadge = (a) => { const o = [...a.owners].filter(Boolean); return o.length ? '👤 ' + (o.length > 1 ? o.length + ' people' : o[0]) : ''; };
     async function musicView(lib, tab, arg) {
       const d = await libData(lib);
       const tabs = { albums: 'Albums', artists: 'Artists', genres: 'Genres', songs: 'Songs' };
       setToolbar(`<div class="smkv-tabs inline">${Object.entries(tabs).map(([k, v]) => `<a href="${mbase(lib)}/${k}" class="${k === tab ? 'on' : ''}">${v}</a>`).join('')}</div>
+        ${tab === 'songs' ? `<select id="smkv-ssort" title="Songs in order of">${Object.entries(SONG_SORTS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>` : ''}
         <button id="smkv-shuffle" title="Shuffle everything">🔀 Shuffle all</button>`, draw);
       $('#smkv-shuffle').onclick = () => playQueue(shuffle([...d.items]), 0);
+      const ss = $('#smkv-ssort');
+      if (ss) { ss.value = SONG_SORTS[lsGet('songSort', 'artist')] ? lsGet('songSort', 'artist') : 'artist'; ss.onchange = () => { lsSet('songSort', ss.value); draw(); }; }
       const albums = albumsOf(d.items);
       function draw() {
         if (tab === 'albums' || (tab === 'genres' && arg)) {
@@ -1579,8 +1593,9 @@
           for (const a of albums) for (const x of (a.genres.size ? a.genres : ['Unknown'])) g.set(x, (g.get(x) || 0) + 1);
           view.innerHTML = `<div class="smkv-chips big">${[...g.entries()].filter(([n]) => matchQ(n)).sort().map(([n, c]) => `<a href="${mbase(lib)}/genres/${encodeURIComponent(n)}">${esc(n)} <small>${c}</small></a>`).join('')}</div>`;
         } else {
-          const list = d.items.filter((t) => matchQ(t.title, t.artist, t.album)).sort((a, b) => (a.artist || '').localeCompare(b.artist || '') || (a.album || '').localeCompare(b.album || '') || trackSort(a, b));
-          const pg = pageOf('songs:' + lib, 'songs', list.length, searchQ);
+          const by = $('#smkv-ssort') ? $('#smkv-ssort').value : 'artist';
+          const list = d.items.filter((t) => matchQ(t.title, t.artist, t.album)).sort(songOrder(by));
+          const pg = pageOf('songs:' + lib, 'songs', list.length, searchQ + '|' + by);
           view.innerHTML = list.length ? paged(pg, trackTable(list, true, lib, pg.from, pg.to)) : '<div class="smkv-dim">No songs</div>';
           bindTracks(view, list, lib); // the whole list: playing one plays on past this page
           bindPager(view, draw);

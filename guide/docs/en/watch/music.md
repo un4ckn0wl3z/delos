@@ -7,7 +7,7 @@ Switch the sidebar to **🎵 Music** (on a phone: the **Music** tab).
 ## Finding music
 
 - **🎧 Listen now** — *Shuffle all*, recently added albums, artists and genres across all your music libraries.
-- Each music library has tabs: **Albums**, **Artists**, **Genres** and **Songs**.
+- Each music library has tabs: **Albums**, **Artists**, **Genres** and **Songs**. **Songs** can be in order of artist (then album and track), album artist, title or recently added — the choice is remembered; in the app the A–Z rail on the right follows it.
 - **Search** finds songs too.
 
 Covers come from `cover.jpg` / `folder.jpg` in the album's folder, then the picture inside the file, then MusicBrainz / Cover Art Archive. Song details come from the files' tags.

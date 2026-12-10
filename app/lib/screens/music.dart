@@ -50,10 +50,8 @@ class _MusicViewState extends State<MusicView> {
         genres.putIfAbsent(g, () => []).add(a);
       }
     }
-    final songs = d!.items.where((t) => _match([t.title, t.artist, t.album])).toList()
-      ..sort((a, b) => a.artist.toLowerCase().compareTo(b.artist.toLowerCase()) != 0
-          ? a.artist.toLowerCase().compareTo(b.artist.toLowerCase())
-          : (a.album.compareTo(b.album) != 0 ? a.album.compareTo(b.album) : trackOrder(a, b)));
+    final sortBy = app.api.settings.songSort;
+    final songs = d!.items.where((t) => _match([t.title, t.artist, t.album])).toList()..sort(songOrder(sortBy));
     final artistNames = artists.keys.where((n) => _match([n])).toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     final genreNames = genres.keys.where((n) => _match([n])).toList()..sort();
 
@@ -97,7 +95,31 @@ class _MusicViewState extends State<MusicView> {
                   ),
                 ),
             ]),
-            TrackList(app: app, tracks: songs, showAlbum: true, labels: [for (final t in songs) indexLetter(t.artist)]),
+            Column(children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+                child: Row(children: [
+                  Text('${songs.length} songs', style: const TextStyle(fontSize: 12, color: Color(0xFF7D8696))),
+                  const Spacer(),
+                  const Text('Sort ', style: TextStyle(fontSize: 13, color: Color(0xFF7D8696))),
+                  DropdownButton<String>(
+                    value: songSorts.containsKey(sortBy) ? sortBy : 'artist',
+                    underline: const SizedBox(),
+                    items: [for (final e in songSorts.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                    onChanged: (v) => setState(() => app.api.settings.songSort = v ?? 'artist'),
+                  ),
+                ]),
+              ),
+              Expanded(
+                child: TrackList(
+                  key: ValueKey('songs-$sortBy'), // back to the top in a new order
+                  app: app,
+                  tracks: songs,
+                  showAlbum: true,
+                  labels: songLabels(songs, sortBy),
+                ),
+              ),
+            ]),
             PlaylistsTab(app: app, data: d!),
           ]),
         ),
@@ -200,6 +222,29 @@ class AlbumGrid extends StatelessWidget {
             ),
         ]);
 }
+
+/// Orders for Music → Songs (Settings.songSort).
+const songSorts = {'artist': 'Artist', 'albumArtist': 'Album artist', 'title': 'Title', 'added': 'Recently added'};
+
+int Function(Item, Item) songOrder(String by) {
+  int text(String a, String b) => a.toLowerCase().compareTo(b.toLowerCase());
+  int thenAlbum(Item a, Item b) => a.album.compareTo(b.album) != 0 ? a.album.compareTo(b.album) : trackOrder(a, b);
+  String title(Item t) => t.title.isNotEmpty ? t.title : t.name;
+  return switch (by) {
+    'albumArtist' => (a, b) => text(a.albumArtist, b.albumArtist) != 0 ? text(a.albumArtist, b.albumArtist) : thenAlbum(a, b),
+    'title' => (a, b) => text(title(a), title(b)) != 0 ? text(title(a), title(b)) : text(a.artist, b.artist),
+    'added' => (a, b) => b.added != a.added ? b.added.compareTo(a.added) : thenAlbum(a, b),
+    _ => (a, b) => text(a.artist, b.artist) != 0 ? text(a.artist, b.artist) : thenAlbum(a, b),
+  };
+}
+
+/// The A–Z rail's letters for that order (none for Recently added).
+List<String>? songLabels(List<Item> songs, String by) => switch (by) {
+      'albumArtist' => [for (final t in songs) indexLetter(t.albumArtist)],
+      'title' => [for (final t in songs) indexLetter(t.title.isNotEmpty ? t.title : t.name)],
+      'added' => null,
+      _ => [for (final t in songs) indexLetter(t.artist)],
+    };
 
 class TrackList extends StatefulWidget {
   const TrackList({super.key, required this.app, required this.tracks, this.showAlbum = false, this.shrink = false, this.labels});
