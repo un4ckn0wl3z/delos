@@ -21,6 +21,8 @@ type Playlist struct {
 	Tracks  []string `json:"tracks"`
 	Created int64    `json:"created"`
 	Updated int64    `json:"updated"`
+	Public  bool     `json:"public,omitempty"` // others see it (Listen now → Playlists from others)
+	Plays   int      `json:"plays,omitempty"`  // times others opened it to play
 }
 
 type Playlists struct {
@@ -110,6 +112,62 @@ func (s *Server) playlistRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/playlists/{id}", s.auth(s.handlePlaylistUpdate))
 	mux.HandleFunc("POST /api/playlists/{id}/add", s.auth(s.handlePlaylistAdd))
 	mux.HandleFunc("DELETE /api/playlists/{id}", s.auth(s.handlePlaylistDelete))
+	mux.HandleFunc("GET /api/playlists-public", s.auth(s.handlePlaylistsPublic))
+}
+
+// publicFind: someone else's public playlist with that id, and its owner.
+func (p *Playlists) publicFind(id string) (*Playlist, string) {
+	for u, list := range p.by {
+		for _, x := range list {
+			if x.ID == id && x.Public {
+				return x, u
+			}
+		}
+	}
+	return nil, ""
+}
+
+// GET /api/playlists-public → other people's public playlists, as this viewer sees them (only
+// songs from libraries they can open; none left → not listed). Newest changes first.
+func (s *Server) handlePlaylistsPublic(w http.ResponseWriter, r *http.Request) {
+	if !s.features()["publicPlaylists"] {
+		writeJSON(w, 200, map[string]any{"playlists": []any{}})
+		return
+	}
+	me := userOf(r)
+	type pub struct {
+		playlistSummary
+		Owner string `json:"owner"`
+		Plays int    `json:"plays"`
+	}
+	p := s.playlists
+	p.mu.Lock()
+	out := []pub{}
+	for u, list := range p.by {
+		if u == me {
+			continue
+		}
+		for _, x := range list {
+			if !x.Public {
+				continue
+			}
+			ok := s.cleanTracks(r, x.Tracks)
+			if len(ok) == 0 {
+				continue
+			}
+			first := ok
+			if len(first) > 4 {
+				first = first[:4]
+			}
+			out = append(out, pub{playlistSummary{x.ID, x.Name, len(ok), x.Updated, append([]string{}, first...), true}, u, x.Plays})
+		}
+	}
+	p.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].Updated > out[j].Updated })
+	if len(out) > 60 {
+		out = out[:60]
+	}
+	writeJSON(w, 200, map[string]any{"playlists": out})
 }
 
 type playlistSummary struct {
@@ -118,6 +176,7 @@ type playlistSummary struct {
 	Count   int      `json:"count"`
 	Updated int64    `json:"updated"`
 	First   []string `json:"first"` // a few tracks, for cover art
+	Public  bool     `json:"public,omitempty"`
 }
 
 // GET /api/playlists → my playlists (newest first)
@@ -131,7 +190,7 @@ func (s *Server) handlePlaylists(w http.ResponseWriter, r *http.Request) {
 		if len(first) > 4 {
 			first = first[:4]
 		}
-		out = append(out, playlistSummary{x.ID, x.Name, len(x.Tracks), x.Updated, append([]string{}, first...)})
+		out = append(out, playlistSummary{x.ID, x.Name, len(x.Tracks), x.Updated, append([]string{}, first...), x.Public})
 	}
 	p.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].Updated > out[j].Updated })
@@ -180,7 +239,19 @@ func (s *Server) handlePlaylistGet(w http.ResponseWriter, r *http.Request) {
 	defer p.mu.Unlock()
 	x := p.find(userOf(r), r.PathValue("id"))
 	if x == nil {
-		httpErr(w, 404, "no such playlist")
+		// someone else's, if it's public: only the songs this viewer can open
+		o, owner := p.publicFind(r.PathValue("id"))
+		if o == nil || !s.features()["publicPlaylists"] {
+			httpErr(w, 404, "no such playlist")
+			return
+		}
+		if r.URL.Query().Get("play") == "1" {
+			o.Plays++
+			p.saveLocked()
+		}
+		c := *o
+		c.Tracks = s.cleanTracks(r, o.Tracks)
+		writeJSON(w, 200, map[string]any{"id": c.ID, "name": c.Name, "tracks": c.Tracks, "created": c.Created, "updated": c.Updated, "public": true, "owner": owner, "plays": c.Plays})
 		return
 	}
 	writeJSON(w, 200, x)
@@ -191,8 +262,13 @@ func (s *Server) handlePlaylistUpdate(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Name   *string   `json:"name"`
 		Tracks *[]string `json:"tracks"`
+		Public *bool     `json:"public"`
 	}
 	if !decodeJSON(w, r, &b) {
+		return
+	}
+	if b.Public != nil && *b.Public && (isGuest(r) || !s.features()["publicPlaylists"]) {
+		httpErr(w, 403, "public playlists are turned off on this server")
 		return
 	}
 	var tracks []string
@@ -221,6 +297,9 @@ func (s *Server) handlePlaylistUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.Tracks != nil {
 		x.Tracks = tracks
+	}
+	if b.Public != nil {
+		x.Public = *b.Public
 	}
 	x.Updated = time.Now().Unix()
 	if err := p.saveLocked(); err != nil {

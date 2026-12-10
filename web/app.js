@@ -1752,7 +1752,7 @@
         const list = r.playlists.filter((p) => matchQ(p.name));
         view.innerHTML = list.length ? `<div class="smkv-grid sq">${list.map((p) => {
           const cover = p.first.map((x) => byPath.get(x)).find((t) => t && t.cover);
-          return posterCard({ key: p.id, title: p.name, sub: `${p.count} song${p.count === 1 ? '' : 's'}`, img: cover ? coverUrl(cover.cover) : '', square: true });
+          return posterCard({ key: p.id, title: p.name, sub: `${p.public ? '🌐 ' : ''}${p.count} song${p.count === 1 ? '' : 's'}`, img: cover ? coverUrl(cover.cover) : '', square: true });
         }).join('')}</div>` : '<div class="smkv-dim">No playlists yet. Press ＋ next to any song, album or artist (or on Now playing) to start one.</div>';
         bindCards(view, (k) => (location.hash = '#/playlist/' + encodeURIComponent(k)));
       }
@@ -1761,7 +1761,9 @@
     async function playlistView(id) {
       const [d, pl] = await Promise.all([libData('_all'), api('playlists/' + encodeURIComponent(id))]);
       const byPath = new Map(d.items.map((t) => [t.path, t]));
-      setToolbar('<a class="smkv-back" href="#/music/playlists">← Playlists</a>', draw);
+      const theirs = !!pl.owner; // someone else's public playlist: play it, or keep a copy
+      setToolbar(theirs ? '<a class="smkv-back" href="#/music">← Listen now</a>' : '<a class="smkv-back" href="#/music/playlists">← Playlists</a>', draw);
+      const counted = () => { if (theirs && !pl.counted) { pl.counted = true; api('playlists/' + encodeURIComponent(id), { play: 1 }).catch(() => {}); } };
       const save = async (tracks) => {
         try { Object.assign(pl, await apiSend('PUT', 'playlists/' + encodeURIComponent(id), { tracks })); } catch (x) { toast(x.message); }
         draw();
@@ -1774,19 +1776,33 @@
         const shown = tracks.filter((t) => matchQ(t.title, t.artist, t.album));
         view.innerHTML = `<div class="smkv-albumhead">
             <div class="smkv-poster sq big">${cover ? `<img src="${esc(coverUrl(cover.cover))}">` : '<span>📃</span>'}</div>
-            <div><div class="smkv-dim2">PLAYLIST</div><h2>${esc(pl.name)}</h2>
-              <div class="smkv-facts">${tracks.length} songs · ${fmtTime(total)}${missing ? ` · <span title="Their files are gone, or you can't open their library any more">${missing} unavailable</span>` : ''}</div>
+            <div><div class="smkv-dim2">${theirs ? `PUBLIC PLAYLIST · BY <a href="#/u/${encodeURIComponent(pl.owner)}">${esc(pl.owner)}</a>` : pl.public ? 'PLAYLIST · 🌐 PUBLIC' : 'PLAYLIST · 🔒 PRIVATE'}</div><h2>${esc(pl.name)}</h2>
+              <div class="smkv-facts">${tracks.length} songs · ${fmtTime(total)}${missing ? ` · <span title="Their files are gone, or you can't open their library any more">${missing} unavailable</span>` : ''}${theirs && pl.plays ? ` · played ${pl.plays}×` : ''}</div>
               <button class="smkv-primary" id="smkv-playall" ${tracks.length ? '' : 'disabled'}>▶ Play</button> <button id="smkv-shufall" ${tracks.length ? '' : 'disabled'}>🔀 Shuffle</button>
-              <button id="smkv-plq" ${tracks.length ? '' : 'disabled'} title="Play next or add to the queue">＋ Queue</button> <button id="smkv-plren">✎ Rename</button> <button id="smkv-pldel">🗑 Delete</button>${canSave() && tracks.length ? ' <button id="smkv-zip" title="Save the playlist to this computer (.zip, in playlist order)">⬇ Download</button>' : ''}</div></div>
+              <button id="smkv-plq" ${tracks.length ? '' : 'disabled'} title="Play next or add to the queue">＋ Queue</button> ${theirs ? '<button id="smkv-plcopy" title="Keep your own copy of this playlist">＋ Save a copy</button>' : `${feat('publicPlaylists') && !guest() ? `<button id="smkv-plpub" title="${pl.public ? 'Others see it now (Listen now → Playlists from others). Make it private again' : 'Let others see it in Listen now → Playlists from others (they only get the songs they can open)'}">${pl.public ? '🌐 Public' : '🔒 Private'}</button> ` : ''}<button id="smkv-plren">✎ Rename</button> <button id="smkv-pldel">🗑 Delete</button>`}${canSave() && tracks.length ? ' <button id="smkv-zip" title="Save the playlist to this computer (.zip, in playlist order)">⬇ Download</button>' : ''}</div></div>
           ${shown.length ? `<table class="smkv-tracks smkv-pltracks">${shown.map((t, i) => `<tr data-i="${i}" draggable="true" class="${A.cur && A.cur.path === t.path ? 'on' : ''}">
             <td class="n smkv-grip" title="Drag to reorder">⠿</td><td><b>${esc(t.title || t.name)}</b><div class="smkv-dim2">${esc(t.artist || '')}${t.album ? ' · ' + esc(t.album) : ''}${ownerOfPath(t.path) ? ` · <span class="smkv-from">👤 ${esc(ownerOfPath(t.path))}</span>` : ''}</div></td>
             <td class="d">${t.duration ? fmtTime(t.duration) : ''}</td>
             <td class="e"><button data-mv="-1" title="Move up">↑</button><button data-mv="1" title="Move down">↓</button><button data-rm title="Remove from the playlist">✕</button></td></tr>`).join('')}</table>`
             : '<div class="smkv-dim">Empty — press ＋ next to songs, albums or artists to add them here.</div>'}`;
-        $('#smkv-playall').onclick = () => playQueue(tracks, 0);
-        $('#smkv-shufall').onclick = () => playQueue(shuffle([...tracks]), 0);
+        $('#smkv-playall').onclick = () => { counted(); playQueue(tracks, 0); };
+        $('#smkv-shufall').onclick = () => { counted(); playQueue(shuffle([...tracks]), 0); };
+        if ($('#smkv-plpub')) $('#smkv-plpub').onclick = async () => {
+          try { Object.assign(pl, await apiSend('PUT', 'playlists/' + encodeURIComponent(id), { public: !pl.public })); toast(pl.public ? '🌐 Public — others see it in Listen now' : '🔒 Private again'); draw(); } catch (x) { toast(x.message); }
+        };
         if ($('#smkv-zip')) $('#smkv-zip').onclick = () => downloadZip(tracks, pl.name, true);
         $('#smkv-plq').onclick = (e) => addToPlaylist(tracks, e.currentTarget);
+        if (theirs) {
+          $('#smkv-plcopy').onclick = async () => {
+            try { const p = await apiPost('playlists', { name: pl.name, tracks: tracks.map((t) => t.path) }); toast('Saved to your playlists'); location.hash = '#/playlist/' + encodeURIComponent(p.id); } catch (x) { toast(x.message); }
+          };
+          view.querySelectorAll('.smkv-pltracks tr').forEach((tr) => {
+            const i = +tr.dataset.i;
+            tr.draggable = false; tr.querySelector('.smkv-grip').textContent = i + 1; tr.querySelector('td.e').innerHTML = '';
+            tr.onclick = () => { counted(); playQueue(shown, i); };
+          });
+          return;
+        }
         $('#smkv-plren').onclick = async () => {
           const n = prompt('Rename playlist', pl.name);
           if (!n || !n.trim() || n.trim() === pl.name) return;
@@ -1831,7 +1847,7 @@
         $('#smkv-shuffle').hidden = true;
         return;
       }
-      const d = await libData('_all');
+      const [d, pub] = await Promise.all([libData('_all'), feat('publicPlaylists') ? api('playlists-public').catch(() => ({ playlists: [] })) : { playlists: [] }]);
       $('#smkv-shuffle').onclick = () => { playQueue(shuffle([...d.items]), 0); location.hash = '#/music/now'; };
       const albums = albumsOf(d.items).sort((a, b) => b.added - a.added);
       const artists = new Map();
@@ -1846,6 +1862,13 @@
       }
       html += `<h3 class="smkv-h">Recently added · <a href="#/music/albums">all albums</a></h3><div class="smkv-row">${albums.slice(0, 18).map((a) =>
         posterCard({ key: 'a:' + a.key, title: a.album, sub: a.artist, img: coverUrl(a.cover), square: true, badge: ownerBadge(a) })).join('')}</div>`;
+      if (pub.playlists.length) {
+        const byPath = new Map(d.items.map((t) => [t.path, t]));
+        html += `<h3 class="smkv-h">Playlists from others</h3><div class="smkv-row">${pub.playlists.slice(0, 18).map((p) => {
+          const cover = p.first.map((x) => byPath.get(x)).find((t) => t && t.cover);
+          return posterCard({ key: 'p:' + p.id, title: p.name, sub: `by ${p.owner} · ${p.count} song${p.count === 1 ? '' : 's'}`, img: cover ? coverUrl(cover.cover) : '', square: true });
+        }).join('')}</div>`;
+      }
       html += `<h3 class="smkv-h">Artists · <a href="#/music/artists">all</a></h3><div class="smkv-row smkv-artists">${[...artists.values()].slice(0, 18).map((a) =>
         posterCard({ key: 'r:' + a.artist, title: a.artist, img: coverUrl(a.cover), square: true })).join('')}</div>`;
       if (genres.size) html += `<h3 class="smkv-h">Genres</h3><div class="smkv-chips big">${[...genres.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([n, c]) =>
@@ -1854,7 +1877,7 @@
       view.querySelectorAll('.smkv-artists .smkv-poster').forEach((p) => p.classList.add('round'));
       bindCards(view, (k) => {
         const id = k.slice(2);
-        location.hash = k[0] === 'a' ? `#/album/_all/${encodeURIComponent(id)}` : `#/artist/_all/${encodeURIComponent(id)}`;
+        location.hash = k[0] === 'a' ? `#/album/_all/${encodeURIComponent(id)}` : k[0] === 'p' ? `#/playlist/${encodeURIComponent(id)}` : `#/artist/_all/${encodeURIComponent(id)}`;
       });
     }
 
@@ -3685,7 +3708,8 @@
       synth: { label: '🌆 Synthwave', viz: 'mirror', pal: 'neon', seek: 'neon' },
       party: { label: '🌈 Party', viz: 'bars', pal: 'rainbow', seek: 'rainbow' },
     };
-    const MP = { cfg: Object.assign({ viz: 'off', pal: 'rainbow', c1: '#ff2a2a', c2: '#ffd000', seek: 'classic' }, lsGet('mpLook', {})),
+    const MP_DEF = { viz: 'off', pal: 'rainbow', c1: '#ff2a2a', c2: '#ffd000', seek: 'classic', bgFit: 'cover', bgMove: 'still', bgDim: 35 };
+    const MP = { cfg: Object.assign({}, MP_DEF, lsGet('mpLook', {})), bg: 0, bgOn: false, bgMax: 8, saveT: 0,
       ctx: null, an: null, freq: null, wave: null, raf: 0, last: 0, bass: 0, lvl: 0, t: 0, fx: [], drips: [], noAudio: false };
     const mpHex = (h) => { const n = parseInt(String(h).replace('#', ''), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
     // mpCol: the palette at f (0…1), as rgba
@@ -3713,7 +3737,34 @@
       return MP.an;
     }
     const mpOn = () => MP.cfg.viz !== 'off' || MP.cfg.seek !== 'classic';
+    // the listener's picture / GIF behind the player bar (playerlook.go), with its fit, motion, darkening
+    function mpBg() {
+      const bar = $('#smkv-abar'); if (!bar) return;
+      let el = bar.querySelector('.smkv-abg');
+      if (!MP.bg || !MP.bgOn) { el?.remove(); return; }
+      if (!el) { el = document.createElement('div'); el.className = 'smkv-abg'; bar.prepend(el); }
+      const c = MP.cfg, src = new URL('api/me/look/bg?v=' + MP.bg, BASE).href;
+      el.style.backgroundImage = `url("${src}")`;
+      el.dataset.fit = c.bgFit; el.dataset.move = c.bgMove;
+      el.style.setProperty('--dim', String(Math.max(0, Math.min(85, +c.bgDim || 0)) / 100));
+    }
+    // kept with the account: every browser gets the same look (a second after the last change)
+    function mpSave() {
+      lsSet('mpLook', MP.cfg);
+      if (!BR.me || guest()) return;
+      clearTimeout(MP.saveT);
+      MP.saveT = setTimeout(() => apiPost('me/look', MP.cfg).catch(() => {}), 1000);
+    }
+    // from /api/me: the account's look wins; none yet → this browser's goes up
+    function mpFromServer(l) {
+      if (!l) return;
+      MP.bgOn = !!l.bgOn; MP.bgMax = l.bgMaxMB || 8; MP.bg = l.bg || 0;
+      if (l.style && typeof l.style === 'object') { MP.cfg = Object.assign({}, MP_DEF, l.style); lsSet('mpLook', MP.cfg); }
+      else if (JSON.stringify(MP.cfg) !== JSON.stringify(MP_DEF)) mpSave();
+      mpApply();
+    }
     function mpApply() {
+      mpBg();
       const on = mpOn();
       document.body.classList.toggle('smkv-mpfx', MP.cfg.seek !== 'classic');
       document.querySelectorAll('.smkv-viz').forEach((c) => (c.style.display = MP.cfg.viz === 'off' ? 'none' : 'block'));
@@ -3899,13 +3950,35 @@
         <label>Colours</label><div class="row">${chip('pal', 'rainbow', '🌈 Rainbow')}${chip('pal', 'fire', '🔥 Fire')}${chip('pal', 'blood', '🩸 Blood')}${chip('pal', 'ice', '🧊 Ice')}${chip('pal', 'toxic', '☣️ Toxic')}${chip('pal', 'neon', '💜 Neon')}${chip('pal', 'mono', '🖤 Mono')}${chip('pal', 'custom', '🎨 Mine:')}
           <input type="color" data-c="c1" value="${esc(c.c1)}"><input type="color" data-c="c2" value="${esc(c.c2)}"></div>
         <label>Seek bar</label><div class="row">${chip('seek', 'classic', 'Classic')}${chip('seek', 'fire', '🔥 Fire')}${chip('seek', 'blood', '🩸 Blood')}${chip('seek', 'lightning', '⚡ Lightning')}${chip('seek', 'neon', '💡 Neon')}${chip('seek', 'rainbow', '🌈 Rainbow')}${chip('seek', 'custom', '🎨 My colours')}</div>
-        ${MP.noAudio || new URL(BASE).origin !== location.origin ? '<div class="dim">The spectrum and the beat need Delos opened from its own address.</div>' : '<div class="dim">Kept in this browser. Moves only while a song plays.</div>'}`;
+        ${MP.bgOn && !guest() ? `<label>Background</label>
+        <div class="row"><button data-bg="file">📁 Picture or GIF…</button><input type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+          <input class="bgurl" placeholder="…or a link: https://…/banner.gif"><button data-bg="url">Use</button>${MP.bg ? '<button data-bg="del">✕ Remove</button>' : ''}</div>
+        <div class="row">${chip('bgFit', 'cover', 'Fill')}${chip('bgFit', 'contain', 'Fit')}${chip('bgFit', 'repeat', 'Tile')} <span class="sep"></span>${chip('bgMove', 'still', 'Still')}${chip('bgMove', 'pan', '↔ Pan')}${chip('bgMove', 'zoom', '🔍 Zoom')}</div>
+        <div class="row">Darken <input type="range" class="bgdim" min="0" max="85" step="5" value="${+c.bgDim || 0}"></div>
+        <div class="dim">Up to ${MP.bgMax} MB. GIFs move; Pan / Zoom make a still picture move.</div>` : ''}
+        ${MP.noAudio || new URL(BASE).origin !== location.origin ? '<div class="dim">The spectrum and the beat need Delos opened from its own address.</div>' : `<div class="dim">${guest() ? 'Kept in this browser.' : 'Kept with your account — the same in every browser.'} Moves only while a song plays.</div>`}`;
       document.body.appendChild(pop);
       const r = btn.getBoundingClientRect();
       pop.style.right = Math.max(8, innerWidth - r.right) + 'px'; pop.style.bottom = (innerHeight - r.top + 8) + 'px';
-      const save = () => { lsSet('mpLook', MP.cfg); mpApply(); pop.querySelectorAll('[data-k]').forEach((b) => b.classList.toggle('on', MP.cfg[b.dataset.k] === b.dataset.v)); };
+      const save = () => { mpSave(); mpApply(); pop.querySelectorAll('[data-k]').forEach((b) => b.classList.toggle('on', MP.cfg[b.dataset.k] === b.dataset.v)); };
+      const setBg = async (body, type) => {
+        try {
+          const r = await fetch(new URL('api/me/look/bg', BASE), { method: body ? 'POST' : 'DELETE', credentials: 'same-origin', headers: type ? { 'Content-Type': type } : {}, body });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(d.error || r.statusText);
+          MP.bg = d.bg || 0; mpApply(); pop.remove(); mpPanel(btn);
+          toast(MP.bg ? 'Background set' : 'Background removed');
+        } catch (x) { toast(x.message, 5000); }
+      };
+      const file = pop.querySelector('input[type=file]');
+      if (file) file.onchange = () => { const f = file.files[0]; if (!f) return; if (f.size > MP.bgMax * 1048576) return toast(`Pictures can be up to ${MP.bgMax} MB`); toast('Uploading…'); setBg(f, f.type || 'application/octet-stream'); };
+      const dim = pop.querySelector('.bgdim');
+      if (dim) dim.oninput = () => { MP.cfg.bgDim = +dim.value; save(); };
       pop.addEventListener('click', (e) => {
         const b = e.target.closest('button'); if (!b) return;
+        if (b.dataset.bg === 'file') return file.click();
+        if (b.dataset.bg === 'url') { const u = pop.querySelector('.bgurl').value.trim(); if (!/^https?:\/\//i.test(u)) return toast('Give a link that starts with https://'); toast('Getting the picture…'); return setBg(JSON.stringify({ url: u }), 'application/json'); }
+        if (b.dataset.bg === 'del') return setBg(null);
         if (b.dataset.preset) Object.assign(MP.cfg, MP_PRESETS[b.dataset.preset], { label: undefined });
         else if (b.dataset.k) MP.cfg[b.dataset.k] = b.dataset.v;
         delete MP.cfg.label;
@@ -6855,6 +6928,7 @@
       try {
         BR.me = await api('me');
         splashShow(BR.me.splash);
+        mpFromServer(BR.me.look);
         $('#smkv-admin').hidden = !BR.me.admin;
         document.body.classList.toggle('smkv-guest', guest());
         if (guest()) {
@@ -7731,6 +7805,19 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 #smkv-abar button{background:transparent;border:none;color:#c9cfd8;font-size:16px}
 #smkv-abar button.big{background:#fff;color:#000;border-radius:50%;width:34px;height:34px;padding:0;font-size:13px}
 #smkv-arep{opacity:.45}#smkv-arep.on{opacity:1}
+#smkv-abar{isolation:isolate}
+#smkv-abar>.smkv-abg{position:absolute;inset:0;z-index:-1;pointer-events:none;background-position:center;background-size:cover;background-repeat:no-repeat;overflow:hidden}
+#smkv-abar>.smkv-abg::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(18,22,29,calc(var(--dim) + .25)) 0%,rgba(18,22,29,var(--dim)) 30%,rgba(18,22,29,var(--dim)) 70%,rgba(18,22,29,calc(var(--dim) + .25)) 100%)}
+#smkv-abar>.smkv-abg[data-fit=contain]{background-size:contain}
+#smkv-abar>.smkv-abg[data-fit=repeat]{background-size:auto 100%;background-repeat:repeat-x}
+#smkv-abar>.smkv-abg[data-move=pan]{background-size:135% auto;background-repeat:no-repeat;animation:smkv-abg-pan 24s ease-in-out infinite alternate}
+#smkv-abar>.smkv-abg[data-move=zoom]{background-size:105% auto;background-repeat:no-repeat;animation:smkv-abg-zoom 14s ease-in-out infinite alternate}
+@keyframes smkv-abg-pan{from{background-position:0% 50%}to{background-position:100% 50%}}
+@keyframes smkv-abg-zoom{from{background-size:105% auto}to{background-size:140% auto}}
+@media (prefers-reduced-motion:reduce){#smkv-abar>.smkv-abg{animation:none!important}}
+#smkv-lookpop .bgurl{flex:1;min-width:150px;background:#0d1015;border:1px solid #2d3542;border-radius:6px;color:#fff;padding:4px 8px;font:inherit}
+#smkv-lookpop .sep{width:10px}
+#smkv-lookpop .bgdim{flex:1}
 #smkv-abar>.smkv-viz{position:absolute;left:0;right:0;bottom:100%;width:100%;height:42px;pointer-events:none}
 #smkv-np-viz{display:block;width:100%;height:90px;margin:14px 0 -12px}
 .smkv-seekfx{position:relative;flex:1;display:block;min-width:0}

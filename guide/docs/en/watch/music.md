@@ -60,3 +60,9 @@ In the app, saved songs play without the server — see [Offline](../apps/offlin
 - **Presets** — Thrash, Groove, Black metal, Death, Doom, Synthwave, Party, Classic.
 
 It's drawn in the browser from the song as it plays (nothing on the server), about 30 times a second, and only while a song plays with the bar showing. The spectrum and the beat need Delos opened from its own address.
+
+**Background** (🎨, signed-in users): a picture or GIF of your own behind the music bar — upload one or give a link (the server keeps a copy) — with **Fill / Fit / Tile**, **Pan** or **Zoom** to make a still picture move, and **Darken**. Your style and picture are kept with your account, so every browser shows the same. An admin can turn the pictures off or cap their size (**Settings → Features**).
+
+## Public playlists {#public-playlists}
+
+On one of your playlists, **🔒 Private** / **🌐 Public** switches who sees it. Public ones show up for everyone else in **Listen now → Playlists from others** — with only the songs from libraries they can open — where they can play it, queue it or **＋ Save a copy**. Nobody else can change yours. An admin can turn public playlists off (**Settings → Features**).

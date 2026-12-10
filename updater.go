@@ -299,6 +299,11 @@ type ServerSettings struct {
 	TVConvertOff bool `json:"tvConvertOff,omitempty"`
 	// Apps older than MinClient may not use this server (minclient.go) — while MinClientOn.
 	MinClientOn bool `json:"minClientOn,omitempty"`
+	// Users may make their playlists public (playlists.go).
+	PublicPlaylistsOff bool `json:"publicPlaylistsOff,omitempty"`
+	// Pictures behind each user's music player (playerlook.go).
+	PlayerBgOff   bool `json:"playerBgOff,omitempty"`
+	PlayerBgMaxMB int  `json:"playerBgMaxMB,omitempty"` // 0 = 8
 	// Splash screen when Delos opens (splash.go).
 	SplashOn      bool     `json:"splashOn,omitempty"`
 	SplashWhere   string   `json:"splashWhere,omitempty"` // both / web / apps
@@ -460,6 +465,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		LogKeepDays      *int                     `json:"logKeepDays"`
 		DecorOn          *bool                    `json:"decorOn"`
 		SplashOn         *bool                    `json:"splashOn"`
+		PlayerBgOn       *bool                    `json:"playerBgOn"`
+		PublicPlaylists  *bool                    `json:"publicPlaylists"`
+		PlayerBgMaxMB    *int                     `json:"playerBgMaxMB"`
 		SplashWhere      *string                  `json:"splashWhere"`
 		SplashFrom       *string                  `json:"splashFrom"`
 		SplashList       *[]string                `json:"splashList"`
@@ -584,6 +592,15 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.TVConvert != nil {
 		cur.TVConvertOff = !*b.TVConvert
+	}
+	if b.PublicPlaylists != nil {
+		cur.PublicPlaylistsOff = !*b.PublicPlaylists
+	}
+	if b.PlayerBgOn != nil {
+		cur.PlayerBgOff = !*b.PlayerBgOn
+	}
+	if b.PlayerBgMaxMB != nil {
+		cur.PlayerBgMaxMB = playerBgMaxMB(*b.PlayerBgMaxMB)
 	}
 	if b.SplashOn != nil {
 		cur.SplashOn = *b.SplashOn
@@ -854,9 +871,9 @@ func (s *Server) adminSettings() map[string]any {
 	return map[string]any{"autoUpdate": cur.AutoUpdate, "tmdbKeySet": cur.TMDBKey != "", "tmdbLang": cur.TMDBLang, "rtorrent": cur.RTorrent, "userLibRoot": s.userLibRoot(),
 		"seed": s.seedSettings(),
 		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff,
-			"tvCast": !cur.TVCastOff, "tvConvert": !cur.TVConvertOff},
+			"tvCast": !cur.TVCastOff, "tvConvert": !cur.TVConvertOff, "publicPlaylists": !cur.PublicPlaylistsOff},
 		"chat": map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
-		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(), "minClient": s.minClientStatus(), "decor": s.decorAdmin(), "splash": s.splashAdmin(),
+		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(), "minClient": s.minClientStatus(), "decor": s.decorAdmin(), "splash": s.splashAdmin(), "playerBg": map[string]any{"on": !cur.PlayerBgOff, "maxMB": playerBgMaxMB(cur.PlayerBgMaxMB)},
 		"webhooks": s.webhookSettings()}
 }
 

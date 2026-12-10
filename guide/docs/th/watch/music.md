@@ -60,3 +60,9 @@
 - **Presets** — Thrash, Groove, Black metal, Death, Doom, Synthwave, Party, Classic
 
 วาดในเบราว์เซอร์จากเพลงที่กำลังเล่น (server ไม่ต้องทำอะไร) ประมาณ 30 ครั้งต่อวินาที และเฉพาะตอนมีเพลงเล่นอยู่และแถบเพลงแสดงอยู่ Spectrum กับจังหวะต้องเปิด Delos จาก address ของตัวเอง
+
+**Background** (🎨 สำหรับคนที่ล็อกอิน): ใส่รูปหรือ GIF ของตัวเองเป็นพื้นหลังแถบเพลง อัปโหลดจากเครื่องหรือใส่ลิงก์ก็ได้ (server เก็บสำเนาไว้) เลือกได้ **Fill / Fit / Tile**, **Pan** หรือ **Zoom** ให้รูปนิ่งขยับได้ และ **Darken** ปรับความมืด สไตล์และรูปเก็บไว้กับบัญชี เปิดเบราว์เซอร์ไหนก็เหมือนกัน admin ปิดหรือจำกัดขนาดรูปได้ที่ **Settings → Features**
+
+## Public playlists {#public-playlists}
+
+ใน playlist ของเรา ปุ่ม **🔒 Private** / **🌐 Public** สลับว่าคนอื่นเห็นหรือไม่ อันที่ public จะขึ้นให้คนอื่นใน **Listen now → Playlists from others** (เห็นเฉพาะเพลงจาก library ที่เขามีสิทธิ์) เขากดเล่น, ใส่คิว หรือ **＋ Save a copy** ได้ แต่แก้ของเราไม่ได้ admin ปิด public playlists ได้ที่ **Settings → Features**

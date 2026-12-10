@@ -400,6 +400,8 @@
       <label title="A Trailer button on films and series: the trailer on YouTube, found through TMDB"><input type="checkbox" name="trl"> Trailers</label>
       <label title="Play on… → a TV straight from a phone or the web, with no PC at home: the TV fetches the file from this server with a token for that one file (a few hours, read-only)"><input type="checkbox" name="tvc"> Play on TV without a PC</label>
       <label title="For those TVs, this server turns sound they can't play (DTS, TrueHD) into AC3 — the picture is copied, never re-encoded. Off: such files can only go through a PC at home"><input type="checkbox" name="tvconv"> …and convert their sound here</label>
+      <label title="People may make a playlist public: the others see it in Listen now → Playlists from others (only the songs from libraries they can open)"><input type="checkbox" name="pubpl"> Public playlists</label>
+      <label title="People may put a picture or GIF of their own behind their music player (🎨 → Background)"><input type="checkbox" name="plbg"> Player backgrounds, up to <input type="number" name="plbgmb" min="1" max="50" style="width:52px"> MB</label>
       <span class="sp" style="flex:1"></span>
       <button class="primary">Save</button>
     </form>
@@ -1237,6 +1239,8 @@
       if (document.activeElement.form !== ff) {
         ff.lyrics.checked = fe.lyrics; ff.trick.checked = fe.trickplay; ff.req.checked = fe.requests; ff.trl.checked = fe.trailers !== false;
         ff.tvc.checked = fe.tvCast !== false; ff.tvconv.checked = fe.tvConvert !== false; ff.tvconv.disabled = !ff.tvc.checked;
+        ff.pubpl.checked = fe.publicPlaylists !== false;
+        if (st.playerBg) { ff.plbg.checked = st.playerBg.on; ff.plbgmb.value = st.playerBg.maxMB; }
         const src = fe.lyricsSource || '';
         ff.lsrc.value = src === '' || src === 'off' ? src : 'custom';
         ff.lurl.value = ff.lsrc.value === 'custom' ? src : '';
@@ -1811,7 +1815,7 @@
     const src = f.lsrc.value === 'custom' ? f.lurl.value.trim() : f.lsrc.value;
     if (f.lsrc.value === 'custom' && !/^https?:\/\//.test(src)) return toast('Enter the server address (http:// or https://)');
     try {
-      renderMeta(await api('admin/settings', { method: 'POST', body: { lyrics: f.lyrics.checked, lyricsSource: src, trickplay: f.trick.checked, requests: f.req.checked, trailers: f.trl.checked, tvCast: f.tvc.checked, tvConvert: f.tvconv.checked } }));
+      renderMeta(await api('admin/settings', { method: 'POST', body: { lyrics: f.lyrics.checked, lyricsSource: src, trickplay: f.trick.checked, requests: f.req.checked, trailers: f.trl.checked, tvCast: f.tvc.checked, tvConvert: f.tvconv.checked, publicPlaylists: f.pubpl.checked, playerBgOn: f.plbg.checked, playerBgMaxMB: +f.plbgmb.value || 8 } }));
       document.activeElement.blur(); toast('Saved');
     } catch (x) { toast(x.message); }
   };
