@@ -53,6 +53,8 @@
         button{padding:8px 14px;border-radius:6px;border:1px solid #2a313c;background:#222833;color:#d7dce4;font:inherit;cursor:pointer}
         button.primary{background:#2b6fd6;border-color:#2b6fd6;color:#fff}
         .msg{color:#ff8080;font-size:13px;min-height:1em;margin-top:8px}
+        label.ck{display:flex;gap:8px;align-items:center;text-transform:none;letter-spacing:0;font-size:13px;color:#d7dce4;margin-top:14px}
+        label.ck input{width:auto}
       </style>
       <div class="bg"><form class="box">
         <h2>Settings</h2>
@@ -65,6 +67,7 @@
         <label>Preferred subtitle languages</label><input name="subLang" placeholder="tha,eng">
         <div class="hint">Comma-separated ISO codes, first match wins. Per-file choices are remembered.</div>
         <label>Max height when transcoding</label><input name="maxh" type="number" min="240" max="2160" step="1">
+        <label class="ck"><input type="checkbox" name="splash"> Splash screen when Delos opens (if the server has one)</label>
         <div class="msg"></div>
         <div class="row">
           <button type="button" data-act="refresh" title="Rescan the server's libraries">⟳ Reload libraries</button>
@@ -76,12 +79,14 @@
       </form></div>`;
     const form = root.querySelector('form');
     for (const k of Object.keys(DEFAULTS)) form.elements[k].value = s[k] ?? '';
+    form.elements.splash.checked = !lsGet('splashOff', false);
     const close = () => host.remove();
     const collect = () => {
       const n = {};
       for (const k of Object.keys(DEFAULTS)) n[k] = form.elements[k].value.trim();
       n.maxh = parseInt(n.maxh, 10) || 1080;
       saveSettings(n);
+      lsSet('splashOff', !form.elements.splash.checked);
       return n;
     };
     form.addEventListener('submit', (e) => { e.preventDefault(); const n = collect(); if (n) { close(); onSaved && onSaved(n); } });
@@ -6136,6 +6141,169 @@
       catch (_) { lsSet('partyId', null); }
     }
 
+    // ------------------------------------------------------------ splash screen (splash.go)
+    // A film or series from the library for a moment when Delos opens, while the libraries load
+    // underneath — never longer than the admin's seconds, gone at a click or key, and not at all
+    // if its picture isn't here within 1.5 s.
+    function splashShow(sp) {
+      const prev = new URLSearchParams(location.search).get('splash'); // /admin's Preview
+      if (prev && SPLASH_INTROS[prev]) return SPLASH_INTROS[prev](Math.max(3, (sp && sp.secs) || 4), { user: BR.me?.user });
+      if (!sp || !sp.web || (!sp.pick && !sp.intro) || lsGet('splashOff', false)) return;
+      if (location.hash && location.hash !== '#/' && location.hash !== '#') return; // a link to somewhere: go there
+      const day = new Date().toDateString();
+      if (sp.every === 'day' && lsGet('splashDay', '') === day) return;
+      try { if (sp.every === 'session' && sessionStorage.getItem('smkvSplash')) return; } catch { /* private mode */ }
+      const secs = Math.max(1, Math.min(10, sp.secs || 3));
+      const seen = () => { lsSet('splashDay', day); try { sessionStorage.setItem('smkvSplash', '1'); } catch { /* private mode */ } };
+      const intro = () => { if (sp.intro && SPLASH_INTROS[sp.intro]) { seen(); SPLASH_INTROS[sp.intro](Math.max(3, secs), sp); } };
+      const p = sp.pick;
+      if (!p || !p.backdrop) return intro();
+      const img = new Image();
+      let gone = false;
+      const giveUp = setTimeout(() => { gone = true; img.src = ''; intro(); }, 1500); // slow picture: an intro instead
+      img.onerror = () => { if (!gone) { gone = true; clearTimeout(giveUp); intro(); } };
+      img.onload = () => {
+        clearTimeout(giveUp);
+        if (gone) return;
+        seen();
+        const meta = [p.year, ...(p.genres || []).slice(0, 3), p.director ? 'dir. ' + p.director : ''].filter(Boolean).map(esc).join(' · ');
+        splashFrame('film', `<div class="bg" style="background-image:url('${esc(img.src)}')"></div><div class="shade"></div>
+          <div class="txt"><small>Delos presents</small><h1>${esc(p.title)}</h1>${meta ? `<div class="meta">${meta}</div>` : ''}${p.tagline ? `<i>${esc(p.tagline)}</i>` : ''}
+          <div class="act"><button type="button" data-a="open">${p.kind === 'show' ? '▶ Open the series' : '▶ Open the film'}</button><button type="button" data-a="skip">Skip</button></div></div>`, secs, () => {
+          if (p.kind === 'show') location.hash = `#/show/${encodeURIComponent(p.lib)}/${encodeURIComponent(p.key)}`;
+          else movieDetail(p.lib, p.key).catch(() => {});
+        });
+      };
+      img.src = tmdbLocal(p.backdrop);
+    }
+
+    // splashFrame: the full-screen layer every splash uses — gone after secs, at a click or a key.
+    function splashFrame(kind, inner, secs, onOpen, onClose) {
+      const el = document.createElement('div');
+      el.id = 'smkv-splash';
+      el.className = 'k-' + kind;
+      el.style.setProperty('--secs', secs + 's');
+      el.innerHTML = inner + `<a class="off" href="javascript:void 0" data-a="off" title="Settings (⚙) turns it back on">Don't show in this browser</a><div class="bar"></div>`;
+      document.body.appendChild(el);
+      let t = 0;
+      const close = () => {
+        if (!el.isConnected || el.classList.contains('out')) return;
+        clearTimeout(t); removeEventListener('keydown', onKey, true);
+        el.classList.add('out'); setTimeout(() => { el.remove(); onClose && onClose(); }, 450);
+      };
+      const onKey = (e) => { e.preventDefault(); e.stopPropagation(); close(); };
+      addEventListener('keydown', onKey, true);
+      el.addEventListener('click', (e) => {
+        const a = e.target.closest('[data-a]')?.dataset.a;
+        close();
+        if (a === 'off') { lsSet('splashOff', true); toast('The splash screen won’t show in this browser'); }
+        if (a === 'open' && onOpen) onOpen();
+      });
+      t = setTimeout(close, secs * 1000);
+      return el;
+    }
+
+    // ---- the intros: Delos's own, drawn here (nothing to download)
+    const splashLogo = '<div class="logo">Delos</div>';
+    // a canvas the size of the window, redrawn until the splash goes
+    function splashCanvas(el, draw) {
+      const cv = el.querySelector('canvas'), cx = cv.getContext('2d'), t0 = performance.now();
+      const fit = () => { cv.width = innerWidth; cv.height = innerHeight; };
+      fit();
+      const loop = (now) => { if (!el.isConnected) return; draw(cx, cv.width, cv.height, (now - t0) / 1000); requestAnimationFrame(loop); };
+      requestAnimationFrame(loop);
+    }
+    const SPLASH_INTROS = {
+      // a ship's computer comes up, line by line
+      terminal(secs, sp) {
+        const who = String(sp.user || 'guest').toUpperCase();
+        const lines = [
+          `DELOS MEDIA CORE · ${BR.me?.version || ''}`,
+          'DELOS SYSTEMS — SEEDBOX DIVISION',
+          '',
+          '> POWER ................................ OK',
+          '> MOUNTING ARCHIVE ..................... OK',
+          '> CALIBRATING PROJECTOR ................ OK',
+          `> CREW: ${who} `.padEnd(39, '.') + ' AUTHORIZED',
+          '> OPENING THE VAULT',
+        ];
+        const el = splashFrame('terminal', `<div class="term"><pre></pre></div>${splashLogo}`, secs);
+        const pre = el.querySelector('pre'), all = lines.join('\n'), typeFor = secs * 1000 * 0.62;
+        const t0 = performance.now();
+        const tick = () => {
+          if (!el.isConnected) return;
+          const n = Math.min(all.length, Math.round(all.length * (performance.now() - t0) / typeFor));
+          pre.textContent = all.slice(0, n) + (Math.floor(performance.now() / 400) % 2 ? '█' : ' ');
+          if (n >= all.length) el.classList.add('done');
+          setTimeout(tick, 30);
+        };
+        tick();
+      },
+      // stars, then streaks, then a flash — and the logo
+      hyperspace(secs) {
+        const el = splashFrame('hyperspace', `<canvas></canvas><div class="flash"></div>${splashLogo}`, secs);
+        const stars = Array.from({ length: 420 }, () => ({ a: Math.random() * 6.2832, d: Math.random() * 0.9 + 0.02, z: Math.random() }));
+        const jump = secs * 0.55;
+        splashCanvas(el, (cx, W, H, t) => {
+          const cxm = W / 2, cym = H / 2, R = Math.hypot(W, H) / 2;
+          const speed = t < jump ? 0.03 + 0.5 * Math.pow(t / jump, 3) : 2.2;
+          cx.fillStyle = t < jump ? 'rgba(0,0,8,0.55)' : 'rgba(0,0,8,0.25)';
+          cx.fillRect(0, 0, W, H);
+          cx.lineCap = 'round';
+          for (const s of stars) {
+            const d0 = s.d;
+            s.d *= 1 + speed * 0.06 * (0.5 + s.z);
+            if (s.d > 1.2) { s.d = Math.random() * 0.05 + 0.01; continue; }
+            const x0 = cxm + Math.cos(s.a) * d0 * R, y0 = cym + Math.sin(s.a) * d0 * R;
+            const x1 = cxm + Math.cos(s.a) * s.d * R, y1 = cym + Math.sin(s.a) * s.d * R;
+            cx.strokeStyle = `rgba(${200 + 55 * s.z},${220 + 35 * s.z},255,${Math.min(1, s.d * 1.6)})`;
+            cx.lineWidth = 0.6 + s.d * 2.4;
+            cx.beginPath(); cx.moveTo(x0, y0); cx.lineTo(x1 + 0.1, y1 + 0.1); cx.stroke();
+          }
+        });
+        el.style.setProperty('--jump', jump + 's');
+      },
+      // three titles slam in, the screen shakes, sparks fly
+      action(secs) {
+        const step = secs / 4;
+        const words = ['ONE SERVER.', 'EVERY STORY.', 'DELOS'];
+        const el = splashFrame('action', `<canvas></canvas><div class="flare"></div><div class="slams">${words.map((w, i) => `<b style="animation-delay:${(i * step).toFixed(2)}s${i === 2 ? `;animation-duration:${step * 1.6}s;animation-fill-mode:forwards` : `;animation-duration:${step}s`}" class="${i === 2 ? 'last' : ''}">${w}</b>`).join('')}</div>`, secs);
+        el.style.setProperty('--step', step + 's');
+        const sparks = [];
+        splashCanvas(el, (cx, W, H, t) => {
+          cx.clearRect(0, 0, W, H);
+          if (sparks.length < 160) for (let i = 0; i < 4; i++) sparks.push({ x: Math.random() * W, y: H + 10, vx: (Math.random() - 0.5) * 120, vy: -(150 + Math.random() * 380), life: 1 + Math.random() * 1.6, age: 0 });
+          cx.globalCompositeOperation = 'lighter';
+          for (let i = sparks.length - 1; i >= 0; i--) {
+            const s = sparks[i];
+            s.age += 1 / 60; s.x += s.vx / 60; s.y += s.vy / 60; s.vy += 140 / 60;
+            if (s.age > s.life) { sparks.splice(i, 1); continue; }
+            cx.fillStyle = `rgba(255,${150 + Math.floor(80 * (1 - s.age / s.life))},40,${1 - s.age / s.life})`;
+            cx.fillRect(s.x, s.y, 2.2, 2.2);
+          }
+          cx.globalCompositeOperation = 'source-over';
+        });
+      },
+      // static, a flicker, a red glitch… something's in the library
+      horror(secs) {
+        const el = splashFrame('horror', `<canvas></canvas><div class="glitch" data-t="Delos">Delos</div><div class="whisper">it was in the library all along…</div>`, secs);
+        const cv = el.querySelector('canvas');
+        cv.width = 240; cv.height = 135; // tiny, scaled up: grainy and cheap
+        const cx = cv.getContext('2d'), im = cx.createImageData(240, 135);
+        let last = 0;
+        const loop = (now) => {
+          if (!el.isConnected) return;
+          requestAnimationFrame(loop);
+          if (now - last < 50) return;
+          last = now;
+          const d = im.data;
+          for (let i = 0; i < d.length; i += 4) { const v = Math.random() * 90 | 0; d[i] = v + 20; d[i + 1] = v * 0.4; d[i + 2] = v * 0.4; d[i + 3] = 255; }
+          cx.putImageData(im, 0, 0);
+        };
+        requestAnimationFrame(loop);
+      },
+    };
+
     // ------------------------------------------------------------ seasonal decorations (decor.go)
     // One see-through canvas over the page (clicks go through), ~30 frames a second, a few dozen
     // sprites drawn once. It stops while a film or episode plays, in a hidden tab, after 3 idle
@@ -6421,6 +6589,7 @@
       await ensureLogin();
       try {
         BR.me = await api('me');
+        splashShow(BR.me.splash);
         $('#smkv-admin').hidden = !BR.me.admin;
         document.body.classList.toggle('smkv-guest', guest());
         if (guest()) {
@@ -6595,6 +6764,62 @@ body.smkv-audio-on #smkv-app{height:calc(100vh - 76px)}
 #smkv-app #smkv-decor-badge{position:absolute;right:-14px;top:-10px;background:none;border:0;border-radius:0;padding:0;font-size:14px;line-height:1;cursor:pointer;animation:smkv-decor-pop 1.2s ease-out 1;filter:drop-shadow(0 0 4px rgba(255,255,255,.25))}
 #smkv-app #smkv-decor-badge:hover{background:none;transform:scale(1.2)}
 @keyframes smkv-decor-pop{0%{transform:scale(.2) rotate(-30deg)}60%{transform:scale(1.35) rotate(10deg)}100%{transform:none}}
+#smkv-splash{position:fixed;inset:0;z-index:2147483000;background:#000;overflow:hidden;cursor:pointer;animation:smkv-sp-in .5s ease-out}
+#smkv-splash.out{opacity:0;transition:opacity .45s}
+#smkv-splash .bg{position:absolute;inset:-2%;background:center/cover no-repeat;animation:smkv-sp-zoom calc(var(--secs) + 1.5s) ease-out forwards}
+#smkv-splash .shade{position:absolute;inset:0;background:linear-gradient(0deg,rgba(0,0,0,.92) 0%,rgba(0,0,0,.35) 45%,rgba(0,0,0,.1) 70%),linear-gradient(90deg,rgba(0,0,0,.65),transparent 60%)}
+#smkv-splash .txt{position:absolute;left:clamp(20px,6vw,90px);right:20px;bottom:clamp(40px,11vh,120px);color:#fff;max-width:900px}
+#smkv-splash .txt>*{opacity:0;animation:smkv-sp-up .7s ease-out forwards}
+#smkv-splash small{display:block;font-size:12px;letter-spacing:.35em;text-transform:uppercase;color:#cfd6e2;animation-delay:.15s}
+#smkv-splash h1{margin:8px 0 6px;font-size:clamp(34px,7vw,84px);line-height:1.02;font-weight:800;letter-spacing:-.01em;text-shadow:0 4px 30px rgba(0,0,0,.6);animation-delay:.3s}
+#smkv-splash .meta{font-size:15px;color:#d7dce4;animation-delay:.45s}
+#smkv-splash i{display:block;margin-top:10px;font-size:clamp(16px,2.2vw,22px);color:#f0e6c8;animation-delay:.6s}
+#smkv-splash .act{display:flex;gap:10px;margin-top:22px;animation-delay:.75s}
+#smkv-splash .act button{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.25);color:#fff;border-radius:8px;padding:9px 16px;font-size:14px;cursor:pointer;backdrop-filter:blur(6px)}
+#smkv-splash .act button[data-a=open]{background:#fff;color:#111;border-color:#fff;font-weight:600}
+#smkv-splash .off{position:absolute;right:18px;bottom:16px;font-size:12px;color:#8b95a5;text-decoration:none}
+#smkv-splash .off:hover{color:#fff}
+#smkv-splash .bar{position:absolute;left:0;bottom:0;height:3px;background:#4a9eff;width:100%;transform-origin:left;animation:smkv-sp-bar var(--secs) linear forwards}
+@keyframes smkv-sp-in{from{opacity:0}}
+@keyframes smkv-sp-zoom{from{transform:scale(1.12)}to{transform:scale(1)}}
+@keyframes smkv-sp-up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes smkv-sp-bar{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@media (prefers-reduced-motion:reduce){#smkv-splash .bg,#smkv-splash .txt>*{animation:none;opacity:1}}
+#smkv-splash canvas{position:absolute;inset:0;width:100%;height:100%}
+#smkv-splash .logo{position:absolute;inset:0;display:grid;place-items:center;font-size:clamp(56px,12vw,150px);font-weight:800;letter-spacing:-.02em;color:#fff;opacity:0;pointer-events:none}
+#smkv-splash.k-terminal{background:radial-gradient(ellipse at center,#14100a 0%,#000 75%)}
+#smkv-splash.k-terminal::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.35) 0 1px,transparent 1px 3px)}
+#smkv-splash .term{position:absolute;left:clamp(16px,8vw,120px);top:clamp(30px,14vh,160px);right:16px}
+#smkv-splash .term pre{margin:0;font:clamp(12px,1.7vw,19px)/1.6 ui-monospace,"Cascadia Mono",Menlo,Consolas,monospace;color:#ffb000;text-shadow:0 0 8px rgba(255,176,0,.6);white-space:pre-wrap}
+#smkv-splash.k-terminal .logo{color:#ffb000;text-shadow:0 0 24px rgba(255,176,0,.7);font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.2em}
+#smkv-splash.k-terminal.done .logo{animation:smkv-sp-flick .7s steps(6) forwards}
+#smkv-splash.k-terminal.done .term{opacity:.25;transition:opacity .4s}
+@keyframes smkv-sp-flick{0%{opacity:0}20%{opacity:.8}30%{opacity:.1}55%{opacity:1}70%{opacity:.4}100%{opacity:1}}
+#smkv-splash.k-hyperspace{background:#000008}
+#smkv-splash .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;animation:smkv-sp-flash .9s ease-out var(--jump) forwards}
+@keyframes smkv-sp-flash{0%{opacity:0}12%{opacity:.95}100%{opacity:0}}
+#smkv-splash.k-hyperspace .logo{text-shadow:0 0 30px #4a9eff,0 0 80px #4a9eff;animation:smkv-sp-logo 1s ease-out calc(var(--jump) + .15s) forwards}
+@keyframes smkv-sp-logo{from{opacity:0;transform:scale(.4);filter:blur(10px)}to{opacity:1;transform:none;filter:none}}
+#smkv-splash.k-action{background:radial-gradient(ellipse at 50% 120%,#5a1d00 0%,#160600 50%,#000 80%)}
+#smkv-splash.k-action .slams{position:absolute;inset:0;display:grid;place-items:center}
+#smkv-splash.k-action .slams b{grid-area:1/1;font-size:clamp(40px,9vw,120px);font-weight:900;font-style:italic;letter-spacing:.02em;color:#fff;text-shadow:0 0 30px rgba(255,120,0,.8),4px 4px 0 #ff5a00;opacity:0;animation-name:smkv-sp-slam;animation-timing-function:cubic-bezier(.2,1.4,.4,1)}
+#smkv-splash.k-action .slams b.last{font-size:clamp(64px,15vw,190px);color:#ffd27a}
+@keyframes smkv-sp-slam{0%{opacity:0;transform:scale(3.2)}18%{opacity:1;transform:scale(1)}80%{opacity:1;transform:scale(1.05)}100%{opacity:0;transform:scale(1.1)}}
+#smkv-splash.k-action .slams{animation:smkv-sp-shake var(--step) linear infinite}
+@keyframes smkv-sp-shake{0%,16%,100%{transform:none}3%{transform:translate(-9px,5px)}6%{transform:translate(8px,-6px)}9%{transform:translate(-5px,-3px)}12%{transform:translate(4px,4px)}}
+#smkv-splash .flare{position:absolute;left:-40%;top:50%;width:80%;height:6px;margin-top:-3px;background:radial-gradient(ellipse at center,rgba(255,220,160,.95),rgba(255,140,0,.35) 40%,transparent 70%);filter:blur(2px);animation:smkv-sp-flare var(--secs) linear forwards}
+@keyframes smkv-sp-flare{to{left:70%}}
+#smkv-splash.k-horror{background:#000}
+#smkv-splash.k-horror canvas{image-rendering:pixelated;opacity:.35;animation:smkv-sp-fl 1.6s steps(1) infinite}
+#smkv-splash.k-horror::after{content:"";position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 200px 60px #000;background:radial-gradient(ellipse at center,transparent 40%,rgba(90,0,0,.45))}
+@keyframes smkv-sp-fl{0%{opacity:.35}7%{opacity:.08}9%{opacity:.5}40%{opacity:.3}43%{opacity:.6}46%{opacity:.25}}
+#smkv-splash .glitch{position:absolute;inset:0;display:grid;place-items:center;font-size:clamp(60px,13vw,170px);font-weight:900;color:#d40000;font-family:Georgia,"Times New Roman",serif;letter-spacing:.05em;text-shadow:3px 0 rgba(0,255,255,.35),-3px 0 rgba(255,0,0,.6);animation:smkv-sp-gl 2.2s steps(1) infinite,smkv-sp-in 1.4s ease-in}
+#smkv-splash .glitch::before,#smkv-splash .glitch::after{content:attr(data-t);position:absolute;inset:0;display:grid;place-items:center}
+#smkv-splash .glitch::before{color:#0ff;opacity:.25;clip-path:inset(30% 0 52% 0);transform:translate(-8px)}
+#smkv-splash .glitch::after{color:#f00;opacity:.6;clip-path:inset(62% 0 18% 0);transform:translate(9px)}
+@keyframes smkv-sp-gl{0%{transform:none;opacity:1}8%{transform:translate(4px,-2px) skewX(8deg);opacity:.7}10%{transform:none;opacity:1}47%{opacity:.15}49%{opacity:1}73%{transform:translate(-6px,1px);opacity:.85}75%{transform:none}}
+#smkv-splash .whisper{position:absolute;left:0;right:0;bottom:22%;text-align:center;color:#9a1b1b;font:italic clamp(14px,2vw,20px) Georgia,serif;letter-spacing:.2em;opacity:0;animation:smkv-sp-up 1.2s ease-out 1s forwards}
+@media (prefers-reduced-motion:reduce){#smkv-splash .slams,#smkv-splash .glitch,#smkv-splash.k-horror canvas{animation:none}}
 #smkv-decor{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:28;display:none}
 body.smkv-decor-horror #smkv-decor{box-shadow:inset 0 0 140px rgba(110,0,0,.55)}
 .smkv-sp{flex:1}

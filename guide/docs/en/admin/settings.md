@@ -53,6 +53,17 @@ Turn on **Turn away apps older than** and give a version (like `2.9.0`) to stop 
 
 Below the setting: every app used in the last 60 days with its version, and which of them the version you type would turn away — before you save. The version can't be newer than the server's own (no app that new exists). Turn it off to let every app in again.
 
+## Splash screen {#splash}
+
+For a moment when Delos opens — on the web, in the apps, or both — something fills the screen while the libraries load underneath:
+
+- **Films & series:** one from the libraries (that person may see), with its backdrop, title, year, genres and TMDB tagline, and **Open** to go straight to it. Any film or series with a backdrop, or **only these** — type to add titles (your Alien, Star Wars, Rambo…).
+- **Intros**, Delos's own: **Computer boot** (amber text on a ship's computer), **Hyperspace** (stars stretch, a flash, the logo), **Action** (titles slam in, sparks), **Horror** (static and a red glitch). **preview** opens each on the web.
+
+With both on, films and intros take turns. **For** sets the seconds (intros take at least 3), **How often**: every time it opens, once per visit, or once a day.
+
+It never holds anything up: a click, a tap or a key skips it, and a film whose picture isn't there within 1.5 s gives way to an intro (or to nothing). Links to a page go straight there. Each viewer can turn it off for themselves — **Don't show in this browser / on this device** on the splash, and back on in Settings. Taglines for titles matched by an older Delos are fetched the first time they come up.
+
 ## Seasonal decorations {#decorations}
 
 Dresses up the **web app** on the days you choose: fireworks at New Year, lanterns at Chinese New Year, hearts at Valentine's, water at Songkran, ghosts and bats at Halloween (or **Halloween, gory**: blood running down from the top of the window and splattering over the page, bats and skulls), floating lanterns at Loy Krathong and snow at Christmas — and the **Delos** logo gets that day's colours and a little badge. Turn on **Decorate the web app on these days**, tick the ones you want and give their dates:

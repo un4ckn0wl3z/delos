@@ -82,6 +82,7 @@ type Server struct {
 	intros      *Intros
 	introRun    introRunner
 	tmdbImgs    *tmdbImages
+	taglines    taglineCache // splash.go
 	seeds       *SeedBook
 	discord     *Discord
 	requests    *Requests
@@ -258,6 +259,7 @@ func main() {
 	s.staticRoutes(mux)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	s.logRoutes(mux)
+	mux.HandleFunc("GET /api/admin/splash/search", s.adminOnly(s.handleSplashSearch))
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/me", s.auth(s.handleMe))
 	mux.HandleFunc("POST /api/me/password", s.auth(s.handleOwnPassword))
@@ -546,7 +548,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
-	me := map[string]any{"user": userOf(r), "admin": isAdmin(r), "roles": s.users.RoleNames(userOf(r)), "editor": s.canEdit(r), "downloader": s.users.IsDownloader(userOf(r)), "offline": s.users.IsOffline(userOf(r)), "playSave": s.users.CanPlaySave(userOf(r)), "avatar": s.avatars.Version(userOf(r)), "version": version, "https": s.tls.Enabled(), "chatMaxMB": s.settings.Get().ChatMaxMB, "features": s.features(), "discordAppId": s.settings.Get().DiscordAppID, "discord": s.discordConfig(), "discordInvite": s.discordInvite(), "decor": s.decorFor()}
+	me := map[string]any{"user": userOf(r), "admin": isAdmin(r), "roles": s.users.RoleNames(userOf(r)), "editor": s.canEdit(r), "downloader": s.users.IsDownloader(userOf(r)), "offline": s.users.IsOffline(userOf(r)), "playSave": s.users.CanPlaySave(userOf(r)), "avatar": s.avatars.Version(userOf(r)), "version": version, "https": s.tls.Enabled(), "chatMaxMB": s.settings.Get().ChatMaxMB, "features": s.features(), "discordAppId": s.settings.Get().DiscordAppID, "discord": s.discordConfig(), "discordInvite": s.discordInvite(), "decor": s.decorFor(), "splash": s.splashFor(r)}
 	if isGuest(r) {
 		// a guest only browses and watches: no editing, downloads, saving files or requests
 		feats := s.features()

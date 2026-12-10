@@ -208,6 +208,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           SwitchListTile(
+            title: const Text('Splash screen when Delos opens'),
+            subtitle: const Text('When the server has one: a film from the library or an intro, for a moment while the app loads.'),
+            value: !s.splashOff,
+            onChanged: (v) => setState(() => s.splashOff = !v),
+          ),
+          SwitchListTile(
             title: const Text('Skip intros by itself'),
             subtitle: const Text('In series where the admin found the intros: jump over them, instead of showing a ⏭ Skip intro button.'),
             value: s.autoSkipIntro,

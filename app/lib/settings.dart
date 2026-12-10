@@ -324,6 +324,13 @@ class Settings {
   /// The player's Stats box (player_stats.dart), off by default.
   bool get playerStats => _p.getBool('playerStats') ?? false;
   set playerStats(bool v) => _p.setBool('playerStats', v);
+
+  /// The server's splash screen when the app opens (screens/splash.dart): this device can say no.
+  bool get splashOff => _p.getBool('splashOff') ?? false;
+  set splashOff(bool v) => _p.setBool('splashOff', v);
+  /// The day it last showed ("once a day").
+  String get splashDay => _p.getString('splashDay') ?? '';
+  set splashDay(String v) => _p.setString('splashDay', v);
   set autoSkipIntro(bool v) => _p.setBool('autoSkipIntro', v);
   bool get playSaveAll => _p.getBool('playSaveAll') ?? false;
   set playSaveAll(bool v) => _p.setBool('playSaveAll', v);

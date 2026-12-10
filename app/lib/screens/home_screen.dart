@@ -34,6 +34,7 @@ import 'remote.dart';
 import 'requests.dart';
 import 'settings_screen.dart';
 import 'shows.dart';
+import 'splash.dart';
 
 /// Shared state handed to every view.
 class AppCtx {
@@ -213,6 +214,7 @@ class _HomeScreenState extends State<HomeScreen> {
       app.audio.lyrics = app.features['lyrics'] != false;
       if (!app.downloader && section == 3) section = 0;
       if (mounted) setState(() {});
+      if (mounted) unawaited(Splash.maybe(context, app, m['splash']));
       // carry on listening: what played last, here or on another device, paused where it was
       if (AutoTest.config == null) {
         app.audio.restore().then((from) {

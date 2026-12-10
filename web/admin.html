@@ -418,6 +418,38 @@
   </section>
 
   <section data-tab="settings">
+    <h2>Splash screen</h2>
+    <form id="splash-form" style="font-size:13px">
+      <div class="add" style="border-top:none;flex-wrap:wrap;gap:10px 18px">
+        <label title="When Delos opens, an intro or a film / series from the library fills the screen for a moment while the libraries load. A click or key skips it; it's left out when its picture isn't there in 1.5 s. Each viewer can turn it off for themselves."><input type="checkbox" name="on"> Show a splash screen when Delos opens</label>
+        <label class="dim">On <select name="where"><option value="both">the web and the apps</option><option value="web">the web only</option><option value="apps">the apps only</option></select></label>
+        <label class="dim">For <select name="secs"><option value="1">1 s</option><option value="2">2 s</option><option value="3">3 s</option><option value="4">4 s</option><option value="5">5 s</option><option value="6">6 s</option><option value="8">8 s</option><option value="10">10 s</option></select></label>
+        <label class="dim">How often <select name="every"><option value="open">every time it opens</option><option value="session">once per visit (web: until the tab closes)</option><option value="day">once a day</option></select></label>
+        <span class="sp" style="flex:1"></span>
+        <button class="primary">Save</button>
+      </div>
+      <div style="display:flex;gap:8px 18px;flex-wrap:wrap;margin:4px 0 8px;align-items:center">
+        <b style="font-weight:600">Intros</b>
+        <label title="A ship's computer boots up, line by line, in amber"><input type="checkbox" name="intro" value="terminal"> Computer boot</label> <a href="./?splash=terminal" target="_blank" class="dim">preview</a>
+        <label title="Stars stretch into a jump to hyperspace, a flash, the logo"><input type="checkbox" name="intro" value="hyperspace"> Hyperspace</label> <a href="./?splash=hyperspace" target="_blank" class="dim">preview</a>
+        <label title="Action-movie titles slam in, the screen shakes, sparks fly"><input type="checkbox" name="intro" value="action"> Action</label> <a href="./?splash=action" target="_blank" class="dim">preview</a>
+        <label title="Static, flicker and a red glitch"><input type="checkbox" name="intro" value="horror"> Horror</label> <a href="./?splash=horror" target="_blank" class="dim">preview</a>
+      </div>
+      <div style="display:flex;gap:18px;flex-wrap:wrap;margin:4px 0 8px;align-items:center">
+        <label title="A film or series from the libraries: its backdrop, title and tagline. With intros on too, they take turns."><b style="font-weight:600"><input type="checkbox" name="films"> Films &amp; series</b></label>
+        <label><input type="radio" name="from" value="all"> Any film or series with a backdrop <span class="dim" id="splash-total"></span></label>
+        <label><input type="radio" name="from" value="list"> Only these:</label>
+      </div>
+      <div id="splash-list" class="chips" style="margin:0 0 8px"></div>
+      <div style="position:relative;max-width:460px">
+        <input id="splash-q" placeholder="Add a title — Alien, Star Wars, Rambo…" autocomplete="off" style="width:100%">
+        <div id="splash-res" hidden style="position:absolute;left:0;right:0;top:100%;z-index:5;max-height:300px;overflow:auto;background:var(--panel,#161a21);border:1px solid #2a313c;border-radius:6px"></div>
+      </div>
+      <div class="dim" style="margin-top:6px">One is picked at random each time, from what that person may see. Taglines come from TMDB (for titles matched earlier, the first time they come up).</div>
+    </form>
+  </section>
+
+  <section data-tab="settings">
     <h2>Seasonal decorations</h2>
     <form id="decor-form" style="font-size:13px">
       <div class="add" style="border-top:none;flex-wrap:wrap;gap:10px 18px">
@@ -1213,6 +1245,7 @@
     }
     if (st.minClient) { MINC = st.minClient; drawMinClient(true); }
     if (st.decor) { DECO = st.decor; drawDecor(); }
+    if (st.splash) { SPL = st.splash; drawSplash(); }
     if (!rankLoaded) { rankLoaded = true; loadRank(); loadLp(); loadSnaps(); loadCrashes(); }
     if (st.chat) {
       const cf = $('#chatf-form');
@@ -1825,6 +1858,65 @@
   $('#log-dlall').onclick = () => { location.href = BASE + 'api/admin/logs/download?all=1'; };
   $('#log-keep').onchange = async (e) => {
     try { await api('admin/settings', { method: 'POST', body: { logKeepDays: +e.target.value } }); toast(`Log files kept ${e.target.value} days`); } catch (x) { toast(x.message); }
+  };
+
+  // splash screen when Delos opens (splash.go)
+  let SPL = null, splList = [];
+  function drawSplash() {
+    const f = $('#splash-form'), d = SPL;
+    if (!d) return;
+    if (!f.contains(document.activeElement)) {
+      f.on.checked = d.on; f.where.value = d.where; f.secs.value = String(d.secs); f.every.value = d.every;
+      f.querySelector(`input[name=from][value=${d.from}]`).checked = true;
+      f.films.checked = d.films;
+      f.querySelectorAll('input[name=intro]').forEach((c) => (c.checked = (d.intros || []).includes(c.value)));
+      splList = d.list.map((x) => ({ ...x }));
+    }
+    drawSplashList();
+  }
+  function drawSplashList() {
+    $('#splash-list').innerHTML = splList.length ? splList.map((x, i) => `<button type="button" data-i="${i}" title="${x.missing ? 'Not in a library any more (or has no backdrop)' : esc(x.lib)} — click to remove" style="${x.missing ? 'opacity:.5;text-decoration:line-through' : ''}">${x.kind === 'show' ? '📺' : '🎬'} ${esc(x.title || x.id)}${x.year ? ' (' + x.year + ')' : ''} ✕</button>`).join('')
+      : '<span class="dim">None yet — add titles below.</span>';
+  }
+  $('#splash-list').onclick = (e) => {
+    const b = e.target.closest('button[data-i]');
+    if (b) { splList.splice(+b.dataset.i, 1); drawSplashList(); }
+  };
+  let splT = 0;
+  const splSearch = async () => {
+    const q = $('#splash-q').value.trim(), box = $('#splash-res');
+    try {
+      const r = await api('admin/splash/search?q=' + encodeURIComponent(q));
+      $('#splash-total').textContent = `(${r.total} in the libraries)`;
+      if (document.activeElement !== $('#splash-q')) return;
+      box.innerHTML = (r.results || []).map((x) => `<div data-id="${esc(x.id)}" style="padding:6px 10px;cursor:pointer;border-bottom:1px solid #222833">${x.kind === 'show' ? '📺' : '🎬'} ${esc(x.title)} <span class="dim">${x.year || ''} · ${esc(x.lib)}</span>${splList.some((y) => y.id === x.id) ? ' ✓' : ''}</div>`).join('') || '<div class="dim" style="padding:6px 10px">Nothing with a backdrop matches</div>';
+      box._r = r.results || [];
+      box.hidden = false;
+    } catch (x) { toast(x.message); }
+  };
+  $('#splash-q').oninput = () => { clearTimeout(splT); splT = setTimeout(splSearch, 200); };
+  $('#splash-q').onfocus = splSearch;
+  $('#splash-q').onblur = () => setTimeout(() => ($('#splash-res').hidden = true), 200);
+  $('#splash-q').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#splash-res').firstElementChild?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); } };
+  $('#splash-res').onmousedown = (e) => {
+    const el = e.target.closest('[data-id]');
+    if (!el) return;
+    e.preventDefault();
+    const x = ($('#splash-res')._r || []).find((y) => y.id === el.dataset.id);
+    if (x && !splList.some((y) => y.id === x.id)) splList.push(x);
+    $('#splash-form').querySelector('input[name=from][value=list]').checked = true;
+    drawSplashList(); splSearch();
+  };
+  $('#splash-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target, from = f.querySelector('input[name=from]:checked')?.value || 'all';
+    const intros = [...f.querySelectorAll('input[name=intro]:checked')].map((c) => c.value);
+    if (f.on.checked && f.films.checked && from === 'list' && !splList.length) return toast('Add a title, or choose “Any film or series”');
+    if (f.on.checked && !f.films.checked && !intros.length) return toast('Choose an intro, or Films & series');
+    try {
+      const st = await api('admin/settings', { method: 'POST', body: { splashOn: f.on.checked, splashWhere: f.where.value, splashSecs: +f.secs.value, splashEvery: f.every.value, splashFrom: from, splashList: splList.map((x) => x.id), splashFilms: f.films.checked, splashIntros: intros } });
+      document.activeElement.blur(); renderMeta(st); toast('Saved');
+    } catch (x) { toast(x.message); }
   };
 
   // seasonal decorations on the web app (decor.go; drawn by web/app.js)

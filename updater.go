@@ -299,6 +299,15 @@ type ServerSettings struct {
 	TVConvertOff bool `json:"tvConvertOff,omitempty"`
 	// Apps older than MinClient may not use this server (minclient.go) — while MinClientOn.
 	MinClientOn bool `json:"minClientOn,omitempty"`
+	// Splash screen when Delos opens (splash.go).
+	SplashOn      bool     `json:"splashOn,omitempty"`
+	SplashWhere   string   `json:"splashWhere,omitempty"` // both / web / apps
+	SplashFrom    string   `json:"splashFrom,omitempty"`  // all / list
+	SplashList    []string `json:"splashList,omitempty"`  // "m:<lib>:<tmdb id>" / "s:<lib>:<show key>"
+	SplashSecs    int      `json:"splashSecs,omitempty"`
+	SplashEvery   string   `json:"splashEvery,omitempty"`   // open / session / day
+	SplashNoFilms bool     `json:"splashNoFilms,omitempty"` // only the intros
+	SplashIntros  []string `json:"splashIntros,omitempty"`  // splashIntroIDs that are on
 	// Seasonal decorations on the web app (decor.go).
 	DecorOn     bool         `json:"decorOn,omitempty"`
 	Decor       []Decoration `json:"decor,omitempty"`
@@ -449,6 +458,14 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		MinClientOn      *bool                    `json:"minClientOn"`
 		LogKeepDays      *int                     `json:"logKeepDays"`
 		DecorOn          *bool                    `json:"decorOn"`
+		SplashOn         *bool                    `json:"splashOn"`
+		SplashWhere      *string                  `json:"splashWhere"`
+		SplashFrom       *string                  `json:"splashFrom"`
+		SplashList       *[]string                `json:"splashList"`
+		SplashSecs       *int                     `json:"splashSecs"`
+		SplashEvery      *string                  `json:"splashEvery"`
+		SplashFilms      *bool                    `json:"splashFilms"`
+		SplashIntros     *[]string                `json:"splashIntros"`
 		Decor            *[]Decoration            `json:"decor"`
 		DecorAmount      *string                  `json:"decorAmount"`
 		MinClient        *string                  `json:"minClient"`
@@ -565,6 +582,38 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.TVConvert != nil {
 		cur.TVConvertOff = !*b.TVConvert
+	}
+	if b.SplashOn != nil {
+		cur.SplashOn = *b.SplashOn
+	}
+	if b.SplashWhere != nil {
+		cur.SplashWhere = *b.SplashWhere
+	}
+	if b.SplashFrom != nil {
+		cur.SplashFrom = *b.SplashFrom
+	}
+	if b.SplashList != nil {
+		var keep []string
+		seen := map[string]bool{}
+		for _, k := range *b.SplashList {
+			if strings.Count(k, ":") >= 2 && (k[0] == 'm' || k[0] == 's') && len(k) < 300 && !seen[k] && len(keep) < 500 {
+				seen[k] = true
+				keep = append(keep, k)
+			}
+		}
+		cur.SplashList = keep
+	}
+	if b.SplashSecs != nil {
+		cur.SplashSecs = splashSecs(*b.SplashSecs)
+	}
+	if b.SplashFilms != nil {
+		cur.SplashNoFilms = !*b.SplashFilms
+	}
+	if b.SplashIntros != nil {
+		cur.SplashIntros = cleanIntros(*b.SplashIntros)
+	}
+	if b.SplashEvery != nil {
+		cur.SplashEvery = splashEvery(*b.SplashEvery)
 	}
 	if b.Decor != nil {
 		list, err := checkDecor(*b.Decor)
@@ -802,7 +851,7 @@ func (s *Server) adminSettings() map[string]any {
 		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff,
 			"tvCast": !cur.TVCastOff, "tvConvert": !cur.TVConvertOff},
 		"chat": map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
-		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(), "minClient": s.minClientStatus(), "decor": s.decorAdmin(),
+		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(), "minClient": s.minClientStatus(), "decor": s.decorAdmin(), "splash": s.splashAdmin(),
 		"webhooks": s.webhookSettings()}
 }
 

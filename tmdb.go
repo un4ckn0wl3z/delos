@@ -52,6 +52,7 @@ type MovieMeta struct {
 	Genres        []string `json:"genres,omitempty"`
 	Poster        string   `json:"poster,omitempty"`
 	Backdrop      string   `json:"backdrop,omitempty"`
+	Tagline       string   `json:"tagline,omitempty"`
 	Rating        float64  `json:"rating,omitempty"`
 	Runtime       int      `json:"runtime,omitempty"`
 	Director      string   `json:"director,omitempty"`
@@ -69,6 +70,7 @@ type ShowMeta struct {
 	Genres        []string `json:"genres,omitempty"`
 	Poster        string   `json:"poster,omitempty"`
 	Backdrop      string   `json:"backdrop,omitempty"`
+	Tagline       string   `json:"tagline,omitempty"`
 	Rating        float64  `json:"rating,omitempty"`
 	Cast          []Person `json:"cast,omitempty"`
 	Fetched       int64    `json:"fetched,omitempty"`
@@ -281,6 +283,7 @@ type tmdbDetails struct {
 	Runtime       int     `json:"runtime"`
 	PosterPath    string  `json:"poster_path"`
 	BackdropPath  string  `json:"backdrop_path"`
+	Tagline       string  `json:"tagline"`
 	VoteAverage   float64 `json:"vote_average"`
 	Genres        []struct {
 		Name string `json:"name"`
@@ -344,7 +347,7 @@ func (t *TMDB) Movie(id int) (*MovieMeta, error) {
 		return nil, err
 	}
 	m := &MovieMeta{ID: d.ID, Title: d.Title, OriginalTitle: d.OriginalTitle, Year: year(d.ReleaseDate),
-		Overview: d.Overview, Genres: d.genres(), Poster: img("w342", d.PosterPath), Backdrop: img("w1280", d.BackdropPath),
+		Overview: d.Overview, Genres: d.genres(), Poster: img("w342", d.PosterPath), Backdrop: img("w1280", d.BackdropPath), Tagline: d.Tagline,
 		Rating: d.VoteAverage, Runtime: d.Runtime, Cast: d.cast(12), Fetched: time.Now().Unix()}
 	if m.OriginalTitle == m.Title {
 		m.OriginalTitle = ""
@@ -364,7 +367,7 @@ func (t *TMDB) TV(id int) (*ShowMeta, error) {
 		return nil, err
 	}
 	sm := &ShowMeta{TMDBID: d.ID, Title: d.Name, OriginalTitle: d.OriginalName, Year: year(d.FirstAirDate),
-		Overview: d.Overview, Genres: d.genres(), Poster: img("w342", d.PosterPath), Backdrop: img("w1280", d.BackdropPath),
+		Overview: d.Overview, Genres: d.genres(), Poster: img("w342", d.PosterPath), Backdrop: img("w1280", d.BackdropPath), Tagline: d.Tagline,
 		Rating: d.VoteAverage, Cast: d.cast(12), Fetched: time.Now().Unix()}
 	if sm.OriginalTitle == sm.Title {
 		sm.OriginalTitle = ""
