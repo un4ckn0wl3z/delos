@@ -2191,7 +2191,9 @@
     if (w) WH = w;
     if (!WH) return;
     if (!WHEV) { try { WHEV = await api('admin/discord/events'); } catch (_) { return; } }
-    let libs = []; try { libs = ((await api('admin/libraries')).libraries || []).filter((l) => l.type !== 'music'); } catch (_) {}
+    let all = []; try { all = (await api('admin/libraries')).libraries || []; } catch (_) {}
+    const libs = all.filter((l) => l.type !== 'music'), mlibs = all.filter((l) => l.type === 'music');
+    const libBox = (id, list, picked) => `<span id="${id}">${list.map((l) => `<label style="margin-right:8px"><input type="checkbox" value="${esc(l.id)}"${(picked || []).includes(l.id) ? ' checked' : ''}> ${esc(l.name)}${l.owner ? ' <span class="dim">(' + esc(l.owner) + ')</span>' : ''}</label>`).join('')}</span>`;
     const el = $('#wh'), hooks = WH.hooks, evs = WH.events;
     const opt = (sel) => hooks.map((h) => `<option${h.name === sel ? ' selected' : ''}>${esc(h.name)}</option>`).join('');
     el.innerHTML = `<h3 style="margin:14px 0 4px;font-size:14px">Posts to Discord channels</h3>
@@ -2205,7 +2207,8 @@
           <td><input class="mn" value="${esc(e.mention || '')}" placeholder="—" style="width:120px"></td>
           <td><input class="tx" value="${esc(e.text || '')}" placeholder="${esc(x.Text)}" style="width:100%;min-width:220px" title="Values: ${x.Vars.map((v) => '{' + v + '}').join(' ')}"><div class="dim" style="font-size:11px">${x.Vars.map((v) => '{' + v + '}').join(' ')}</div></td></tr>`; }).join('')}</table>
         <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:8px">
-          <span>New films from <span id="wh-libs">${libs.map((l) => `<label style="margin-right:8px"><input type="checkbox" value="${esc(l.id)}"${WH.addedLibs.includes(l.id) ? ' checked' : ''}> ${esc(l.name)}${l.owner ? ' <span class="dim">(' + esc(l.owner) + ')</span>' : ''}</label>`).join('')}</span> <span class="dim">(none ticked = the main and shared libraries, not music)</span></span>
+          <span>New films from ${libBox('wh-libs', libs, WH.addedLibs)} <span class="dim">(none ticked = the main and shared libraries)</span></span>
+          ${mlibs.length ? `<span>New music from ${libBox('wh-mlibs', mlibs, WH.musicLibs)} <span class="dim">(none ticked = the shared music libraries)</span></span>` : ''}
           <label>post after <input type="number" id="wh-wait" min="1" max="1440" value="${WH.addedWait}" style="width:70px"> quiet minutes</label>
           <label>disk "almost full" under <input type="number" id="wh-disk" min="1" value="${WH.diskGB}" style="width:80px"> GB free</label>
           <button class="primary" id="wh-save">Save</button></div>
@@ -2233,6 +2236,7 @@
       });
       try {
         const r = await api('admin/settings', { method: 'POST', body: { discordEvents: events, discordAddedLibs: [...el.querySelectorAll('#wh-libs input:checked')].map((x) => x.value),
+          discordMusicLibs: [...el.querySelectorAll('#wh-mlibs input:checked')].map((x) => x.value),
           discordAddedWait: Math.max(1, parseInt(el.querySelector('#wh-wait').value, 10) || 10), discordDiskGB: Math.max(1, +el.querySelector('#wh-disk').value || 20) } });
         drawWebhooks(r.webhooks); toast('Saved');
       } catch (x) { toast(x.message); }

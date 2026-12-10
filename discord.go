@@ -14,6 +14,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -45,6 +46,7 @@ type discordEventInfo struct {
 
 var discordEvents = []discordEventInfo{
 	{"added", "New films & episodes", "🎬 New on {server}: {titles}", []string{"server", "count", "titles"}, false},
+	{"music", "New music", "🎵 New music on {server}: {albums}", []string{"server", "count", "albums"}, false},
 	{"party", "Watch party started", "🎉 **{user}** started a watch party: **{title}** — {what}", []string{"user", "title", "what", "link"}, false},
 	{"request", "New request", "🙋 **{user}** asked for **{title}** ({year})", []string{"user", "title", "year"}, false},
 	{"available", "Request available", "✅ **{title}** ({year}) is here — asked for by {users}", []string{"title", "year", "users", "link"}, false},
@@ -142,6 +144,7 @@ type Discord struct {
 
 	mu        sync.Mutex
 	added     map[string]map[string]bool // lib → new item paths, waiting to be posted
+	music     map[string]map[string]bool // …new songs (the "music" event)
 	addedAt   time.Time                  // the last new item: post when it has been quiet a while
 	diskLow   map[string]bool            // path → already told (until it has room again)
 	lastError string
@@ -149,7 +152,7 @@ type Discord struct {
 
 func NewDiscord(s *Server) *Discord {
 	d := &Discord{s: s, q: make(chan discordMsg, 200), client: &http.Client{Timeout: 15 * time.Second},
-		added: map[string]map[string]bool{}, diskLow: map[string]bool{}}
+		added: map[string]map[string]bool{}, music: map[string]map[string]bool{}, diskLow: map[string]bool{}}
 	go d.sendLoop()
 	go d.tickLoop()
 	return d
@@ -309,26 +312,35 @@ func (d *Discord) Added(lib string, paths []string) {
 		return
 	}
 	set := d.s.settings.Get()
-	if e := set.DiscordEvents["added"]; !e.On {
-		return
-	}
 	l, ok := d.s.libs.Get(lib)
-	if !ok || l.Type == LibMusic {
+	if !ok {
 		return
 	}
-	if len(set.DiscordAddedLibs) > 0 {
-		if !slices.Contains(set.DiscordAddedLibs, lib) {
+	music := l.Type == LibMusic
+	ev, picked := "added", set.DiscordAddedLibs
+	if music {
+		ev, picked = "music", set.DiscordMusicLibs
+	}
+	if e := set.DiscordEvents[ev]; !e.On {
+		return
+	}
+	if len(picked) > 0 {
+		if !slices.Contains(picked, lib) {
 			return
 		}
 	} else if l.Owner != "" && !l.Shared {
 		return // someone's own library: not unless the admin picks it
 	}
 	d.mu.Lock()
-	if d.added[lib] == nil {
-		d.added[lib] = map[string]bool{}
+	m := d.added
+	if music {
+		m = d.music
+	}
+	if m[lib] == nil {
+		m[lib] = map[string]bool{}
 	}
 	for _, p := range paths {
-		d.added[lib][p] = true
+		m[lib][p] = true
 	}
 	d.addedAt = time.Now()
 	d.mu.Unlock()
@@ -341,13 +353,17 @@ func (d *Discord) tickLoop() {
 		set := d.s.settings.Get()
 		wait := time.Duration(cmp.Or(set.DiscordAddedWait, 10)) * time.Minute
 		d.mu.Lock()
-		var batch map[string]map[string]bool
-		if len(d.added) > 0 && time.Since(d.addedAt) >= wait {
+		var batch, songs map[string]map[string]bool
+		if (len(d.added) > 0 || len(d.music) > 0) && time.Since(d.addedAt) >= wait {
 			batch, d.added = d.added, map[string]map[string]bool{}
+			songs, d.music = d.music, map[string]map[string]bool{}
 		}
 		d.mu.Unlock()
-		if batch != nil {
+		if len(batch) > 0 {
 			d.postAdded(batch)
+		}
+		if len(songs) > 0 {
+			d.postMusic(songs)
 		}
 		if time.Since(lastDisk) >= 10*time.Minute {
 			lastDisk = time.Now()
@@ -440,6 +456,102 @@ func (d *Discord) postAdded(batch map[string]map[string]bool) {
 			titles = strings.Join(names[:10], ", ") + fmt.Sprintf(" and %d more", len(names)-10)
 		}
 		d.Notify("added", map[string]string{"count": fmt.Sprint(len(paths)), "titles": clipText(titles, 1500)}, embeds)
+	}
+}
+
+// postMusic: one post per library — the new songs by album (an album arriving song by song is
+// one entry). Covers need a sign-in on this server, so the posts come without them.
+func (d *Discord) postMusic(batch map[string]map[string]bool) {
+	for lib, paths := range batch {
+		snap := d.s.index.Snapshot(lib)
+		type album struct {
+			title, artist, url, sortKey string
+			year                        int
+			songs                       []*Item
+		}
+		albums := map[string]*album{}
+		byPath := make(map[string]*Item, len(snap.Items))
+		for i := range snap.Items {
+			byPath[snap.Items[i].Path] = &snap.Items[i]
+		}
+		n := 0
+		for p := range paths {
+			it := byPath[p]
+			if it == nil {
+				continue // gone again
+			}
+			n++
+			artist := cmp.Or(it.AlbumArtist, it.Artist)
+			name := cmp.Or(it.Album, it.Dir)
+			key := artist + "\x01" + name // as the web app makes it (albumKey)
+			a := albums[key]
+			if a == nil {
+				a = &album{title: cmp.Or(it.Album, path.Base(cmp.Or(it.Dir, "."))), artist: artist, year: it.Year, sortKey: strings.ToLower(artist + " " + name),
+					url: d.link("#/album/" + url.PathEscape(lib) + "/" + url.PathEscape(key))}
+				albums[key] = a
+			}
+			if a.year == 0 {
+				a.year = it.Year
+			}
+			a.songs = append(a.songs, it)
+		}
+		if len(albums) == 0 {
+			continue
+		}
+		list := make([]*album, 0, len(albums))
+		for _, a := range albums {
+			sort.Slice(a.songs, func(i, j int) bool {
+				x, y := a.songs[i], a.songs[j]
+				if x.Disc != y.Disc {
+					return x.Disc < y.Disc
+				}
+				if x.Track != y.Track {
+					return x.Track < y.Track
+				}
+				return x.Name < y.Name
+			})
+			list = append(list, a)
+		}
+		sort.Slice(list, func(i, j int) bool { return list[i].sortKey < list[j].sortKey })
+		var embeds []discordEmbed
+		var names []string
+		for i, a := range list {
+			name := a.title
+			if a.artist != "" {
+				name = a.artist + " — " + a.title
+			}
+			names = append(names, name)
+			if i >= 10 {
+				continue
+			}
+			var lines []string
+			for k, s := range a.songs {
+				if k == 8 {
+					lines = append(lines, fmt.Sprintf("… and %d more", len(a.songs)-8))
+					break
+				}
+				t := cmp.Or(s.Title, strings.TrimSuffix(s.Name, path.Ext(s.Name)))
+				if s.Track > 0 {
+					t = fmt.Sprintf("%d. %s", s.Track, t)
+				}
+				if s.Artist != "" && s.Artist != a.artist {
+					t += " — " + s.Artist
+				}
+				lines = append(lines, t)
+			}
+			title := a.title
+			if a.year > 0 {
+				title += fmt.Sprintf(" (%d)", a.year)
+			}
+			e := discordEmbed{Title: clipText(title, 250), URL: a.url, Description: clipText(a.artist, 200), Color: 0xe0559b,
+				Fields: []discordField{{Name: fmt.Sprintf("%d new song%s", len(a.songs), map[bool]string{true: "s"}[len(a.songs) > 1]), Value: clipText(strings.Join(lines, "\n"), 1000)}}}
+			embeds = append(embeds, e)
+		}
+		all := strings.Join(names, ", ")
+		if len(names) > 10 {
+			all = strings.Join(names[:10], ", ") + fmt.Sprintf(" and %d more", len(names)-10)
+		}
+		d.Notify("music", map[string]string{"count": fmt.Sprint(n), "albums": clipText(all, 1500)}, embeds)
 	}
 }
 
@@ -551,7 +663,10 @@ func (s *Server) discordRoutes(mux *http.ServeMux) {
 // webhookSettings: for the dashboard (admins only; never in /api/me: the URLs are secrets).
 func (s *Server) webhookSettings() map[string]any {
 	cur := s.settings.Get()
-	hooks, events, libs := cur.DiscordHooks, cur.DiscordEvents, cur.DiscordAddedLibs
+	hooks, events, libs, mlibs := cur.DiscordHooks, cur.DiscordEvents, cur.DiscordAddedLibs, cur.DiscordMusicLibs
+	if mlibs == nil {
+		mlibs = []string{}
+	}
 	if hooks == nil {
 		hooks = []DiscordHook{}
 	}
@@ -561,7 +676,7 @@ func (s *Server) webhookSettings() map[string]any {
 	if libs == nil {
 		libs = []string{}
 	}
-	return map[string]any{"hooks": hooks, "events": events, "addedLibs": libs,
+	return map[string]any{"hooks": hooks, "events": events, "addedLibs": libs, "musicLibs": mlibs,
 		"addedWait": cmp.Or(cur.DiscordAddedWait, 10), "diskGB": cmp.Or(cur.DiscordDiskGB, 20), "link": cur.DiscordURL}
 }
 

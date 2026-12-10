@@ -321,6 +321,7 @@ type ServerSettings struct {
 	DiscordHooks     []DiscordHook           `json:"discordHooks,omitempty"`
 	DiscordEvents    map[string]DiscordEvent `json:"discordEvents,omitempty"`
 	DiscordAddedLibs []string                `json:"discordAddedLibs,omitempty"`
+	DiscordMusicLibs []string                `json:"discordMusicLibs,omitempty"` // new songs from (none = main / shared music libraries)
 	DiscordAddedWait int                     `json:"discordAddedWait,omitempty"`
 	DiscordDiskGB    float64                 `json:"discordDiskGB,omitempty"`
 	// FTP / FTPS (ftp.go): port (0 = off), passive port range "26490-26499" ("" = any),
@@ -448,6 +449,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		DiscordHooks     *[]DiscordHook           `json:"discordHooks"`
 		DiscordEvents    *map[string]DiscordEvent `json:"discordEvents"`
 		DiscordAddedLibs *[]string                `json:"discordAddedLibs"`
+		DiscordMusicLibs *[]string                `json:"discordMusicLibs"`
 		DiscordAddedWait *int                     `json:"discordAddedWait"`
 		DiscordDiskGB    *float64                 `json:"discordDiskGB"`
 		DiscordInviteOn  *bool                    `json:"discordInviteOn"`
@@ -638,6 +640,15 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		cur.DiscordAddedLibs = ids
+	}
+	if b.DiscordMusicLibs != nil {
+		ids := []string{}
+		for _, id := range *b.DiscordMusicLibs {
+			if _, ok := s.libs.Get(id); ok {
+				ids = append(ids, id)
+			}
+		}
+		cur.DiscordMusicLibs = ids
 	}
 	if b.DiscordAddedWait != nil {
 		if *b.DiscordAddedWait < 0 || *b.DiscordAddedWait > 24*60 {

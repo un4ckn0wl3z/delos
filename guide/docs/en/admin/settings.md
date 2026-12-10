@@ -86,6 +86,7 @@ Delos can post to your Discord server's channels: new films, watch parties, requ
 | Event | Posted when |
 |---|---|
 | New films & episodes | new files in a library — gathered until it's been quiet for a few minutes (*post after N quiet minutes*), one post with each film's poster and each series' new episodes |
+| New music | new songs in a music library, gathered the same way — one post with an entry per album (artist, year, its new songs, a link to the album). Pick the libraries under *New music from* (none ticked = the shared ones). Album covers aren't sent: they need a sign-in on your server |
 | Watch party started | someone starts or schedules a **public** party (🔒 when it has a password) |
 | New request / Request available | someone asks for a title / it has arrived |
 | Announcement | an announcement for everyone |
