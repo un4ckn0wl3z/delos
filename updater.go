@@ -298,13 +298,13 @@ type ServerSettings struct {
 	// …and this server turning sound a TV can't play (DTS, TrueHD) into AC3 for it (light work).
 	TVConvertOff bool `json:"tvConvertOff,omitempty"`
 	// Apps older than MinClient may not use this server (minclient.go) — while MinClientOn.
-	MinClientOn bool   `json:"minClientOn,omitempty"`
+	MinClientOn bool `json:"minClientOn,omitempty"`
 	// Seasonal decorations on the web app (decor.go).
 	DecorOn     bool         `json:"decorOn,omitempty"`
 	Decor       []Decoration `json:"decor,omitempty"`
 	DecorAmount string       `json:"decorAmount,omitempty"` // light / normal / lots
 	// Days of server log files kept in <data>/logs (logs.go); 0 = 14.
-	LogKeepDays int `json:"logKeepDays,omitempty"`
+	LogKeepDays int    `json:"logKeepDays,omitempty"`
 	MinClient   string `json:"minClient,omitempty"`
 	// Where lyrics are looked up online: "" = LRCLIB (lrclib.net), "off" = only
 	// .lrc files and tags, or the address of another LRCLIB-compatible server
@@ -798,10 +798,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 func (s *Server) adminSettings() map[string]any {
 	cur := s.settings.Get()
 	return map[string]any{"autoUpdate": cur.AutoUpdate, "tmdbKeySet": cur.TMDBKey != "", "tmdbLang": cur.TMDBLang, "rtorrent": cur.RTorrent, "userLibRoot": s.userLibRoot(),
-		"seed":     s.seedSettings(),
+		"seed": s.seedSettings(),
 		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff,
 			"tvCast": !cur.TVCastOff, "tvConvert": !cur.TVConvertOff},
-		"chat":     map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
+		"chat": map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
 		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(), "minClient": s.minClientStatus(), "decor": s.decorAdmin(),
 		"webhooks": s.webhookSettings()}
 }

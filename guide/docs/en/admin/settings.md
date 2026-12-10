@@ -55,7 +55,7 @@ Below the setting: every app used in the last 60 days with its version, and whic
 
 ## Seasonal decorations {#decorations}
 
-Dresses up the **web app** on the days you choose: fireworks at New Year, lanterns at Chinese New Year, hearts at Valentine's, water at Songkran, ghosts and bats at Halloween, floating lanterns at Loy Krathong and snow at Christmas — and the **Delos** logo gets that day's colours and a little badge. Turn on **Decorate the web app on these days**, tick the ones you want and give their dates:
+Dresses up the **web app** on the days you choose: fireworks at New Year, lanterns at Chinese New Year, hearts at Valentine's, water at Songkran, ghosts and bats at Halloween (or **Halloween, gory**: blood running down from the top of the window and splattering over the page, bats and skulls), floating lanterns at Loy Krathong and snow at Christmas — and the **Delos** logo gets that day's colours and a little badge. Turn on **Decorate the web app on these days**, tick the ones you want and give their dates:
 
 - `12-20` to `12-26` comes back **every year** (`12-31` to `01-02` goes over New Year).
 - `2027-02-05` to `2027-02-08` is for **that year only** — for days that move, like Chinese New Year and Loy Krathong.

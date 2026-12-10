@@ -49,8 +49,8 @@ type devActivity struct {
 	a       *Activity
 	client  string
 	host    string // the computer's name (desktop app), so the bridge there leaves it out
-	seen    int64 // last heartbeat
-	changed int64 // when its activity last changed
+	seen    int64  // last heartbeat
+	changed int64  // when its activity last changed
 }
 
 // devGone: a device not heard from for this long plays nothing any more.

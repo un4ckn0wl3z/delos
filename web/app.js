@@ -6146,6 +6146,7 @@
       valentine: { badge: '💝', hello: 'Happy Valentine’s Day!', kind: 'rise', em: ['❤️', '💕', '💖', '🌹'], logo: 'linear-gradient(90deg,#ff7eb3,#ff4d6d)' },
       songkran: { badge: '💦', hello: 'สุขสันต์วันสงกรานต์!', kind: 'rain', em: ['💧'], logo: 'linear-gradient(90deg,#5ee7ff,#3b8bff)' },
       halloween: { badge: '🎃', hello: 'Happy Halloween!', kind: 'fly', em: ['👻', '🦇', '🦇', '🦇'], logo: 'linear-gradient(90deg,#ff9a1f,#b45cff)' },
+      horror: { badge: '🩸', hello: 'Happy Halloween… 🔪', kind: 'blood', em: ['🦇', '🦇', '🦇', '💀'], logo: 'linear-gradient(180deg,#ff6b6b 0%,#ff1f1f 55%,#b00000 100%)' },
       loykrathong: { badge: '🪷', hello: 'สุขสันต์วันลอยกระทง!', kind: 'rise', em: ['🏮'], glow: '#ffb84d', logo: 'linear-gradient(90deg,#ffd27a,#ff9f43)' },
       xmas: { badge: '🎄', hello: 'Merry Christmas!', kind: 'snow', logo: 'linear-gradient(90deg,#ff5e5e,#ffffff,#3ddc84)' },
     };
@@ -6171,6 +6172,7 @@
       const logo = $('#smkv-side header b');
       if (logo) logo.style.backgroundImage = '';
       document.body.classList.toggle('smkv-decor', !!id);
+      document.body.classList.toggle('smkv-decor-horror', id === 'horror');
       DECOR.id = id; DECOR.t = DECOR_THEMES[id] || null;
       if (!id) { decorStop(); return; }
       const amount = new URLSearchParams(location.search).get('decoramount') || (d && d.amount) || 'normal';
@@ -6279,6 +6281,7 @@
       if (now - DECOR.idle > 180000) { decorStop(); return; } // nobody's here: stop until they are
       const cx = DECOR.cx, W = DECOR.w, H = DECOR.h, t = DECOR.t, P = DECOR.parts;
       if (t.kind === 'fireworks') return decorFireworks(cx, W, H, dt, now);
+      if (t.kind === 'blood') return decorBlood(cx, W, H, dt);
       cx.clearRect(0, 0, W, H);
       const want = decorCount({ snow: 70, rain: 40, rise: 14, fly: 7 }[t.kind]);
       while (P.length < want) P.push(decorNew(t.kind, DECOR.filled)); // the first ones spread over the screen
@@ -6305,6 +6308,71 @@
           cx.fillStyle = '#fff';
           cx.beginPath(); cx.arc(p.x, p.y, p.r, 0, 6.2832); cx.fill();
         }
+      }
+      cx.globalAlpha = 1;
+    }
+
+    // gory Halloween: blood runs down from the top of the window, drops fall off and splatter on
+    // the page, then soak away; bats and a skull fly over it all.
+    function decorBlood(cx, W, H, dt) {
+      cx.clearRect(0, 0, W, H);
+      const B = DECOR.blood || (DECOR.blood = { drips: [], drops: [], splats: [], fly: [] });
+      if (!DECOR.filled) { B.drips = []; B.drops = []; B.splats = []; B.fly = []; DECOR.filled = true; }
+      const red = (a) => `rgba(${150 + Math.floor(Math.random() * 3)},0,6,${a})`;
+      const wantDrips = decorCount(14), wantFly = decorCount(4);
+      while (B.drips.length < wantDrips) B.drips.push({ x: rnd(0, W), len: 0, max: rnd(30, H * 0.3), v: rnd(8, 26), w: rnd(3, 9), a: 0.95, next: rnd(0.5, 3) });
+      while (B.fly.length < wantFly) B.fly.push(decorNew('fly', B.fly.length >= wantFly));
+      // drips: a tapering run of blood with a fat drop at its end
+      for (let i = B.drips.length - 1; i >= 0; i--) {
+        const d = B.drips[i];
+        if (d.len < d.max) d.len = Math.min(d.max, d.len + d.v * dt * (1 - d.len / (d.max * 1.15)));
+        else d.a -= dt * 0.06; // dried up: fades, and a new one starts somewhere else
+        if ((d.next -= dt) <= 0 && d.len > 20 && d.a > 0.5) { d.next = rnd(1.5, 5); B.drops.push({ x: d.x, y: d.len + d.w, vy: 20, r: d.w * 0.8, stop: rnd(H * 0.35, H * 0.97) }); }
+        if (d.a <= 0) { B.drips.splice(i, 1); continue; }
+        cx.globalAlpha = d.a;
+        cx.fillStyle = '#8f0006';
+        cx.beginPath();
+        cx.moveTo(d.x - d.w * 1.6, 0);
+        cx.quadraticCurveTo(d.x - d.w * 0.5, d.len * 0.25, d.x - d.w * 0.45, d.len);
+        cx.arc(d.x, d.len, d.w * 0.9, Math.PI, 0, true);
+        cx.quadraticCurveTo(d.x + d.w * 0.5, d.len * 0.25, d.x + d.w * 1.6, 0);
+        cx.fill();
+        cx.fillStyle = 'rgba(255,120,120,.35)'; // a little shine on the drop
+        cx.beginPath(); cx.arc(d.x - d.w * 0.3, d.len - d.w * 0.2, d.w * 0.25, 0, 6.2832); cx.fill();
+      }
+      // falling drops → a splat where they land
+      for (let i = B.drops.length - 1; i >= 0; i--) {
+        const p = B.drops[i];
+        p.vy += 900 * dt; p.y += p.vy * dt;
+        if (p.y >= p.stop) {
+          B.drops.splice(i, 1);
+          if (B.splats.length < decorCount(8)) {
+            const dots = [], n = 6 + Math.floor(Math.random() * 10), R = p.r * rnd(2.5, 4.5);
+            for (let k = 0; k < n; k++) { const ang = rnd(0, 6.2832), dist = R * rnd(0.9, 2.6); dots.push([Math.cos(ang) * dist, Math.sin(ang) * dist * 0.8, rnd(0.8, R * 0.32)]); }
+            B.splats.push({ x: p.x, y: p.y, R, dots, age: 0, life: rnd(4, 8), grow: 0 });
+          }
+          continue;
+        }
+        cx.globalAlpha = 0.95; cx.fillStyle = red(1);
+        cx.beginPath(); cx.ellipse(p.x, p.y, p.r, p.r * 1.5, 0, 0, 6.2832); cx.fill();
+      }
+      for (let i = B.splats.length - 1; i >= 0; i--) {
+        const s = B.splats[i];
+        s.age += dt; s.grow = Math.min(1, s.grow + dt * 9);
+        if (s.age >= s.life) { B.splats.splice(i, 1); continue; }
+        cx.globalAlpha = 0.85 * Math.min(1, (s.life - s.age) / 2); // soaks away over the last 2 s
+        cx.fillStyle = '#7d0005';
+        cx.beginPath(); cx.ellipse(s.x, s.y, s.R * s.grow, s.R * 0.75 * s.grow, 0, 0, 6.2832); cx.fill();
+        for (const [dx, dy, r] of s.dots) { cx.beginPath(); cx.arc(s.x + dx * s.grow, s.y + dy * s.grow, r, 0, 6.2832); cx.fill(); }
+      }
+      // bats and a skull
+      for (let i = 0; i < B.fly.length; i++) {
+        const p = B.fly[i];
+        p.ph += dt; p.x += p.vx * dt; p.y += Math.sin(p.ph * (p.bat ? 6 : 1.4)) * (p.bat ? 30 : 14) * dt;
+        if (p.dir > 0 ? p.x > W + 80 : p.x < -80) { B.fly[i] = decorNew('fly', true); continue; }
+        cx.globalAlpha = p.a;
+        cx.save(); cx.translate(p.x, p.y); cx.scale(p.dir < 0 ? -1 : 1, p.bat ? 0.55 + 0.45 * Math.abs(Math.sin(p.ph * 12)) : 1);
+        cx.drawImage(p.img, -p.r, -p.r, p.r * 2, p.r * 2); cx.restore();
       }
       cx.globalAlpha = 1;
     }
@@ -6528,6 +6596,7 @@ body.smkv-audio-on #smkv-app{height:calc(100vh - 76px)}
 #smkv-app #smkv-decor-badge:hover{background:none;transform:scale(1.2)}
 @keyframes smkv-decor-pop{0%{transform:scale(.2) rotate(-30deg)}60%{transform:scale(1.35) rotate(10deg)}100%{transform:none}}
 #smkv-decor{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:28;display:none}
+body.smkv-decor-horror #smkv-decor{box-shadow:inset 0 0 140px rgba(110,0,0,.55)}
 .smkv-sp{flex:1}
 button{font:inherit}
 #smkv-app button,#smkv-login button,#smkv-watch button,#smkv-abar button,#smkv-detail button{background:#1c212a;color:#c9cfd8;border:1px solid #2a313c;border-radius:6px;padding:5px 9px;cursor:pointer;font:inherit}

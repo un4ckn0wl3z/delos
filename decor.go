@@ -29,6 +29,7 @@ var decorThemes = []decorTheme{
 	{"valentine", "Valentine's Day — hearts", "02-13", "02-15"},
 	{"songkran", "Songkran — water", "04-12", "04-16"},
 	{"halloween", "Halloween — ghosts & bats", "10-25", "11-01"},
+	{"horror", "Halloween, gory — blood drips & splatter", "10-25", "11-01"},
 	{"loykrathong", "Loy Krathong — floating lanterns", "", ""},
 	{"xmas", "Christmas — snow", "12-20", "12-26"},
 }
