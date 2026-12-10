@@ -17,6 +17,7 @@ import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'settings.dart';
 import 'single_instance.dart';
+import 'too_old.dart';
 import 'tray.dart';
 import 'widgets.dart';
 
@@ -65,12 +66,17 @@ class StreamMkvApp extends StatelessWidget {
         snackBarTheme: const SnackBarThemeData(showCloseIcon: true),
       ),
       // F11: full screen for the whole app (desktop)
-      builder: (context, child) => AppFullscreen.supported
-          ? CallbackShortcuts(
-              bindings: {const SingleActivator(LogicalKeyboardKey.f11): AppFullscreen.instance.toggle},
-              child: child ?? const SizedBox.shrink(),
-            )
-          : child ?? const SizedBox.shrink(),
+      navigatorKey: appNavigator,
+      // a server that turns this app away for being too old puts "Update Delos" over everything
+      builder: (context, child) => TooOldGate(
+        settings: settings,
+        child: AppFullscreen.supported
+            ? CallbackShortcuts(
+                bindings: {const SingleActivator(LogicalKeyboardKey.f11): AppFullscreen.instance.toggle},
+                child: child ?? const SizedBox.shrink(),
+              )
+            : child ?? const SizedBox.shrink(),
+      ),
       home: settings.loggedIn
           ? HomeScreen(api: Api(settings.forServer(settings.activeServerId)))
           : settings.offlineMode

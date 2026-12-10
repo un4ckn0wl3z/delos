@@ -43,6 +43,12 @@ rtorrent is shown and tested here but updated with your system or seedbox.
 | **Requests** | on / off. |
 | **Trailers** | on / off. |
 
+## Oldest app allowed {#oldest-app}
+
+Turn on **Turn away apps older than** and give a version (like `2.9.0`) to stop older apps using this server. They can't sign in or load anything; the app shows **Update Delos** with an Update button (apps from before this setting show the server's message: *needs the app 2.9.0 or newer — update the app*). A web page that was open from before a server update just reloads itself. Players, TVs, Delos Bridge and scripts that don't say which app they are aren't affected, and neither is this page.
+
+Below the setting: every app used in the last 60 days with its version, and which of them the version you type would turn away — before you save. The version can't be newer than the server's own (no app that new exists). Turn it off to let every app in again.
+
 ## Chat files
 
 **Largest file** (MB, default 25, 0 = no files) and **Keep for days** (default 30, 0 = forever). After that the message stays and says the file expired.

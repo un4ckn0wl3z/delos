@@ -9,6 +9,7 @@ import 'img_cache.dart';
 import 'library.dart';
 import 'models.dart';
 import 'settings.dart';
+import 'too_old.dart';
 
 /// Sent with every request so admins see which app version / platform people use.
 const _appVersion = String.fromEnvironment('APP_VERSION', defaultValue: 'dev');
@@ -84,6 +85,7 @@ class Api {
       try {
         msg = (jsonDecode(text) as Map)['error']?.toString() ?? msg;
       } catch (_) {}
+      if (r.statusCode == 426) TooOld.report(msg); // older than this server allows (minclient.go)
       throw ApiException(r.statusCode, msg);
     }
     if (text.isEmpty) return null;

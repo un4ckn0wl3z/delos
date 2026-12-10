@@ -470,6 +470,9 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 					httpErr(w, http.StatusForbidden, "sign in to use this — you're visiting as a guest")
 					return
 				}
+				if s.refuseOldClient(w, r) {
+					return
+				}
 				noteTrafficUser(r.Context(), g)
 				h(w, r.WithContext(guestContext(r.Context(), g)))
 				return
@@ -479,6 +482,9 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 		}
 		if r.Header.Get("X-Delos-Client") != "" {
 			s.clients.Seen(user, r)
+		}
+		if s.refuseOldClient(w, r) {
+			return
 		}
 		noteTrafficUser(r.Context(), user)
 		ctx := context.WithValue(context.WithValue(r.Context(), ctxUser, user), ctxAdmin, admin)
@@ -504,6 +510,9 @@ func secureReq(r *http.Request) bool {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if s.refuseOldClient(w, r) {
+		return
+	}
 	var body struct{ Username, Password string }
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
 		httpErr(w, 400, "bad request")

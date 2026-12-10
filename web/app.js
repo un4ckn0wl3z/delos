@@ -274,11 +274,23 @@
       if (t.includes('"api/img/ext/')) t = t.replaceAll('"api/img/ext/', '"' + OWN_IMG + 'ext/');
       return JSON.parse(t);
     };
+    // 426: the server turns away pages / apps older than its admin allows (minclient.go). This page
+    // reports the server's version from when it loaded, so a new page is all it takes.
+    function tooOld(r) {
+      if (r.status !== 426) return;
+      let last = 0;
+      try { last = +sessionStorage.getItem('delos426') || 0; } catch (_) {}
+      if (Date.now() - last > 60000) {
+        try { sessionStorage.setItem('delos426', Date.now()); } catch (_) {}
+        location.reload();
+      }
+    }
     async function api(path, params = {}, opts = {}, retried = false) {
       const u = new URL('api/' + path, BASE);
       for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
       const r = await fetch(u, { credentials: 'same-origin', headers: clientHdr() });
       if (r.status === 401 && !retried) { await ensureLogin(); return api(path, params, opts, true); }
+      tooOld(r);
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
       return opts.text ? r.text() : jsonOf(r);
     }
@@ -289,6 +301,7 @@
         headers: Object.assign({ 'Content-Type': 'application/json' }, clientHdr()), body: JSON.stringify(body),
       });
       if (r.status === 401 && !retried) { await ensureLogin(); return apiPost(path, body, true); }
+      tooOld(r);
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
       return jsonOf(r);
     }

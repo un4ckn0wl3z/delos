@@ -297,6 +297,9 @@ type ServerSettings struct {
 	TVCastOff bool `json:"tvCastOff,omitempty"`
 	// …and this server turning sound a TV can't play (DTS, TrueHD) into AC3 for it (light work).
 	TVConvertOff bool `json:"tvConvertOff,omitempty"`
+	// Apps older than MinClient may not use this server (minclient.go) — while MinClientOn.
+	MinClientOn bool   `json:"minClientOn,omitempty"`
+	MinClient   string `json:"minClient,omitempty"`
 	// Where lyrics are looked up online: "" = LRCLIB (lrclib.net), "off" = only
 	// .lrc files and tags, or the address of another LRCLIB-compatible server
 	// (LRCLIB is open source and can be self-hosted).
@@ -436,6 +439,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		Trailers         *bool                    `json:"trailers"`
 		TVCast           *bool                    `json:"tvCast"`
 		TVConvert        *bool                    `json:"tvConvert"`
+		MinClientOn      *bool                    `json:"minClientOn"`
+		MinClient        *string                  `json:"minClient"`
 		DiscordAppID     *string                  `json:"discordAppId"`
 		DiscordButtons   *[]string                `json:"discordButtons"`
 		DiscordURL       *string                  `json:"discordUrl"`
@@ -548,6 +553,20 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.TVConvert != nil {
 		cur.TVConvertOff = !*b.TVConvert
+	}
+	if b.MinClient != nil || b.MinClientOn != nil {
+		v, on := cur.MinClient, cur.MinClientOn
+		if b.MinClient != nil {
+			v = strings.TrimPrefix(strings.TrimSpace(*b.MinClient), "v")
+		}
+		if b.MinClientOn != nil {
+			on = *b.MinClientOn
+		}
+		if err := checkMinClient(v, on); err != nil {
+			httpErr(w, 400, err.Error())
+			return
+		}
+		cur.MinClient, cur.MinClientOn = v, on
 	}
 	if b.LyricsSource != nil {
 		v := strings.TrimRight(strings.TrimSpace(*b.LyricsSource), "/")
@@ -741,7 +760,7 @@ func (s *Server) adminSettings() map[string]any {
 		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff,
 			"tvCast": !cur.TVCastOff, "tvConvert": !cur.TVConvertOff},
 		"chat":     map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
-		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(),
+		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(), "minClient": s.minClientStatus(),
 		"webhooks": s.webhookSettings()}
 }
 
