@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -84,64 +83,10 @@ class NetImage extends StatelessWidget {
       // artwork cached on this device (offline library)
       return Image.file(File(url), fit: fit, errorBuilder: (_, __, ___) => ph);
     }
-    // TMDB pictures: kept on this device, from the server's copy (img_cache.dart)
-    final k = TmdbImages.keyOf(url);
-    if (k != null) return _TmdbPicture(k, fit: fit, ph: ph);
+    // TMDB pictures from the server's copy (img_cache.dart), others as they are
     return Image(image: netImageProvider(url, headers: headers), fit: fit, errorBuilder: (_, __, ___) => ph,
         frameBuilder: (_, child, frame, sync) => frame == null && !sync ? ph : child);
   }
-}
-
-/// A TMDB picture: its bytes from [TmdbImages] (this device, else the server's copy), shown with
-/// Flutter's own memory image — and when one doesn't show, Settings → Posters says why.
-class _TmdbPicture extends StatefulWidget {
-  const _TmdbPicture(this.k, {required this.fit, required this.ph});
-  final String k;
-  final BoxFit fit;
-  final Widget ph;
-  @override
-  State<_TmdbPicture> createState() => _TmdbPictureState();
-}
-
-class _TmdbPictureState extends State<_TmdbPicture> {
-  late Future<Uint8List?> _f;
-  bool _counted = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _f = TmdbImages.bytes(widget.k);
-  }
-
-  @override
-  void didUpdateWidget(_TmdbPicture old) {
-    super.didUpdateWidget(old);
-    if (old.k != widget.k) {
-      _f = TmdbImages.bytes(widget.k);
-      _counted = false;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
-        future: _f,
-        initialData: TmdbImages.peek(widget.k),
-        builder: (context, s) {
-          final b = s.data;
-          if (b == null) return widget.ph;
-          return Image.memory(b, fit: widget.fit, gaplessPlayback: true, errorBuilder: (_, e, __) {
-            TmdbImages.noteShowError(widget.k, e, b);
-            return widget.ph;
-          }, frameBuilder: (_, child, frame, sync) {
-            if (frame == null && !sync) return widget.ph;
-            if (!_counted) {
-              _counted = true;
-              TmdbImages.noteShown();
-            }
-            return child;
-          });
-        },
-      );
 }
 
 /// Where a video plays from: green LOCAL (this device) or blue STREAM (server).
