@@ -237,7 +237,15 @@ class _TrackListState extends State<TrackList> {
           physics: shrink ? const NeverScrollableScrollPhysics() : null,
           padding: const EdgeInsets.only(bottom: 24),
           itemCount: tracks.length,
-          itemBuilder: (_, i) {
+          // every row the same height: a jump far down the list (the A–Z rail) goes straight there.
+          // Without it the list laid out every song in between first — thousands of them, which
+          // froze the app (Android: "not responding")
+          prototypeItem: shrink || tracks.isEmpty ? null : _row(context, 0),
+          itemBuilder: _row,
+        )),
+      );
+
+  Widget _row(BuildContext context, int i) {
             final t = tracks[i];
             final on = app.audio.current?.path == t.path;
             return ValueListenableBuilder<bool>(valueListenable: RawNames.on, builder: (context, raw, _) => ListTile(
@@ -255,7 +263,7 @@ class _TrackListState extends State<TrackList> {
                       if (showAlbum)
                         Text([t.artist, t.album, if (LibOwners.of(t.path).isNotEmpty) '👤 ${LibOwners.of(t.path)}'].where((e) => e.isNotEmpty).join(' · '),
                             maxLines: 1, overflow: TextOverflow.ellipsis),
-                      if (raw) RawText('${t.dir.isNotEmpty ? '${t.dir}/' : ''}${t.name}', maxLines: 2),
+                      if (raw) RawText('${t.dir.isNotEmpty ? '${t.dir}/' : ''}${t.name}', maxLines: shrink ? 2 : 1),
                     ])
                   : null,
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -271,9 +279,7 @@ class _TrackListState extends State<TrackList> {
               onTap: () => app.audio.playQueue(tracks, i),
               onLongPress: () => songMenu(context, app, t, list: tracks, index: i),
             ));
-          },
-        )),
-      );
+  }
 
   Widget _fast(Widget list) => shrink ? list : FastScroll(controller: _scroll, count: tracks.length, labels: widget.labels, child: list);
 }
