@@ -236,7 +236,9 @@ class _HomeScreenState extends State<HomeScreen> {
           if (d.items.isNotEmpty) await app.audio.playQueue(d.items, 0);
           debugPrint('AUTOTEST: playing=${app.audio.playing}');
           if (AutoTest.config?['offline'] == true && d.items.length > 1) {
-            // save two songs, then play the saved copy from its file
+            // save two songs, then play the saved copy from its file (any network: the emulator
+            // doesn't always say it's on Wi-Fi, and "Wi-Fi only" then keeps them queued)
+            app.api.settings.wifiOnly = false;
             await OfflineStore.instance.downloadMusic(app.api, d.items.take(2).toList());
             for (var i = 0; i < 150; i++) { // background downloads can take a while to be scheduled
               await Future.delayed(const Duration(seconds: 1));
