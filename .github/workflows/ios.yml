@@ -18,20 +18,15 @@ permissions:
   contents: write
 jobs:
   ipa:
-    # Apple-silicon runners keep running out ("not acquired by Runner… after multiple attempts");
-    # the Intel ones are another pool, and an iOS build doesn't care which Mac it's made on
-    runs-on: macos-15-intel
+    # Apple silicon: on the Intel runners (macOS 15) media_kit's Mpv framework doesn't link.
+    # When GitHub has no Apple-silicon runner free, the release goes out without the IPA
+    # (release.yml) and "Re-run failed jobs" adds it later.
+    runs-on: macos-latest
     defaults:
       run:
         working-directory: app
     steps:
       - uses: actions/checkout@v4
-      # the image's default Xcode (16.x) is too old for some plugins (connectivity_plus needs the
-      # iOS / macOS 26 SDK); the newest one installed is
-      - name: Newest Xcode
-        run: |
-          X=$(ls -d /Applications/Xcode_*.app | grep -E '/Xcode_[0-9.]+\.app$' | sort -V | tail -1)
-          echo "using $X"; sudo xcode-select -s "$X"; xcodebuild -version
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
