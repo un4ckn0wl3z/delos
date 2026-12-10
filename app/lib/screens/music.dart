@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../audio.dart';
+import '../fast_scroll.dart';
 import '../library.dart';
 import '../widgets.dart';
 import 'home_screen.dart';
@@ -72,7 +73,7 @@ class _MusicViewState extends State<MusicView> {
           child: TabBarView(children: [
             _listenNow(context, albums, artists, genres),
             AlbumGrid(app: app, data: d!, albums: albums.where((a) => _match([a.title, a.artist, '${a.year}'])).toList()),
-            CardGrid(aspect: 1, minWidth: 150, children: [
+            CardGrid(aspect: 1, minWidth: 150, labels: [for (final n in artistNames) indexLetter(n)], children: [
               for (final n in artistNames)
                 PosterCard(
                   title: n,
@@ -96,7 +97,7 @@ class _MusicViewState extends State<MusicView> {
                   ),
                 ),
             ]),
-            TrackList(app: app, tracks: songs, showAlbum: true),
+            TrackList(app: app, tracks: songs, showAlbum: true, labels: [for (final t in songs) indexLetter(t.artist)]),
             PlaylistsTab(app: app, data: d!),
           ]),
         ),
@@ -200,15 +201,38 @@ class AlbumGrid extends StatelessWidget {
         ]);
 }
 
-class TrackList extends StatelessWidget {
-  const TrackList({super.key, required this.app, required this.tracks, this.showAlbum = false, this.shrink = false});
+class TrackList extends StatefulWidget {
+  const TrackList({super.key, required this.app, required this.tracks, this.showAlbum = false, this.shrink = false, this.labels});
   final AppCtx app;
   final List<Item> tracks;
   final bool showAlbum, shrink;
+
+  /// Each song's letter when the list is in alphabetical order: an A–Z rail (fast_scroll.dart).
+  final List<String>? labels;
+
+  @override
+  State<TrackList> createState() => _TrackListState();
+}
+
+class _TrackListState extends State<TrackList> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  AppCtx get app => widget.app;
+  List<Item> get tracks => widget.tracks;
+  bool get showAlbum => widget.showAlbum;
+  bool get shrink => widget.shrink;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.audio, OfflineStore.instance]),
-        builder: (context, _) => ListView.builder(
+        builder: (context, _) => _fast(ListView.builder(
+          controller: shrink ? null : _scroll,
           shrinkWrap: shrink,
           physics: shrink ? const NeverScrollableScrollPhysics() : null,
           padding: const EdgeInsets.only(bottom: 24),
@@ -248,8 +272,10 @@ class TrackList extends StatelessWidget {
               onLongPress: () => songMenu(context, app, t, list: tracks, index: i),
             ));
           },
-        ),
+        )),
       );
+
+  Widget _fast(Widget list) => shrink ? list : FastScroll(controller: _scroll, count: tracks.length, labels: widget.labels, child: list);
 }
 
 class AlbumScreen extends StatelessWidget {

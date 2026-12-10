@@ -4,6 +4,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'fast_scroll.dart';
 import 'img_cache.dart';
 
 /// "📄 File names": the original file name under every title, to check what TMDB / the tags matched.
@@ -200,19 +201,42 @@ class PosterCard extends StatelessWidget {
 }
 
 /// Responsive grid of cards.
-class CardGrid extends StatelessWidget {
-  const CardGrid({super.key, required this.children, this.minWidth = 140, this.aspect = 2 / 3, this.shrink = false});
+class CardGrid extends StatefulWidget {
+  const CardGrid({super.key, required this.children, this.minWidth = 140, this.aspect = 2 / 3, this.shrink = false, this.labels});
   final List<Widget> children;
   final double minWidth, aspect;
   /// Inside another scroll view (sized to its content, not scrollable itself).
   final bool shrink;
+
+  /// Each card's letter when the grid is in alphabetical order: an A–Z rail (fast_scroll.dart).
+  final List<String>? labels;
+
+  @override
+  State<CardGrid> createState() => _CardGridState();
+}
+
+class _CardGridState extends State<CardGrid> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  List<Widget> get children => widget.children;
+  double get minWidth => widget.minWidth;
+  double get aspect => widget.aspect;
+  bool get shrink => widget.shrink;
+
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<bool>(
       valueListenable: RawNames.on,
       builder: (context, raw, _) => LayoutBuilder(builder: (context, box) {
         final cols = (box.maxWidth / (minWidth + 14)).floor().clamp(2, 10);
         final w = (box.maxWidth - 32 - (cols - 1) * 14) / cols;
-        return GridView.builder(
+        final grid = GridView.builder(
+          controller: shrink ? null : _scroll,
           shrinkWrap: shrink,
           physics: shrink ? const NeverScrollableScrollPhysics() : null,
           padding: EdgeInsets.fromLTRB(16, 12, 16, shrink ? 16 : 96),
@@ -225,6 +249,7 @@ class CardGrid extends StatelessWidget {
           itemCount: children.length,
           itemBuilder: (_, i) => children[i],
         );
+        return shrink ? grid : FastScroll(controller: _scroll, count: children.length, labels: widget.labels, child: grid);
       }));
 }
 

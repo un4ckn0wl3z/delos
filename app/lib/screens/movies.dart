@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart' show ApiException;
+import '../fast_scroll.dart';
 import '../offline/store.dart';
 import '../item_menu.dart';
 import '../library.dart';
@@ -104,7 +105,10 @@ class _MoviesViewState extends State<MoviesView> {
             ? const Center(child: Text('No movies'))
             : RefreshIndicator(
                 onRefresh: () => _load(force: true),
-                child: CardGrid(children: [
+                child: CardGrid(
+                    // by title: an A–Z rail (the series on top have no letter)
+                    labels: sort == 'title' ? [for (final _ in series) '', for (final g in list) indexLetter(g.title)] : null,
+                    children: [
                   ...series, // series first (episodes found in this movie library)
                   for (final g in list)
                     PosterCard(
