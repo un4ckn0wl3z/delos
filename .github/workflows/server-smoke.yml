@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, macos-15-intel, ubuntu-latest] # Intel: the Apple-silicon pool keeps running out
     runs-on: ${{ matrix.os }}
     defaults:
       run:
