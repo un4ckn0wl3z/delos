@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -72,6 +73,7 @@ type Server struct {
 	watchlists  *Watchlists
 	parties     *Parties
 	clients     *Clients
+	logs        *LogBook // the server's log, for /admin → Logs (logs.go)
 	remotes     *Remotes
 	ann         *Announcements
 	crashes     *Crashes
@@ -141,8 +143,10 @@ func main() {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		log.Fatal(err)
 	}
-	applyPendingRestore(cfg.DataDir) // a snapshot being restored goes in place before anything loads
-	applyPendingEdits(cfg.DataDir)   // so do the data manager's changes
+	logs := NewLogBook(filepath.Join(cfg.DataDir, "logs"))
+	log.SetOutput(io.MultiWriter(os.Stderr, logs)) // also in <data>/logs, for /admin → Logs
+	applyPendingRestore(cfg.DataDir)               // a snapshot being restored goes in place before anything loads
+	applyPendingEdits(cfg.DataDir)                 // so do the data manager's changes
 	cfg.Exts = map[string]bool{}
 	for _, e := range strings.Split(exts, ",") {
 		e = strings.ToLower(strings.TrimSpace(e))
@@ -212,6 +216,8 @@ func main() {
 	}
 	s := &Server{cfg: cfg, media: NewMedia(&cfg), progress: NewProgressStore(cfg.DataDir, legacy),
 		users: users, conns: NewConnRegistry(), traffic: NewTraffic(), limiter: NewStreamLimiter(), started: time.Now(), settings: NewSettingsStore(cfg.DataDir), libs: libs}
+	s.logs = logs
+	logs.SetKeep(s.logKeepDays)
 	s.snaps = NewSnapshots(s)
 	s.tools = NewTools(s) // first: puts <data>/bin on PATH before anything runs ffmpeg or yt-dlp
 	if migrated {
@@ -251,6 +257,7 @@ func main() {
 	mux := http.NewServeMux()
 	s.staticRoutes(mux)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
+	s.logRoutes(mux)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/me", s.auth(s.handleMe))
 	mux.HandleFunc("POST /api/me/password", s.auth(s.handleOwnPassword))
@@ -493,6 +500,7 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) adminOnly(h http.HandlerFunc) http.HandlerFunc {
+	h = auditAdmin(h) // every change an admin makes goes in the log (logs.go)
 	return s.auth(func(w http.ResponseWriter, r *http.Request) {
 		if !isAdmin(r) {
 			httpErr(w, http.StatusForbidden, "admin only")
@@ -521,14 +529,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	gen, ok := s.users.Authenticate(body.Username, body.Password)
 	if !ok {
 		time.Sleep(time.Second) // slow down brute force
-		log.Printf("failed login from %s", r.RemoteAddr)
+		log.Printf("audit: failed sign-in as %q from %s (%s)", clip(body.Username, 64), clientAddr(r), clientOf(r).Label())
 		httpErr(w, 401, "invalid username or password")
 		return
 	}
 	admin, _ := s.users.Valid(body.Username, gen) // also marks last seen
 	tok, exp := s.makeToken(body.Username, gen)
 	s.setSession(w, r, tok, exp)
-	log.Printf("login %q from %s", body.Username, r.RemoteAddr)
+	log.Printf("audit: %s signed in from %s (%s)", body.Username, clientAddr(r), clientOf(r).Label())
 	writeJSON(w, 200, map[string]any{"token": tok, "expires": exp.Unix(), "user": body.Username, "admin": admin})
 }
 

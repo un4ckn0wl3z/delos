@@ -43,6 +43,10 @@ rtorrent is shown and tested here but updated with your system or seedbox.
 | **Requests** | on / off. |
 | **Trailers** | on / off. |
 
+## Logs {#logs}
+
+The **📜 Logs** tab shows what the server writes, live: scans, downloads, errors, and **audit** lines — every sign-in (and failed one) with the address and app it came from, and every change an admin made in this dashboard (who, what, which fields — never their values — and whether it worked). Search, *Audit only* and *Problems only* narrow it down. The latest 5000 lines are on the page; the server also keeps a file a day in `<data>/logs` — download one day, or all of them as a .zip. *Keep* sets how many days of files are kept (14 by default). Snapshots leave the logs out.
+
 ## Oldest app allowed {#oldest-app}
 
 Turn on **Turn away apps older than** and give a version (like `2.9.0`) to stop older apps using this server. They can't sign in or load anything; the app shows **Update Delos** with an Update button (apps from before this setting show the server's message: *needs the app 2.9.0 or newer — update the app*). A web page that was open from before a server update just reloads itself. Players, TVs, Delos Bridge and scripts that don't say which app they are aren't affected, and neither is this page.

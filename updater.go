@@ -299,6 +299,8 @@ type ServerSettings struct {
 	TVConvertOff bool `json:"tvConvertOff,omitempty"`
 	// Apps older than MinClient may not use this server (minclient.go) — while MinClientOn.
 	MinClientOn bool   `json:"minClientOn,omitempty"`
+	// Days of server log files kept in <data>/logs (logs.go); 0 = 14.
+	LogKeepDays int `json:"logKeepDays,omitempty"`
 	MinClient   string `json:"minClient,omitempty"`
 	// Where lyrics are looked up online: "" = LRCLIB (lrclib.net), "off" = only
 	// .lrc files and tags, or the address of another LRCLIB-compatible server
@@ -441,6 +443,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		TVCast           *bool                    `json:"tvCast"`
 		TVConvert        *bool                    `json:"tvConvert"`
 		MinClientOn      *bool                    `json:"minClientOn"`
+		LogKeepDays      *int                     `json:"logKeepDays"`
 		MinClient        *string                  `json:"minClient"`
 		DiscordAppID     *string                  `json:"discordAppId"`
 		DiscordButtons   *[]string                `json:"discordButtons"`
@@ -555,6 +558,13 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.TVConvert != nil {
 		cur.TVConvertOff = !*b.TVConvert
+	}
+	if b.LogKeepDays != nil {
+		if *b.LogKeepDays < 1 || *b.LogKeepDays > 3650 {
+			httpErr(w, 400, "keep the logs 1–3650 days")
+			return
+		}
+		cur.LogKeepDays = *b.LogKeepDays
 	}
 	if b.MinClient != nil || b.MinClientOn != nil {
 		v, on := cur.MinClient, cur.MinClientOn

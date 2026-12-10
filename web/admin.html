@@ -162,7 +162,25 @@
     <button data-t="users">👥 Users &amp; roles</button>
     <button data-t="settings">⚙ Settings</button>
     <button data-t="data">🗂 Data</button>
+    <button data-t="logs">📜 Logs</button>
   </nav>
+
+  <section data-tab="logs" id="log-sec">
+    <h2>📜 Logs<span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px">what the server writes — <b>audit</b> lines: sign-ins and every change an admin made</span></h2>
+    <div class="add" style="border-top:none;font-size:13px;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 16px">
+      <input id="log-q" type="search" placeholder="Search…" style="width:220px">
+      <label><input type="checkbox" id="log-audit"> Audit only</label>
+      <label><input type="checkbox" id="log-err"> Problems only</label>
+      <label title="Show new lines as they come"><input type="checkbox" id="log-live" checked> Live</label>
+      <span class="dim" id="log-count"></span>
+      <span class="sp" style="flex:1"></span>
+      <select id="log-file" title="A day's log file"></select>
+      <button id="log-dl">⬇ Download</button>
+      <button id="log-dlall" title="Every day kept, in one .zip">⬇ All (.zip)</button>
+      <label class="dim" title="Log files older than this are deleted">Keep <select id="log-keep"><option value="3">3 days</option><option value="7">7 days</option><option value="14">14 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></label>
+    </div>
+    <pre id="log-box" style="margin:0 16px 16px;max-height:70vh;overflow:auto;background:#0b0d11;border:1px solid #232a35;border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-all"></pre>
+  </section>
 
   <section data-tab="data" id="data-sec">
     <h2>🗂 Data<span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px">the JSON files Delos keeps everything in</span><span class="sp"></span>
@@ -1747,6 +1765,52 @@
       document.activeElement.blur(); toast('Saved');
     } catch (x) { toast(x.message); }
   };
+  // the server's log (logs.go): the latest lines live, a day's file or all of them to download
+  const LOG = { lines: [], seq: 0, timer: null, files: [] };
+  const logBad = /\b(error|failed|fail|panic|cannot|can't|refused|timeout|denied)\b/i;
+  function drawLogs() {
+    const box = $('#log-box'), q = $('#log-q').value.trim().toLowerCase(), audit = $('#log-audit').checked, bad = $('#log-err').checked;
+    const words = q.split(/\s+/).filter(Boolean);
+    const shown = LOG.lines.filter((l) => (!audit || l.text.includes('audit:')) && (!bad || logBad.test(l.text)) && words.every((w) => l.text.toLowerCase().includes(w)));
+    const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    box.innerHTML = shown.length ? shown.map((l) => {
+      const c = l.text.includes('audit:') ? (/failed sign-in|→ [45]\d\d/.test(l.text) ? 'color:#f0a35e' : 'color:#7fb8ff') : logBad.test(l.text) ? 'color:#f07a7a' : '';
+      return `<div${c ? ` style="${c}"` : ''}>${esc(l.text)}</div>`;
+    }).join('') : '<span class="dim">Nothing here.</span>';
+    $('#log-count').textContent = `${shown.length} of ${LOG.lines.length} lines${LOG.lines.length >= 5000 ? ' (the latest 5000 — download for more)' : ''}`;
+    if (atEnd) box.scrollTop = box.scrollHeight;
+  }
+  async function pollLogs() {
+    try {
+      const d = await api('admin/logs?after=' + LOG.seq);
+      if (d.seq < LOG.seq) LOG.lines = []; // the server restarted
+      LOG.lines = LOG.lines.concat(d.lines).slice(-5000);
+      LOG.seq = d.seq;
+      const names = d.files.map((f) => f.name).join();
+      if (names !== LOG.files.map((f) => f.name).join()) {
+        LOG.files = d.files;
+        const sel = $('#log-file'), cur = sel.value;
+        sel.innerHTML = d.files.map((f) => `<option value="${esc(f.name)}">${esc(f.name.slice(6, 16))} · ${(f.size / 1024).toFixed(f.size < 10240 ? 1 : 0)} KB</option>`).join('') || '<option value="">no files yet</option>';
+        if (cur && d.files.some((f) => f.name === cur)) sel.value = cur;
+      }
+      if (document.activeElement !== $('#log-keep')) $('#log-keep').value = String(d.keepDays);
+      if (d.lines.length || !$('#log-box').childElementCount) drawLogs();
+    } catch (_) {}
+  }
+  function logsOn(on) {
+    clearInterval(LOG.timer); LOG.timer = null;
+    if (!on) return;
+    pollLogs().then(() => { const b = $('#log-box'); b.scrollTop = b.scrollHeight; });
+    if ($('#log-live').checked) LOG.timer = setInterval(pollLogs, 3000);
+  }
+  $('#log-live').onchange = () => logsOn(true);
+  $('#log-q').oninput = $('#log-audit').onchange = $('#log-err').onchange = drawLogs;
+  $('#log-dl').onclick = () => { const f = $('#log-file').value; if (f) location.href = BASE + 'api/admin/logs/download?file=' + encodeURIComponent(f); };
+  $('#log-dlall').onclick = () => { location.href = BASE + 'api/admin/logs/download?all=1'; };
+  $('#log-keep').onchange = async (e) => {
+    try { await api('admin/settings', { method: 'POST', body: { logKeepDays: +e.target.value } }); toast(`Log files kept ${e.target.value} days`); } catch (x) { toast(x.message); }
+  };
+
   // the oldest app allowed (minclient.go): which apps used lately it would turn away
   let MINC = null;
   const verOlder = (a, b) => { // a < b
@@ -2776,7 +2840,7 @@
   }
 
   // ---------------------------------------------------------- tabs
-  const TABS = ['overview', 'libraries', 'requests', 'downloads', 'users', 'settings', 'data'];
+  const TABS = ['overview', 'libraries', 'requests', 'downloads', 'users', 'settings', 'data', 'logs'];
   function showTab(t) {
     if (!TABS.includes(t)) t = 'overview';
     document.querySelectorAll('#app [data-tab]').forEach((el) => el.classList.toggle('tab-off', el.dataset.tab !== t));
@@ -2786,6 +2850,7 @@
     if (t === 'requests') loadRequests();
     if (t === 'settings') loadTools();
     if (t === 'data') loadData();
+    logsOn(t === 'logs');
   }
   document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => showTab(b.dataset.t));
   window.addEventListener('hashchange', () => showTab(location.hash.slice(1)));

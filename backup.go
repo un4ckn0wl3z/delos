@@ -66,7 +66,7 @@ var reSnapshotName = regexp.MustCompile(`^delos-[A-Za-z0-9._-]+\.tar\.gz$`)
 // what a snapshot leaves out: caches that are rebuilt, programs, the snapshots themselves,
 // the Docker image's rtorrent session (rtorrent runs beside us), half-written files
 var snapshotSkipDirs = map[string]bool{"bin": true, "tmp": true, "backups": true, ".restore": true, ".edits": true, "rtorrent": true,
-	"lyrics": true, "previews": true, "trailers": true, "trickplay": true}
+	"lyrics": true, "previews": true, "trailers": true, "trickplay": true, "logs": true}
 
 func snapshotSkipFile(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
