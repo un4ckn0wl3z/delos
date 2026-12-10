@@ -253,6 +253,28 @@ class _CardGridState extends State<CardGrid> {
       }));
 }
 
+/// 1234 → "1,234".
+String fmtCount(int n) => n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+
+/// "130 films" — "12 of 130 films" while searching or filtering (· [extra]).
+String countText(int shown, int total, String one, String many, [String extra = '']) =>
+    '${shown != total ? '${fmtCount(shown)} of ' : ''}${fmtCount(total)} ${total == 1 ? one : many}${extra.isNotEmpty ? ' · $extra' : ''}';
+
+/// How many there are, above a list.
+class CountLine extends StatelessWidget {
+  const CountLine(this.shown, this.total, this.one, this.many, {super.key, this.extra = ''});
+  final int shown, total;
+  final String one, many, extra;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 2),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(countText(shown, total, one, many, extra), style: const TextStyle(fontSize: 12, color: Color(0xFF7D8696))),
+        ),
+      );
+}
+
 class SectionTitle extends StatelessWidget {
   const SectionTitle(this.text, {super.key, this.onMore});
   final String text;

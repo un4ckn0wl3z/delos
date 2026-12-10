@@ -100,6 +100,7 @@ class _MoviesViewState extends State<MoviesView> {
           onChanged: (v) => setState(() => sort = v ?? 'added'),
         ),
       ]),
+      CountLine(list.length, groups.length, 'film', 'films', extra: series.isNotEmpty ? '${fmtCount(series.length)} series' : ''),
       Expanded(
         child: list.isEmpty && series.isEmpty
             ? const Center(child: Text('No movies'))

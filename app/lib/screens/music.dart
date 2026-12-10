@@ -70,8 +70,16 @@ class _MusicViewState extends State<MusicView> {
         Expanded(
           child: TabBarView(children: [
             _listenNow(context, albums, artists, genres),
-            AlbumGrid(app: app, data: d!, albums: albums.where((a) => _match([a.title, a.artist, '${a.year}'])).toList()),
-            CardGrid(aspect: 1, minWidth: 150, labels: [for (final n in artistNames) indexLetter(n)], children: [
+            Builder(builder: (context) {
+              final shown = albums.where((a) => _match([a.title, a.artist, '${a.year}'])).toList();
+              return Column(children: [
+                CountLine(shown.length, albums.length, 'album', 'albums', extra: '${fmtCount(d!.items.length)} songs'),
+                Expanded(child: AlbumGrid(app: app, data: d!, albums: shown)),
+              ]);
+            }),
+            Column(children: [
+              CountLine(artistNames.length, artists.length, 'artist', 'artists'),
+              Expanded(child: CardGrid(aspect: 1, minWidth: 150, labels: [for (final n in artistNames) indexLetter(n)], children: [
               for (final n in artistNames)
                 PosterCard(
                   title: n,
@@ -82,8 +90,10 @@ class _MusicViewState extends State<MusicView> {
                   round: true,
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ArtistScreen(app: app, data: d!, artist: n))),
                 ),
+            ])),
             ]),
             ListView(children: [
+              CountLine(genreNames.length, genres.length, 'genre', 'genres'),
               for (final g in genreNames)
                 ListTile(
                   leading: const Icon(Icons.label_outline),
@@ -99,7 +109,7 @@ class _MusicViewState extends State<MusicView> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
                 child: Row(children: [
-                  Text('${songs.length} songs', style: const TextStyle(fontSize: 12, color: Color(0xFF7D8696))),
+                  Text(countText(songs.length, d!.items.length, 'song', 'songs'), style: const TextStyle(fontSize: 12, color: Color(0xFF7D8696))),
                   const Spacer(),
                   const Text('Sort ', style: TextStyle(fontSize: 13, color: Color(0xFF7D8696))),
                   DropdownButton<String>(

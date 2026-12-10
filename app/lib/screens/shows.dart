@@ -56,6 +56,8 @@ class _ShowsViewState extends State<ShowsView> {
           onChanged: (v) => setState(() => genre = v ?? ''),
         ),
       ]),
+      CountLine(keys.length, shows.length, 'series', 'series',
+          extra: '${fmtCount(shows.values.fold<int>(0, (n, e) => n + e.length))} episodes'),
       Expanded(
         child: keys.isEmpty
             ? const Center(child: Text('No shows'))

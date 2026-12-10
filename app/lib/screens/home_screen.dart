@@ -887,7 +887,10 @@ class _VideosViewState extends State<VideosView> {
     final words = q.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
     final files = d!.items.where((f) => f.show.isEmpty && words.every((w) => f.path.toLowerCase().contains(w))).toList()
       ..sort((a, b) => '${a.dir}/${a.name}'.toLowerCase().compareTo('${b.dir}/${b.name}'.toLowerCase()));
-    final rows = <Widget>[SearchField(onChanged: (v) => setState(() => q = v))];
+    final rows = <Widget>[
+      SearchField(onChanged: (v) => setState(() => q = v)),
+      CountLine(files.length, d!.items.where((f) => f.show.isEmpty).length, 'file', 'files'),
+    ];
     // S01E02 files group into series, on top
     final series = seriesCards(context, widget.app, d!, q, () => widget.app.repo.lib(widget.lib, force: true).then((v) {
           if (mounted) setState(() => d = v);
