@@ -3938,6 +3938,64 @@
     }
 
     // ⏭ skip intro / next episode: times an admin found for this series (intro.go)
+    // ------------------------------------------------------------ stats (i): how it plays, read once a second while shown
+    const ST = { on: false, timer: 0, last: null };
+    function statsSet(on) {
+      ST.on = !!on; lsSet('stats', ST.on);
+      $('#smkv-statsc').checked = ST.on;
+      $('#smkv-stats').hidden = !ST.on;
+      clearInterval(ST.timer); ST.timer = 0; ST.last = null;
+      if (ST.on) { statsTick(); ST.timer = setInterval(statsTick, 1000); }
+    }
+    const mbps = (bits) => bits >= 1e6 ? (bits / 1e6).toFixed(1) + ' Mbps' : Math.round(bits / 1e3) + ' kbps';
+    function statsTick() {
+      const box = $('#smkv-stats');
+      if (!S.file || !S.info || !$('#smkv-watch').classList.contains('show')) return;
+      const i = S.info, v = i.video, a = i.audio[S.audio], mode = effectiveMode(), now = performance.now();
+      const rows = [];
+      let why = '';
+      if (mode === 'transcode') why = burnSub() ? 'burning in the picture subtitles' : S.forceTranscode ? 'remux didn\'t play here' : S.vmode === 'transcode' ? 'chosen' : v && !canCopy(v) ? `this browser can't play ${v.codec}${v.pixFmt ? ' ' + v.pixFmt : ''}` : '';
+      else if (mode === 'copy') why = S.vmode === 'copy' ? 'chosen' : S.browserFail ? 'in-browser: ' + S.browserFail : 'picture copied, sound converted';
+      else why = 'the server only sends the file';
+      rows.push(['Mode', (mode === 'browser' ? 'direct · in this browser' : mode === 'copy' ? 'remux · server' : `transcode · server ≤${S.maxh}p`) + (why ? ` — ${why}` : '')]);
+      if (v) rows.push(['Source', `${v.width}×${v.height} ${v.codec}${v.profile ? ' ' + v.profile : ''}${v.pixFmt ? ' ' + v.pixFmt : ''}${i.size && i.duration ? ' · ' + mbps(i.size * 8 / i.duration) + ' average' : ''}`]);
+      if (a) rows.push(['Audio', `${(a.profile || a.codec)} ${a.layout || (a.channels ? a.channels + 'ch' : '')}${mode === 'browser' ? '' : mode === 'copy' || mode === 'transcode' ? ' → AAC stereo (server)' : ''}`]);
+      const cur = { t: now, frames: 0, dropped: 0, bytes: -1 };
+      if (media === wp && wp) {
+        const x = wp.stats();
+        cur.frames = x.drawn; cur.dropped = x.dropped;
+        rows.push(['Picture', `${x.width}×${x.height} ${x.codec} · decoded by this device`]);
+        rows.push(['Ahead', `${x.ahead.toFixed(1)} s loaded${x.stalled ? ' · waiting for data' : ''}`]);
+        // what the engine fetched (its range requests show up as finished requests)
+        let bytes = 0;
+        for (const e of performance.getEntriesByType('resource')) if (e.name.includes('/api/raw')) bytes += e.transferSize || e.encodedBodySize || 0;
+        performance.clearResourceTimings();
+        cur.bytes = bytes;
+      } else {
+        const q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality() : null;
+        if (q) { cur.frames = q.totalVideoFrames; cur.dropped = q.droppedVideoFrames; }
+        rows.push(['Picture', `${video.videoWidth}×${video.videoHeight}`]);
+        let ahead = 0;
+        for (let k = 0; k < video.buffered.length; k++) if (video.buffered.start(k) <= video.currentTime + 0.1 && video.buffered.end(k) > video.currentTime) ahead = video.buffered.end(k) - video.currentTime;
+        rows.push(['Ahead', `${ahead.toFixed(1)} s loaded`]);
+        if (video.webkitVideoDecodedByteCount != null) cur.dec = video.webkitVideoDecodedByteCount + (video.webkitAudioDecodedByteCount || 0);
+      }
+      const l = ST.last, dt = l ? (now - l.t) / 1000 : 0;
+      if (l && dt > 0.3) {
+        const fps = (cur.frames - l.frames) / dt;
+        rows.push(['Frames', `${fps >= 0 ? fps.toFixed(1) : '—'} fps · dropped ${cur.dropped} of ${cur.frames}${cur.dropped - l.dropped > 0 ? ` (+${cur.dropped - l.dropped} now)` : ''}`]);
+        if (cur.bytes >= 0) rows.push(['Download', mbps(cur.bytes * 8 / dt)]);
+        else if (cur.dec != null && l.dec != null) rows.push(['Bitrate', mbps((cur.dec - l.dec) * 8 / dt) + ' (being played)']);
+      } else rows.push(['Frames', `dropped ${cur.dropped} of ${cur.frames}`]);
+      const c = navigator.connection;
+      if (c && c.downlink) rows.push(['Network', `${c.effectiveType || ''} · ~${c.downlink} Mbps (the browser's estimate)`]);
+      ST.last = cur;
+      box.innerHTML = `<button class="smkv-statsx" title="Close (i)">✕</button><table>${rows.map(([k, val]) => `<tr><th>${k}</th><td>${esc(val)}</td></tr>`).join('')}</table>`;
+      box.querySelector('.smkv-statsx').onclick = () => statsSet(false);
+    }
+    $('#smkv-statsc').onchange = (e) => statsSet(e.target.checked);
+    if (lsGet('stats', false)) statsSet(true);
+
     const skipBtn = $('#smkv-skip'), autoSkip = $('#smkv-autoskip');
     autoSkip.checked = !!lsGet('autoskip', false);
     autoSkip.onchange = () => lsSet('autoskip', autoSkip.checked);
@@ -4309,6 +4367,7 @@
         f: toggleFs, m: () => $('#smkv-mute').click(),
         b: () => { boostSet(BOOSTS[(BOOSTS.indexOf(S.gain || 1) + 1) % BOOSTS.length]); saveTracks(); toast(S.gain > 1 ? `🔊 Boost ×${S.gain}` : 'Boost off', 1200); },
         w: () => { fillSet(!FILL.on); toast(FILL.on ? 'Fill screen (crop)' : 'Whole picture', 1200); },
+        i: () => statsSet(!ST.on),
         z: () => $('#smkv-sd-minus').click(), x: () => $('#smkv-sd-plus').click(),
         '[': () => { $('#smkv-ss-minus').click(); toast('Subtitle size ' + S.subSize + '%', 1000); },
         ']': () => { $('#smkv-ss-plus').click(); toast('Subtitle size ' + S.subSize + '%', 1000); },
@@ -6128,6 +6187,7 @@
     <div id="smkv-subs"></div>
     <div id="smkv-spinner"></div>
     <button id="smkv-skip" hidden></button>
+    <div id="smkv-stats" hidden></div>
     <div id="smkv-lock" hidden><button id="smkv-lockbtn" title="Unlock" aria-label="Unlock">🔒</button></div>
     <div id="smkv-controls">
       <div id="smkv-tp" hidden><div class="img"></div><span></span></div>
@@ -6170,6 +6230,7 @@
       <label id="smkv-smol" hidden title="Draws at your screen's refresh, blending the two frames at each change: pans lose the 24 fps judder on a 60 Hz screen. Not new frames; the picture runs a frame behind. Uses the GPU (WebGPU); HDR shows as SDR."><input type="checkbox" id="smkv-smo"> Smooth motion</label>
       <label title="Series with intros found by an admin: jump over the intro by itself, instead of showing the ⏭ Skip intro button"><input type="checkbox" id="smkv-autoskip"> Skip intros by itself</label>
       <label title="Crop the picture to fill the screen — no black bars (w)"><input type="checkbox" id="smkv-fill"> Fill screen (crop)</label>
+      <label title="How it plays: direct / remux / transcode and why, the picture, dropped frames, what's loaded ahead, the speed (i). Off: nothing is measured."><input type="checkbox" id="smkv-statsc"> Stats</label>
       <label title="Vivid: punchy colour and contrast, crisp, a cool white (like a TV's Vivid) · Cinema: calm, a warm white · Custom: your own">Picture <select id="smkv-pic">
         <option value="standard">Standard</option><option value="vivid">Vivid</option><option value="cinema">Cinema</option><option value="custom">Custom…</option>
       </select></label>
@@ -6180,7 +6241,7 @@
       <button class="smkv-btn2" id="smkv-picreset">Reset</button>
       <span class="smkv-dim2" id="smkv-picnote"></span>
     </div>
-    <div class="smkv-keys">Keys: space play · ←/→ ±10s · j/l ±30s · a audio · c subs · z/x sub delay · [/] sub size · {/} sub position · f fullscreen · w fill screen · m mute · b boost · Esc back</div>
+    <div class="smkv-keys">Keys: space play · ←/→ ±10s · j/l ±30s · a audio · c subs · z/x sub delay · [/] sub size · {/} sub position · f fullscreen · w fill screen · m mute · b boost · i stats · Esc back</div>
   </section>
 </div>
 <div id="smkv-abar">
@@ -6816,6 +6877,10 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 #smkv-tp span{font:600 12px/1 system-ui,sans-serif;color:#fff;background:rgba(0,0,0,.75);padding:4px 7px;border-radius:5px;font-variant-numeric:tabular-nums}
 #smkv-controls .smkv-row{display:flex;align-items:center;gap:8px;margin-top:4px}
 #smkv-player #smkv-skip{position:absolute;right:22px;bottom:84px;z-index:6;padding:10px 18px;font:600 15px system-ui,sans-serif;color:#fff;background:rgba(20,22,28,.78);border:1px solid rgba(255,255,255,.55);border-radius:8px;cursor:pointer;backdrop-filter:blur(4px)}
+#smkv-player #smkv-stats{position:absolute;left:12px;top:12px;z-index:7;max-width:min(560px,calc(100% - 24px));padding:8px 30px 8px 10px;font:11.5px/1.45 ui-monospace,Menlo,Consolas,monospace;color:#e6e9ef;background:rgba(10,12,16,.72);border:1px solid rgba(255,255,255,.12);border-radius:8px;pointer-events:auto}
+#smkv-player #smkv-stats[hidden]{display:none}
+#smkv-stats table{border-collapse:collapse}#smkv-stats th{text-align:left;color:#8a93a3;font-weight:500;padding:0 10px 0 0;vertical-align:top;white-space:nowrap}#smkv-stats td{padding:0;word-break:break-word}
+#smkv-stats .smkv-statsx{position:absolute;right:4px;top:4px;background:none;border:0;color:#aab2bf;cursor:pointer;font-size:13px;padding:2px 6px}
 #smkv-player #smkv-skip:hover{background:rgba(255,255,255,.92);color:#111}#smkv-player #smkv-skip[hidden]{display:none}
 #smkv-lock{position:fixed;inset:0;z-index:60;touch-action:none;cursor:none;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
 #smkv-lock.hint{cursor:default}

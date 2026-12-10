@@ -316,6 +316,10 @@ class Settings {
   /// Save what you play from the server to this device while it plays (off by default).
   /// Jump over intros an admin found, instead of showing the ⏭ Skip intro button.
   bool get autoSkipIntro => _p.getBool('autoSkipIntro') ?? false;
+
+  /// The player's Stats box (player_stats.dart), off by default.
+  bool get playerStats => _p.getBool('playerStats') ?? false;
+  set playerStats(bool v) => _p.setBool('playerStats', v);
   set autoSkipIntro(bool v) => _p.setBool('autoSkipIntro', v);
   bool get playSaveAll => _p.getBool('playSaveAll') ?? false;
   set playSaveAll(bool v) => _p.setBool('playSaveAll', v);

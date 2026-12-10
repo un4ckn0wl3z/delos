@@ -281,6 +281,20 @@ export class WasmPlayer extends EventTarget {
   }
 
   _fetchingFrame = false;
+  framesDrawn = 0;
+  framesDropped = 0;
+
+  /** For the player's Stats: counters only (nothing is measured unless asked). */
+  stats() {
+    const v = this.videoTrack, a = this.audioTracks[this.audioIndex];
+    return {
+      drawn: this.framesDrawn, dropped: this.framesDropped,
+      ahead: Math.max(0, this._scheduledUntil - this._now()), // audio queued ahead of the clock
+      width: v ? v.displayWidth : 0, height: v ? v.displayHeight : 0, codec: v ? v.codec : '',
+      audio: a ? a.codec : '', stalled: !!this._stalled,
+    };
+  }
+
   _loop() {
     cancelAnimationFrame(this._raf);
     const tick = () => {
@@ -309,8 +323,8 @@ export class WasmPlayer extends EventTarget {
           while (f) {
             const next = await this._nextFrame(gen);
             if (gen !== this._gen) { f.close(); next && next.close(); break; }
-            if (next && next.timestamp <= this._now()) { f.close(); f = next; continue; } // late: skip
-            this._draw(f); f.close();
+            if (next && next.timestamp <= this._now()) { f.close(); f = next; this.framesDropped++; continue; } // late: skip
+            this._draw(f); f.close(); this.framesDrawn++;
             this._frame = next;
             break;
           }

@@ -17,6 +17,7 @@ import '../models.dart';
 import '../offline/save_button.dart';
 import '../party.dart';
 import '../pgs_view.dart';
+import '../player_stats.dart';
 import '../offline/store.dart';
 import '../text_subs.dart';
 import '../tray.dart';
@@ -153,6 +154,28 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
   );
   late final VideoController _video = VideoController(_player);
   late final Enhancer _enhance = Enhancer(_player, widget.api.settings);
+  late final PlayerStats _stats = PlayerStats(_player);
+
+  /// Stats on / off (i, Quality → Stats); remembered.
+  void _setStats(bool on) {
+    api.settings.playerStats = on;
+    on ? _stats.start() : _stats.stop();
+    if (mounted) setState(() {});
+  }
+
+  String get _statsMode {
+    if (!_transcode) return 'direct · the original file, decoded on this device';
+    final why = _otherImage(_sub) ? 'burning in the picture subtitles' : 'chosen in Quality';
+    return 'transcode ≤${_maxh}p · the server re-encodes to H.264 / AAC — $why';
+  }
+
+  String get _statsSource {
+    final v = _info?.video;
+    if (v == null) return '';
+    final d = _info!.duration, size = widget.file.size;
+    return '${v.width}×${v.height} ${v.codec}${v.profile.isNotEmpty ? ' ${v.profile}' : ''}${v.pixFmt.isNotEmpty ? ' ${v.pixFmt}' : ''}'
+        '${size > 0 && d > 0 ? ' · ${(size * 8 / d / 1e6).toStringAsFixed(1)} Mbps average' : ''}';
+  }
   final _subs = <StreamSubscription>[];
 
   Api get api => widget.api;
@@ -238,6 +261,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
   void initState() {
     super.initState();
     AppFullscreen.instance.addListener(_fsChanged);
+    if (api.settings.playerStats) _stats.start();
     if (!_desktop) {
       FocusManager.instance.primaryFocus?.unfocus();
       SystemChannels.textInput.invokeMethod('TextInput.hide');
@@ -332,6 +356,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
     _seekTimer?.cancel();
     _flashTimer?.cancel();
     _enhance.dispose();
+    _stats.dispose();
     _player.dispose();
     _focus.dispose();
     if (_desktop) {
@@ -759,6 +784,7 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
       LogicalKeyboardKey.keyF: _toggleFullscreen,
       LogicalKeyboardKey.keyA: _cycleAudio,
       LogicalKeyboardKey.keyC: _cycleSub,
+      LogicalKeyboardKey.keyI: () => _setStats(!_stats.on),
       LogicalKeyboardKey.keyZ: () => _setSubDelay(_subDelay - .1).then((_) => _toast('Subtitle delay ${_subDelay.toStringAsFixed(1)}s')),
       LogicalKeyboardKey.keyX: () => _setSubDelay(_subDelay + .1).then((_) => _toast('Subtitle delay ${_subDelay.toStringAsFixed(1)}s')),
       LogicalKeyboardKey.escape: () => _fullscreen ? _toggleFullscreen() : Navigator.maybePop(context),
@@ -1095,6 +1121,16 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
           ),
           const _SheetTitle('Enhance (experimental)'),
           ...enhanceTiles(context, _enhance, setSheet),
+          SwitchListTile(
+            secondary: const Icon(Icons.query_stats),
+            title: const Text('Stats'),
+            subtitle: const Text('How it plays: direct or transcoded, the picture, dropped frames, what is loaded ahead, the speed (i). Off: nothing is measured.'),
+            value: _stats.on,
+            onChanged: (v) {
+              _setStats(v);
+              setSheet(() {});
+            },
+          ),
         ]));
   }
 
@@ -1196,6 +1232,19 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
         onLongPress: _locked ? _pokeLock : null,
       ),
       if (buffering) const Center(child: CircularProgressIndicator(color: Colors.white)),
+      if (_stats.on)
+        Positioned(
+          left: 12,
+          top: 64, // under the top bar
+          right: 12,
+          child: SafeArea(
+            bottom: false,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: PlayerStatsBox(stats: _stats, mode: _statsMode, source: _statsSource, onClose: () => _setStats(false)),
+            ),
+          ),
+        ),
       if (widget.party != null) Positioned.fill(child: _PartyLayer(party: widget.party!)),
       if (_flash != null)
         Align(

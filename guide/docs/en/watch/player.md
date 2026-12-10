@@ -104,6 +104,19 @@ In series where an admin [found the intros](../admin/skip-intro.md):
 | ++w++ | fill screen (crop) |
 | ++esc++ | leave full screen, then close the player |
 
+## 📊 Stats {#stats}
+
+Press **i** (web, desktop) or turn on **Stats** (web: under the player; app: ⚙ Quality → Stats) for a small box in the corner that says how the video plays:
+
+- **Mode** — direct / remux / transcode, and why (e.g. *this browser can't play hevc*, *burning in the picture subtitles*)
+- **Source** — the file's picture and its average bitrate; **Audio** — the track, and what the server turns it into
+- **Picture** — what is shown, and (app) whether the GPU or the CPU decodes it
+- **Frames** — fps, and frames dropped (if they climb, the device can't keep up)
+- **Ahead** — how many seconds are loaded ahead; near 0 = the network (or the server) can't keep up
+- **Download / Bitrate** — how fast it comes in, or (web, server streams) the bitrate being played
+
+It only reads numbers the player keeps anyway, once a second while it shows — nothing at all when it's off. A TV (Play on) doesn't say these things, so there's no box for it.
+
 ## When something doesn't play
 
 - *"The server is busy: 2 of 2 transcodes running"* — the admin's limit is reached; try *Video → In browser* or *Server remux*, or wait.

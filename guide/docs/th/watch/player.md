@@ -104,6 +104,19 @@ subtitle แบบตัวอักษรของไฟล์ใหญ่ค�
 | ++w++ | ครอปเต็มจอ |
 | ++esc++ | ออกจากเต็มจอ แล้วปิดตัวเล่น |
 
+## 📊 Stats {#stats}
+
+กด **i** (เว็บ, desktop) หรือเปิด **Stats** (เว็บ: ใต้ตัวเล่น; แอป: ⚙ Quality → Stats) จะมีกล่องเล็กๆ มุมจอบอกว่าวิดีโอเล่นอย่างไร:
+
+- **Mode** — direct / remux / transcode และเหตุผล (เช่น *this browser can't play hevc*, *burning in the picture subtitles*)
+- **Source** — ภาพของไฟล์และ bitrate เฉลี่ย; **Audio** — แทร็กเสียง และ server แปลงเป็นอะไร
+- **Picture** — ภาพที่แสดง และ (แอป) ถอดรหัสด้วย GPU หรือ CPU
+- **Frames** — fps และจำนวนเฟรมที่ drop (ถ้าเพิ่มเรื่อยๆ แปลว่าเครื่องเล่นไม่ทัน)
+- **Ahead** — โหลดล่วงหน้าไว้กี่วินาที ถ้าใกล้ 0 = เน็ต (หรือ server) ส่งไม่ทัน
+- **Download / Bitrate** — ความเร็วที่โหลดเข้ามา หรือ (เว็บ, stream จาก server) bitrate ที่กำลังเล่น
+
+อ่านแค่ตัวเลขที่ตัวเล่นเก็บไว้อยู่แล้ว วินาทีละครั้งตอนเปิดกล่องอยู่ — ปิดอยู่ไม่วัดอะไรเลย ทีวี (Play on) ไม่บอกค่าเหล่านี้ จึงไม่มีกล่องให้
+
 ## เมื่อเล่นไม่ได้ {#when-something-doesnt-play}
 
 - *"The server is busy: 2 of 2 transcodes running"* — ชนลิมิตที่ admin ตั้งไว้ ลองเปลี่ยน *Video → In browser* หรือ *Server remux* หรือรอสักครู่
