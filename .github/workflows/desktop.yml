@@ -22,7 +22,7 @@ jobs:
         include:
           - os: windows-latest
             platform: windows
-          - os: ubuntu-latest
+          - os: ubuntu-24.04 # the 26.04 image has no Ubuntu apt sources (only Microsoft's), so the build deps can't install
             platform: linux
           - os: macos-latest
             platform: macos

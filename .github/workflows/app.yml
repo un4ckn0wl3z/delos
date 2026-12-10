@@ -18,7 +18,7 @@ permissions:
   contents: write
 jobs:
   apk:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # apt below: the 26.04 image has no Ubuntu sources
     defaults:
       run:
         working-directory: app
