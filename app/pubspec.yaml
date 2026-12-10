@@ -26,6 +26,7 @@ dependencies:
   # pictures kept on the device per server (img_cache.dart)
   cached_network_image: ^3.4.1
   flutter_cache_manager: ^3.4.1
+  file: ^7.0.0 # where those pictures are kept (pic_files.dart)
 
 dev_dependencies:
   flutter_test:

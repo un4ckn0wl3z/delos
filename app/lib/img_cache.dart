@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import 'api.dart';
+import 'pic_files.dart';
 
 /// TMDB pictures (posters, backdrops, cast photos, episode pictures).
 ///
@@ -148,7 +149,7 @@ class PicCache {
   static Future<(int, int)> usage() async {
     var n = 0, bytes = 0;
     try {
-      final tmp = await getTemporaryDirectory();
+      final tmp = await KeptPicFiles.base();
       await for (final d in tmp.list()) {
         if (d is! Directory || !d.path.split(Platform.pathSeparator).last.startsWith('delos-pics-')) continue;
         await for (final f in d.list(recursive: true)) {
@@ -176,6 +177,7 @@ class PicCache {
         return CacheManager(Config(key,
             stalePeriod: Duration(days: keepDays), // not shown for that long: dropped
             maxNrOfCacheObjects: maxPictures,
+            fileSystem: KeptPicFiles(key), // the app's cache folder, not the temp folder (pic_files.dart)
             repo: JsonCacheInfoRepository(databaseName: key))); // no database plugin needed (desktop too)
       }();
 
