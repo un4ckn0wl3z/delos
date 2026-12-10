@@ -1886,6 +1886,7 @@
       sk.addEventListener('input', () => { A.dragging = true; $('#smkv-np-t').textContent = fmtTime(+sk.value); });
       sk.addEventListener('change', () => { A.dragging = false; aSeek(+sk.value); });
       drawNow();
+      mpWake();
     }
     function drawNow() {
       const title = $('#smkv-np-title');
@@ -3659,6 +3660,266 @@
     $('#smkv-app-pp').onclick = aToggle;
     $('#smkv-anext').onclick = () => aNext(true);
     $('#smkv-aprev').onclick = aPrev;
+    // ------------------------------------------------------------ music player looks (per browser)
+    // A spectrum behind the player bar (and on Now playing) that moves with the music, and a seek
+    // bar on fire, dripping blood, crackling with lightning… Each listener picks in 🎨; it's all
+    // drawn here (Web Audio's analyser reads the song as it plays — nothing on the server), at
+    // ~30 frames a second and only while the bar shows, the tab is open and a song plays.
+    const MP_PALS = {
+      rainbow: null, // hues that move
+      fire: ['#7a0000', '#ff3300', '#ff9a00', '#fff3a0'],
+      blood: ['#2a0000', '#7a0000', '#c40000', '#ff3b3b'],
+      ice: ['#071d4a', '#1f6fd1', '#4ab8ff', '#eafcff'],
+      toxic: ['#062b06', '#1b8f1b', '#39ff14', '#efff8a'],
+      neon: ['#5b00ff', '#ff00d4', '#00e5ff'],
+      mono: ['#2a2a2a', '#777777', '#e8e8e8'],
+      custom: null, // the listener's two colours
+    };
+    const MP_PRESETS = {
+      classic: { label: 'Classic', viz: 'off', pal: 'rainbow', seek: 'classic' },
+      thrash: { label: '🔥 Thrash', viz: 'bars', pal: 'fire', seek: 'fire' },
+      groove: { label: '🩸 Groove', viz: 'bars', pal: 'blood', seek: 'blood' },
+      black: { label: '🖤 Black metal', viz: 'mirror', pal: 'mono', seek: 'lightning' },
+      death: { label: '☣️ Death', viz: 'wave', pal: 'toxic', seek: 'neon' },
+      doom: { label: '🧊 Doom', viz: 'mirror', pal: 'ice', seek: 'lightning' },
+      synth: { label: '🌆 Synthwave', viz: 'mirror', pal: 'neon', seek: 'neon' },
+      party: { label: '🌈 Party', viz: 'bars', pal: 'rainbow', seek: 'rainbow' },
+    };
+    const MP = { cfg: Object.assign({ viz: 'off', pal: 'rainbow', c1: '#ff2a2a', c2: '#ffd000', seek: 'classic' }, lsGet('mpLook', {})),
+      ctx: null, an: null, freq: null, wave: null, raf: 0, last: 0, bass: 0, lvl: 0, t: 0, fx: [], drips: [], noAudio: false };
+    const mpHex = (h) => { const n = parseInt(String(h).replace('#', ''), 16) || 0; return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+    // mpCol: the palette at f (0…1), as rgba
+    function mpCol(f, a = 1) {
+      const c = MP.cfg;
+      if (c.pal === 'rainbow') return `hsla(${Math.round((f * 300 + MP.t * 40) % 360)},95%,60%,${a})`;
+      const stops = c.pal === 'custom' ? [c.c1, c.c2] : (MP_PALS[c.pal] || MP_PALS.fire);
+      f = Math.max(0, Math.min(1, f)) * (stops.length - 1);
+      const i = Math.min(stops.length - 2, Math.floor(f)), k = f - i, x = mpHex(stops[i]), y = mpHex(stops[i + 1]);
+      return `rgba(${Math.round(x[0] + (y[0] - x[0]) * k)},${Math.round(x[1] + (y[1] - x[1]) * k)},${Math.round(x[2] + (y[2] - x[2]) * k)},${a})`;
+    }
+    // the analyser: only for a song from this same site (from another, the browser would mute it)
+    function mpAudio() {
+      if (MP.an || MP.noAudio) return MP.an;
+      try {
+        if (new URL(BASE).origin !== location.origin || !window.AudioContext) { MP.noAudio = true; return null; }
+        MP.ctx = new AudioContext();
+        const src = MP.ctx.createMediaElementSource(A.el);
+        MP.an = MP.ctx.createAnalyser();
+        MP.an.fftSize = 1024; MP.an.smoothingTimeConstant = 0.78;
+        src.connect(MP.an); MP.an.connect(MP.ctx.destination);
+        MP.freq = new Uint8Array(MP.an.frequencyBinCount); MP.wave = new Uint8Array(MP.an.fftSize);
+        if (!A.el.paused) MP.ctx.resume().catch(() => {});
+      } catch { MP.noAudio = true; MP.an = null; }
+      return MP.an;
+    }
+    const mpOn = () => MP.cfg.viz !== 'off' || MP.cfg.seek !== 'classic';
+    function mpApply() {
+      const on = mpOn();
+      document.body.classList.toggle('smkv-mpfx', MP.cfg.seek !== 'classic');
+      document.querySelectorAll('.smkv-viz').forEach((c) => (c.style.display = MP.cfg.viz === 'off' ? 'none' : 'block'));
+      if (on && !A.el.paused) mpAudio();
+      mpWake();
+    }
+    // the canvases: behind the bar, on Now playing, and over each seek bar
+    function mpCanvases() {
+      const bar = $('#smkv-abar');
+      if (bar && !bar.querySelector('.smkv-viz')) { const c = document.createElement('canvas'); c.className = 'smkv-viz'; bar.prepend(c); }
+      for (const id of ['#smkv-aseek', '#smkv-np-seek']) {
+        const s = $(id);
+        if (s && !s.parentElement.classList.contains('smkv-seekfx')) {
+          const w = document.createElement('span'); w.className = 'smkv-seekfx';
+          s.before(w); w.appendChild(s);
+          const c = document.createElement('canvas'); w.appendChild(c);
+        }
+      }
+      const np = $('#smkv-np-seek');
+      if (np && !$('#smkv-np-viz')) { const c = document.createElement('canvas'); c.id = 'smkv-np-viz'; c.className = 'smkv-viz'; np.parentElement.before(c); }
+      document.querySelectorAll('.smkv-viz').forEach((c) => (c.style.display = MP.cfg.viz === 'off' ? 'none' : 'block'));
+    }
+    const mpCanRun = () => mpOn() && !document.hidden && $('#smkv-abar')?.classList.contains('show');
+    function mpWake() {
+      mpCanvases();
+      if (MP.raf || !mpCanRun()) return;
+      MP.last = 0;
+      MP.raf = requestAnimationFrame(mpFrame);
+    }
+    function mpFit(c) {
+      const r = c.getBoundingClientRect(), d = Math.min(devicePixelRatio || 1, 2);
+      const w = Math.round(r.width * d), h = Math.round(r.height * d);
+      if (!w || !h) return null;
+      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      const cx = c.getContext('2d');
+      cx.setTransform(d, 0, 0, d, 0, 0);
+      return [cx, r.width, r.height];
+    }
+    function mpFrame(now) {
+      MP.raf = 0;
+      if (!mpCanRun()) return;
+      MP.raf = requestAnimationFrame(mpFrame);
+      if (MP.last && now - MP.last < 32) return;
+      const dt = MP.last ? Math.min(0.1, (now - MP.last) / 1000) : 0.016;
+      MP.last = now; MP.t += dt;
+      const playing = !A.el.paused;
+      // the music: levels, and the bass for what reacts to it
+      const an = playing ? mpAudio() : null;
+      if (an) {
+        if (MP.ctx.state === 'suspended') MP.ctx.resume().catch(() => {});
+        an.getByteFrequencyData(MP.freq); an.getByteTimeDomainData(MP.wave);
+        let b = 0; for (let i = 1; i < 9; i++) b += MP.freq[i];
+        let l = 0; for (let i = 0; i < 200; i++) l += MP.freq[i];
+        MP.bass = MP.bass * 0.5 + (b / 8 / 255) * 0.5; MP.lvl = l / 200 / 255;
+      } else {
+        if (MP.freq) MP.freq.forEach((v, i) => (MP.freq[i] = v * 0.85)); // falls to silence
+        MP.bass *= 0.85; MP.lvl *= 0.85;
+      }
+      if (MP.cfg.viz !== 'off') document.querySelectorAll('.smkv-viz').forEach((c) => { if (c.offsetParent) mpViz(c); });
+      if (MP.cfg.seek !== 'classic') document.querySelectorAll('.smkv-seekfx canvas').forEach((c) => { if (c.offsetParent) mpSeek(c, dt); });
+      // paused: settle, then stop (nothing moves)
+      if (!playing && MP.bass < 0.01 && !MP.fx.length && MP.drips.every((d) => !d.fall)) { cancelAnimationFrame(MP.raf); MP.raf = 0; }
+    }
+    function mpViz(c) {
+      const f = mpFit(c); if (!f) return;
+      const [cx, W, H] = f, big = c.id === 'smkv-np-viz', mode = MP.cfg.viz;
+      cx.clearRect(0, 0, W, H);
+      if (!MP.freq) return;
+      cx.globalAlpha = big ? 0.95 : 0.3;
+      if (mode === 'wave') {
+        cx.lineWidth = big ? 3 : 2; cx.shadowBlur = big ? 12 : 6; cx.shadowColor = mpCol(0.7);
+        const g = cx.createLinearGradient(0, 0, W, 0); for (let i = 0; i <= 4; i++) g.addColorStop(i / 4, mpCol(i / 4));
+        cx.strokeStyle = g; cx.beginPath();
+        const n = MP.wave ? MP.wave.length : 0, amp = A.el.paused ? 0 : 1;
+        for (let i = 0; i < n; i += 4) { const x = (i / n) * W, y = H / 2 + ((MP.wave[i] - 128) / 128) * (H / 2) * 0.9 * amp; i ? cx.lineTo(x, y) : cx.moveTo(x, y); }
+        cx.stroke(); cx.shadowBlur = 0; cx.globalAlpha = 1; return;
+      }
+      const bars = big ? 64 : Math.max(24, Math.min(96, Math.round(W / 14))), gap = 2, bw = W / bars - gap;
+      for (let i = 0; i < bars; i++) {
+        // log-spaced: the low end gets its share
+        const lo = Math.floor(Math.pow(i / bars, 2) * 300) + 1, hi = Math.max(lo + 1, Math.floor(Math.pow((i + 1) / bars, 2) * 300) + 1);
+        let v = 0; for (let k = lo; k < hi; k++) v = Math.max(v, MP.freq[k] || 0);
+        v = Math.pow(v / 255, 1.4);
+        const x = i * (bw + gap) + gap / 2, col = mpCol(i / bars);
+        if (mode === 'mirror') {
+          const h = v * H * 0.48;
+          cx.fillStyle = col; cx.fillRect(x, H / 2 - h, bw, h * 2 || 1);
+        } else {
+          const h = Math.max(1, v * H * 0.95);
+          const g = cx.createLinearGradient(0, H, 0, H - h); g.addColorStop(0, mpCol(0, 1)); g.addColorStop(1, col);
+          cx.fillStyle = MP.cfg.pal === 'rainbow' ? col : g; cx.fillRect(x, H - h, bw, h);
+        }
+      }
+      cx.globalAlpha = 1;
+    }
+    // a seek bar's look: the track, the part played, and its effect
+    function mpSeek(c, dt) {
+      const f = mpFit(c); if (!f) return;
+      const [cx, W, H] = f, s = c.parentElement.querySelector('input');
+      const max = +s.max || 0, p = max ? Math.min(1, (+s.value || 0) / max) : 0, y = H / 2, hx = p * W, mode = MP.cfg.seek, beat = MP.bass;
+      cx.clearRect(0, 0, W, H);
+      cx.fillStyle = 'rgba(255,255,255,.18)'; cx.beginPath(); cx.roundRect(0, y - 2.5, W, 5, 3); cx.fill();
+      if (hx < 1) return;
+      const grad = (cols) => { const g = cx.createLinearGradient(0, 0, hx, 0); cols.forEach((col, i) => g.addColorStop(i / (cols.length - 1), col)); return g; };
+      if (mode === 'rainbow') {
+        const g = cx.createLinearGradient(0, 0, W, 0); for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, `hsl(${(i * 60 + MP.t * 90) % 360},95%,60%)`);
+        cx.shadowBlur = 6 + beat * 14; cx.shadowColor = `hsl(${(MP.t * 90) % 360},95%,60%)`;
+        cx.fillStyle = g; cx.beginPath(); cx.roundRect(0, y - 3, hx, 6, 3); cx.fill(); cx.shadowBlur = 0;
+      } else if (mode === 'neon') {
+        cx.shadowBlur = 8 + beat * 24; cx.shadowColor = mpCol(0.8);
+        cx.fillStyle = grad([mpCol(0.2), mpCol(0.6), mpCol(1)]); cx.beginPath(); cx.roundRect(0, y - 2.5, hx, 5, 3); cx.fill();
+        cx.fillStyle = 'rgba(255,255,255,.8)'; cx.fillRect(0, y - 0.5, hx, 1); cx.shadowBlur = 0;
+      } else if (mode === 'fire') {
+        cx.fillStyle = grad(['#7a0000', '#ff3300', '#ff9a00', '#fff3a0']); cx.beginPath(); cx.roundRect(0, y - 3, hx, 6, 3); cx.fill();
+        // flames from the part played, most at its head; taller with the bass
+        const n = Math.round((4 + 10 * beat) * (A.el.paused ? 0 : 1));
+        for (let i = 0; i < n; i++) {
+          const near = Math.random() < 0.55;
+          MP.fx.push({ k: 'f', x: near ? hx - Math.random() * 30 : Math.random() * hx, y: y - 2, vx: (Math.random() - 0.5) * 12, vy: -(30 + Math.random() * 50) * (1 + beat * 1.6), life: 0.3 + Math.random() * 0.45, age: 0, r: 1.1 + Math.random() * 1.8 });
+        }
+      } else if (mode === 'blood') {
+        cx.fillStyle = grad(['#2a0000', '#8f0006', '#c40000']); cx.beginPath(); cx.roundRect(0, y - 3.5, hx, 7, 3.5); cx.fill();
+        cx.fillStyle = 'rgba(255,120,120,.35)'; cx.fillRect(0, y - 2.5, hx, 1.2);
+        // drips hang from the part played, swell, and fall
+        if (MP.drips.length < 6 && !A.el.paused && Math.random() < 0.05 + beat * 0.1) MP.drips.push({ x: Math.random() * hx, len: 0, max: 3 + Math.random() * 7, w: 1.6 + Math.random() * 1.6, fall: false, fy: 0 });
+        MP.drips = MP.drips.filter((d) => d.x <= hx + 1);
+        for (const d of MP.drips) {
+          if (!d.fall) { d.len = Math.min(d.max, d.len + dt * (3 + beat * 8)); if (d.len >= d.max && Math.random() < 0.02) { d.fall = true; d.fy = y + d.len; } }
+          else d.fy += dt * 90;
+          cx.fillStyle = '#9b0006';
+          cx.beginPath(); cx.moveTo(d.x - d.w, y + 2); cx.quadraticCurveTo(d.x - d.w * 0.4, y + d.len * 0.6, d.x, y + 2 + d.len); cx.quadraticCurveTo(d.x + d.w * 0.4, y + d.len * 0.6, d.x + d.w, y + 2); cx.fill();
+          cx.beginPath(); cx.arc(d.x, y + 2 + d.len, d.w * 0.8, 0, 6.2832); cx.fill();
+          if (d.fall) { cx.beginPath(); cx.ellipse(d.x, d.fy, d.w * 0.7, d.w, 0, 0, 6.2832); cx.fill(); }
+        }
+        MP.drips = MP.drips.filter((d) => !d.fall || d.fy < H + 6);
+      } else if (mode === 'lightning') {
+        cx.fillStyle = 'rgba(120,190,255,.35)'; cx.fillRect(0, y - 1.5, hx, 3);
+        // a bolt along the part played, new every frame; it jumps further with the bass
+        const jit = A.el.paused ? 0.6 : 2 + beat * 7;
+        cx.shadowBlur = 10 + beat * 14; cx.shadowColor = '#7cc8ff'; cx.strokeStyle = '#e8f6ff'; cx.lineWidth = 1.6; cx.lineJoin = 'round';
+        cx.beginPath(); cx.moveTo(0, y);
+        for (let x = 6; x < hx; x += 6) cx.lineTo(x, y + (Math.random() - 0.5) * 2 * jit);
+        cx.lineTo(hx, y); cx.stroke();
+        if (!A.el.paused && Math.random() < 0.25 + beat * 0.5) { // a branch off the head
+          cx.lineWidth = 1; cx.beginPath(); cx.moveTo(hx, y);
+          let bx = hx, by = y; for (let i = 0; i < 4; i++) { bx -= 3 + Math.random() * 6; by += (Math.random() < 0.5 ? -1 : 1) * (2 + Math.random() * 5); cx.lineTo(bx, by); }
+          cx.stroke();
+        }
+        cx.shadowBlur = 0;
+      } else { // custom: the listener's palette, glowing a little with the bass
+        cx.shadowBlur = 4 + beat * 12; cx.shadowColor = mpCol(1);
+        cx.fillStyle = grad([mpCol(0), mpCol(1)]); cx.beginPath(); cx.roundRect(0, y - 3, hx, 6, 3); cx.fill(); cx.shadowBlur = 0;
+      }
+      // sparks / flames
+      if (MP.fx.length) {
+        cx.globalCompositeOperation = 'lighter';
+        for (let i = MP.fx.length - 1; i >= 0; i--) {
+          const q = MP.fx[i]; q.age += dt / 2; // two seek bars can share one list: half each
+          if (q.age > q.life) { MP.fx.splice(i, 1); continue; }
+          q.x += q.vx * dt / 2; q.y += q.vy * dt / 2;
+          const k = q.age / q.life;
+          const al = (1 - k) * 0.55;
+          cx.fillStyle = k < 0.18 ? `rgba(255,215,120,${al})` : k < 0.5 ? `rgba(255,110,15,${al})` : `rgba(190,25,0,${al})`;
+          cx.beginPath(); cx.arc(q.x, q.y, q.r * (1 - k * 0.6), 0, 6.2832); cx.fill();
+        }
+        cx.globalCompositeOperation = 'source-over';
+        if (MP.fx.length > 400) MP.fx.splice(0, MP.fx.length - 400);
+      }
+    }
+    // 🎨: the listener's choices
+    function mpPanel(btn) {
+      const old = $('#smkv-lookpop'); if (old) { old.remove(); return; }
+      const c = MP.cfg, chip = (k, v, label) => `<button data-k="${k}" data-v="${v}" class="${c[k] === v ? 'on' : ''}">${label}</button>`;
+      const pop = document.createElement('div');
+      pop.id = 'smkv-lookpop';
+      pop.innerHTML = `<b>Player style</b>
+        <div class="row">${Object.entries(MP_PRESETS).map(([k, p]) => `<button data-preset="${k}">${p.label}</button>`).join('')}</div>
+        <label>Spectrum</label><div class="row">${chip('viz', 'off', 'Off')}${chip('viz', 'bars', 'Bars')}${chip('viz', 'mirror', 'Mirror')}${chip('viz', 'wave', 'Wave')}</div>
+        <label>Colours</label><div class="row">${chip('pal', 'rainbow', '🌈 Rainbow')}${chip('pal', 'fire', '🔥 Fire')}${chip('pal', 'blood', '🩸 Blood')}${chip('pal', 'ice', '🧊 Ice')}${chip('pal', 'toxic', '☣️ Toxic')}${chip('pal', 'neon', '💜 Neon')}${chip('pal', 'mono', '🖤 Mono')}${chip('pal', 'custom', '🎨 Mine:')}
+          <input type="color" data-c="c1" value="${esc(c.c1)}"><input type="color" data-c="c2" value="${esc(c.c2)}"></div>
+        <label>Seek bar</label><div class="row">${chip('seek', 'classic', 'Classic')}${chip('seek', 'fire', '🔥 Fire')}${chip('seek', 'blood', '🩸 Blood')}${chip('seek', 'lightning', '⚡ Lightning')}${chip('seek', 'neon', '💡 Neon')}${chip('seek', 'rainbow', '🌈 Rainbow')}${chip('seek', 'custom', '🎨 My colours')}</div>
+        ${MP.noAudio || new URL(BASE).origin !== location.origin ? '<div class="dim">The spectrum and the beat need Delos opened from its own address.</div>' : '<div class="dim">Kept in this browser. Moves only while a song plays.</div>'}`;
+      document.body.appendChild(pop);
+      const r = btn.getBoundingClientRect();
+      pop.style.right = Math.max(8, innerWidth - r.right) + 'px'; pop.style.bottom = (innerHeight - r.top + 8) + 'px';
+      const save = () => { lsSet('mpLook', MP.cfg); mpApply(); pop.querySelectorAll('[data-k]').forEach((b) => b.classList.toggle('on', MP.cfg[b.dataset.k] === b.dataset.v)); };
+      pop.addEventListener('click', (e) => {
+        const b = e.target.closest('button'); if (!b) return;
+        if (b.dataset.preset) Object.assign(MP.cfg, MP_PRESETS[b.dataset.preset], { label: undefined });
+        else if (b.dataset.k) MP.cfg[b.dataset.k] = b.dataset.v;
+        delete MP.cfg.label;
+        if (!A.el.paused) mpAudio();
+        save();
+      });
+      pop.querySelectorAll('input[type=color]').forEach((i) => (i.oninput = () => { MP.cfg[i.dataset.c] = i.value; MP.cfg.pal = 'custom'; save(); }));
+      setTimeout(() => {
+        const off = (e) => { if (!pop.contains(e.target) && e.target !== btn) { pop.remove(); removeEventListener('mousedown', off, true); } };
+        addEventListener('mousedown', off, true);
+      });
+    }
+    A.el.addEventListener('play', () => { if (mpOn()) { mpAudio(); MP.ctx?.resume().catch(() => {}); } mpWake(); });
+    document.addEventListener('visibilitychange', mpWake);
+    addEventListener('hashchange', () => setTimeout(mpWake, 300));
+    $('#smkv-alook').onclick = (e) => mpPanel(e.currentTarget);
+    mpApply();
+
     $('#smkv-aseek').addEventListener('input', () => { A.dragging = true; });
     $('#smkv-aseek').addEventListener('change', (e) => { A.dragging = false; aSeek(+e.target.value); });
     $('#smkv-avol').value = String(A.el.volume);
@@ -6724,7 +6985,7 @@
     <div class="smkv-abtns"><button id="smkv-aprev" title="Previous">⏮</button><button id="smkv-app-pp" class="big" title="Play/Pause (space)">▶</button><button id="smkv-anext" title="Next">⏭</button><button id="smkv-arep">🔁</button></div>
     <div class="smkv-aseekrow"><input id="smkv-aseek" type="range" min="0" max="0" step="0.1" value="0"><span id="smkv-atime">0:00 / 0:00</span></div>
   </div>
-  <div class="smkv-aright"><button id="smkv-aparty" title="Listen together: start a party">🎉</button><a id="smkv-adl" class="smkv-dlbtn" title="Save this song to this computer" download hidden>⬇</a><button id="smkv-aqueue" title="Queue">☰</button><input id="smkv-avol" type="range" min="0" max="1" step="0.05"><button id="smkv-aclose" title="Stop">✕</button></div>
+ <div class="smkv-aright"><button id="smkv-alook" title="Player style: a spectrum that moves with the music, a seek bar on fire…">🎨</button><button id="smkv-aparty" title="Listen together: start a party">🎉</button><a id="smkv-adl" class="smkv-dlbtn" title="Save this song to this computer" download hidden>⬇</a><button id="smkv-aqueue" title="Queue">☰</button><input id="smkv-avol" type="range" min="0" max="1" step="0.05"><button id="smkv-aclose" title="Stop">✕</button></div>
   <audio id="smkv-aud" preload="auto"></audio>
 </div>
 <div id="smkv-detail"></div>
@@ -6862,7 +7123,8 @@ body.smkv-video-mode.smkv-audio-on #smkv-app{height:100vh}
 .smkv-now .smkv-poster.big{width:min(300px,70vw);flex:none;box-shadow:0 18px 50px rgba(0,0,0,.55)}
 .smkv-now-info{flex:1 1 300px;min-width:300px;max-width:620px}
 .smkv-now-info h2{font-size:28px;margin:4px 0}
-#smkv-np-seek{width:100%;margin-top:18px}
+#smkv-np-seek{width:100%;margin:0}
+.smkv-now-info>.smkv-seekfx{margin-top:18px}
 .smkv-np-times{display:flex;justify-content:space-between;color:#8b95a5;font-size:12px}
 .smkv-np-btns{display:flex;gap:12px;align-items:center;margin-top:10px;flex-wrap:wrap}
 #smkv-np-lyrb:not(.on){opacity:.4;filter:grayscale(1)}
@@ -7426,10 +7688,10 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 #smkv-watch #smkv-controls button{background:transparent;border:none;color:#fff;font-size:15px;padding:4px 8px}
 #smkv-watch #smkv-controls button:hover{background:rgba(255,255,255,.12)}
 #smkv-time,#smkv-atime{color:#e3e7ed;font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}
-#smkv-seek,#smkv-aseek{width:100%;margin:0;-webkit-appearance:none;appearance:none;height:5px;border-radius:3px;cursor:pointer;
+#smkv-seek,#smkv-aseek,#smkv-np-seek{width:100%;margin:0;-webkit-appearance:none;appearance:none;height:5px;border-radius:3px;cursor:pointer;
   background:linear-gradient(to right,#4a9eff var(--p,0%),rgba(255,255,255,.25) var(--p,0%))}
-#smkv-seek::-webkit-slider-thumb,#smkv-aseek::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:#fff}
-#smkv-seek::-moz-range-thumb,#smkv-aseek::-moz-range-thumb{width:13px;height:13px;border-radius:50%;background:#fff;border:none}
+#smkv-seek::-webkit-slider-thumb,#smkv-aseek::-webkit-slider-thumb,#smkv-np-seek::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:#fff}
+#smkv-seek::-moz-range-thumb,#smkv-aseek::-moz-range-thumb,#smkv-np-seek::-moz-range-thumb{width:13px;height:13px;border-radius:50%;background:#fff;border:none}
 #smkv-vol,#smkv-avol{width:90px}
 #smkv-spinner{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px;border:4px solid rgba(255,255,255,.2);border-top-color:#fff;border-radius:50%;
   animation:smkv-spin .8s linear infinite;display:none;pointer-events:none}
@@ -7465,6 +7727,20 @@ body.smkv-audio-on.smkv-music-mode #smkv-chat{bottom:72px}
 #smkv-abar button{background:transparent;border:none;color:#c9cfd8;font-size:16px}
 #smkv-abar button.big{background:#fff;color:#000;border-radius:50%;width:34px;height:34px;padding:0;font-size:13px}
 #smkv-arep{opacity:.45}#smkv-arep.on{opacity:1}
+#smkv-abar>.smkv-viz{position:absolute;left:0;right:0;top:0;bottom:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+#smkv-np-viz{display:block;width:100%;height:90px;margin-top:14px}
+.smkv-seekfx{position:relative;flex:1;display:block;min-width:0}
+.smkv-seekfx>canvas{position:absolute;left:0;right:0;top:-16px;height:calc(100% + 32px);width:100%;pointer-events:none;display:none}
+.smkv-seekfx>input{position:relative;z-index:1;display:block}
+body.smkv-mpfx .smkv-seekfx>canvas{display:block}
+body.smkv-mpfx .smkv-seekfx>input{background:transparent!important}
+#smkv-lookpop{position:fixed;z-index:60;width:min(430px,94vw);background:#161a21;border:1px solid #2a313c;border-radius:12px;padding:12px 14px;box-shadow:0 12px 40px rgba(0,0,0,.55);color:#d7dce4;font-size:13px}
+#smkv-lookpop label{display:block;margin:10px 0 5px;color:#8b95a5;font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+#smkv-lookpop .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+#smkv-lookpop button{background:#1f2530;border:1px solid #2d3542;color:#d7dce4;border-radius:14px;padding:4px 10px;font-size:12.5px;cursor:pointer}
+#smkv-lookpop button.on{background:#2b6fd6;border-color:#2b6fd6;color:#fff}
+#smkv-lookpop input[type=color]{width:30px;height:24px;padding:0;border:1px solid #2d3542;border-radius:6px;background:none;cursor:pointer}
+#smkv-lookpop .dim{margin-top:10px;color:#6f7988;font-size:12px}
 .smkv-aseekrow{display:flex;gap:10px;align-items:center;width:100%;max-width:640px}
 .smkv-aright{display:flex;gap:6px;align-items:center}
 #smkv-login{position:fixed;inset:0;background:radial-gradient(ellipse at 50% -10%,#1d2a44 0%,rgba(13,15,19,.97) 55%),#0d0f13;display:none;place-items:center;z-index:50;overflow:auto;padding:24px 0;box-sizing:border-box}

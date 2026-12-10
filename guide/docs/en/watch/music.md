@@ -49,3 +49,14 @@ In the app, saved songs play without the server — see [Offline](../apps/offlin
 ## Listening together
 
 🎉 in the player bar starts a [party](../together/party.md): friends hear the same song at the same moment, and follow when you skip.
+
+## Player style {#player-style}
+
+**🎨** in the music bar (web) dresses the player up, for this browser:
+
+- **Spectrum** — bars, a mirror or a wave behind the music bar and on **Now playing**, moving with the song.
+- **Colours** — rainbow, fire, blood, ice, toxic, neon, mono, or two colours of your own.
+- **Seek bar** — classic, 🔥 fire (embers off the part played, higher with the bass), 🩸 blood (drips that swell and fall), ⚡ lightning (a bolt that crackles with the beat), 💡 neon (glows with the bass), 🌈 rainbow, or your colours.
+- **Presets** — Thrash, Groove, Black metal, Death, Doom, Synthwave, Party, Classic.
+
+It's drawn in the browser from the song as it plays (nothing on the server), about 30 times a second, and only while a song plays with the bar showing. The spectrum and the beat need Delos opened from its own address.
