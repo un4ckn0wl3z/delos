@@ -575,6 +575,59 @@
       const q = $('#smkv-q');
       q.oninput = () => { searchQ = q.value; onSearch && onSearch(); };
     }
+    // ------------------------------------------------------------ pages for long lists
+    // A list longer than a page shows one page at a time, with a pager above and below. The page
+    // size is the viewer's choice (kept per kind of list: songs / posters); "All" = no pages.
+    // The page is kept per list while you go into an album or a film and back, and goes back
+    // to the first one when the search, sort or filter changes (sig).
+    const LPG = {}, PAGE_SIZES = { songs: [50, 100, 200, 500], cards: [24, 48, 96, 192] };
+    const pageSize = (kind) => { const v = +lsGet('pageSize:' + kind, kind === 'songs' ? 100 : 48); return v > 0 ? v : 0; };
+    // {from, to, page, pages, size} of [total] items in list [key]
+    function pageOf(key, kind, total, sig) {
+      const size = pageSize(kind), pages = size ? Math.max(1, Math.ceil(total / size)) : 1;
+      let st = LPG[key];
+      if (!st || st.sig !== sig) st = LPG[key] = { p: 0, sig };
+      st.p = Math.min(Math.max(0, st.p), pages - 1);
+      const from = size ? st.p * size : 0;
+      return { from, to: size ? Math.min(total, from + size) : total, page: st.p, pages, size, total, key, kind };
+    }
+    function pagerHtml(pg, where) {
+      const sizes = PAGE_SIZES[pg.kind];
+      if (pg.total <= sizes[0]) return '';
+      const btn = (p, label, title, dis) => `<button data-lp="${p}" title="${title}"${dis ? ' disabled' : ''}>${label}</button>`;
+      // a few page numbers around this one
+      const nums = [];
+      for (let p = Math.max(0, pg.page - 2); p <= Math.min(pg.pages - 1, pg.page + 2); p++) nums.push(p);
+      return `<div class="smkv-pager smkv-lpg ${where}" data-pk="${esc(pg.key)}" data-kind="${pg.kind}">`
+        + (pg.pages > 1 ? btn(0, '«', 'First page', pg.page === 0) + btn(pg.page - 1, '‹', 'Previous page', pg.page === 0)
+          + nums.map((p) => `<button data-lp="${p}" class="${p === pg.page ? 'on' : ''}">${p + 1}</button>`).join('')
+          + btn(pg.page + 1, '›', 'Next page', pg.page >= pg.pages - 1) + btn(pg.pages - 1, '»', `Last page (${pg.pages})`, pg.page >= pg.pages - 1) : '')
+        + `<span class="smkv-pgn">${pg.from + 1}–${pg.to} of ${pg.total}</span>`
+        + `<select data-pgsize title="How many on a page">${sizes.map((n) => `<option value="${n}"${n === pg.size ? ' selected' : ''}>${n} a page</option>`).join('')}<option value="0"${!pg.size ? ' selected' : ''}>All</option></select></div>`;
+    }
+    // pager buttons → redraw (keeps the place in the list in view)
+    function bindPager(root, redraw) {
+      root.querySelectorAll('.smkv-lpg').forEach((el) => {
+        const key = el.dataset.pk, bottom = el.classList.contains('bottom');
+        el.querySelectorAll('[data-lp]').forEach((b) => b.onclick = () => {
+          LPG[key].p = +b.dataset.lp; redraw();
+          // back up to the top of this list (just under the toolbar), from the pager at the bottom
+          const top = [...view.querySelectorAll('.smkv-lpg.top')].find((x) => x.dataset.pk === key) || view;
+          const under = toolbar.getBoundingClientRect().bottom + 6, dy = top.getBoundingClientRect().top - under;
+          const box = view.closest('#smkv-browse'), sc = box && box.scrollHeight > box.clientHeight + 1 ? box : document.scrollingElement;
+          if (bottom || dy < 0) sc.scrollBy(0, dy);
+        });
+        el.querySelector('[data-pgsize]').onchange = (e) => {
+          const kind = el.dataset.kind;
+          const first = LPG[key].p * (pageSize(kind) || 0); // keep the first item shown on the new page
+          lsSet('pageSize:' + kind, +e.target.value);
+          LPG[key].p = +e.target.value ? Math.floor(first / +e.target.value) : 0;
+          redraw();
+        };
+      });
+    }
+    const paged = (pg, html) => pagerHtml(pg, 'top') + html + pagerHtml(pg, 'bottom');
+
     const matchQ = (...fields) => {
       const words = searchQ.toLowerCase().split(/\s+/).filter(Boolean);
       const hay = fields.filter(Boolean).join(' ').toLowerCase();
@@ -939,12 +992,13 @@
         }[sort];
         list.sort(cmp);
         const series = seriesRow(lib, d, genre, sel);
-        view.innerHTML = series + (series && list.length ? '<h3 class="smkv-h">🎬 Movies</h3>' : '') + (list.length ? `<div class="smkv-grid smkv-movies">${list.map((g) => {
+        const pg = pageOf(`movies:${lib}:${genre || ''}`, 'cards', list.length, searchQ + '|' + sort);
+        view.innerHTML = series + (series && list.length ? '<h3 class="smkv-h">🎬 Movies</h3>' : '') + (list.length ? pagerHtml(pg, 'top') + `<div class="smkv-grid smkv-movies">${list.slice(pg.from, pg.to).map((g) => {
           const it = g.items.find((i) => i.pos) || g.items[0];
           return (sel ? `<div class="smkv-pickwrap${sel.has(String(g.key)) ? ' picked' : ''}">` : '') + posterCard({ key: String(g.key), title: g.meta?.title || it.title || it.name, sub: [g.meta?.year || it.year, g.meta?.rating ? '★ ' + g.meta.rating.toFixed(1) : ''].filter(Boolean).join(' · '),
             img: g.meta?.poster, bar: progressBar(it), done: (g.items.find((i) => i.done) || {}).done ? doneWhen(g.items.find((i) => i.done).done) : false,
             badge: g.items.length > 1 ? g.items.length + ' versions' : '', raw: rawNames(g.items, tmdbTag(g.meta?.id || 0)) }) + (sel ? '</div>' : '');
-        }).join('')}</div>` : series ? '' : '<div class="smkv-dim">No movies</div>') + (sel ? selBar([...groups.values()].filter((g) => sel.has(String(g.key))).reduce((n, g) => n + g.items.length, 0) + pickedEps(d, sel).length) : '');
+        }).join('')}</div>` + pagerHtml(pg, 'bottom') : series ? '' : '<div class="smkv-dim">No movies</div>') + (sel ? selBar([...groups.values()].filter((g) => sel.has(String(g.key))).reduce((n, g) => n + g.items.length, 0) + pickedEps(d, sel).length) : '');
         view.querySelectorAll('.smkv-movies .smkv-card').forEach((c) => c.onclick = () => {
           if (!sel) return movieDetail(lib, c.dataset.k);
           if (sel.has(c.dataset.k)) sel.delete(c.dataset.k); else sel.add(c.dataset.k);
@@ -952,6 +1006,7 @@
         });
         if (sel) bindSelBar(lib, d, () => [...[...sel].flatMap((k) => ([...groups.values()].find((g) => String(g.key) === k) || { items: [] }).items), ...pickedEps(d, sel)], () => { sel.clear(); draw(); }, () => sb.click());
         bindSeries(lib, sel, draw);
+        bindPager(view, draw);
       }
       draw();
     }
@@ -1233,8 +1288,10 @@
       function draw() {
         const list = [...shows.values()].filter((s) => (!genre || (s.meta.genres || []).includes(genre)) && matchQ(s.meta.title, s.meta.originalTitle))
           .sort((a, b) => Math.max(...b.eps.map((e) => e.added)) - Math.max(...a.eps.map((e) => e.added)));
-        view.innerHTML = list.length ? `<div class="smkv-grid">${list.map((s) => seriesCard(d, s)).join('')}</div>` : '<div class="smkv-dim">No shows</div>';
+        const pg = pageOf(`shows:${lib}:${genre || ''}`, 'cards', list.length, searchQ);
+        view.innerHTML = list.length ? paged(pg, `<div class="smkv-grid">${list.slice(pg.from, pg.to).map((s) => seriesCard(d, s)).join('')}</div>`) : '<div class="smkv-dim">No shows</div>';
         bindCards(view, (k) => (location.hash = `#/show/${encodeURIComponent(lib)}/${encodeURIComponent(k)}`));
+        bindPager(view, draw);
       }
       draw();
     }
@@ -1501,8 +1558,10 @@
       function draw() {
         if (tab === 'albums' || (tab === 'genres' && arg)) {
           const list = albums.filter((a) => (!arg || a.genres.has(arg)) && matchQ(a.album, a.artist, String(a.year || ''))).sort((a, b) => b.added - a.added);
-          view.innerHTML = (arg ? `<h3 class="smkv-h">${esc(arg)}</h3>` : '') + (list.length ? `<div class="smkv-grid sq">${list.map((a) => posterCard({ key: a.key, title: a.album, sub: a.artist + (a.year ? ' · ' + a.year : ''), img: coverUrl(a.cover), square: true, badge: ownerBadge(a), raw: rawNames(a.tracks, a.tracks[0]?.dir ? a.tracks[0].dir + '/' : '') })).join('')}</div>` : '<div class="smkv-dim">No albums</div>');
+          const pg = pageOf(`albums:${lib}:${arg || ''}`, 'cards', list.length, searchQ);
+          view.innerHTML = (arg ? `<h3 class="smkv-h">${esc(arg)}</h3>` : '') + (list.length ? paged(pg, `<div class="smkv-grid sq">${list.slice(pg.from, pg.to).map((a) => posterCard({ key: a.key, title: a.album, sub: a.artist + (a.year ? ' · ' + a.year : ''), img: coverUrl(a.cover), square: true, badge: ownerBadge(a), raw: rawNames(a.tracks, a.tracks[0]?.dir ? a.tracks[0].dir + '/' : '') })).join('')}</div>`) : '<div class="smkv-dim">No albums</div>');
           bindCards(view, (k) => (location.hash = `#/album/${encodeURIComponent(lib)}/${encodeURIComponent(k)}`));
+          bindPager(view, draw);
         } else if (tab === 'artists') {
           const artists = new Map();
           for (const a of albums) {
@@ -1510,24 +1569,29 @@
             const x = artists.get(a.artist); x.albums++; x.tracks += a.tracks.length; if (!x.cover) x.cover = a.cover;
           }
           const list = [...artists.values()].filter((a) => matchQ(a.name)).sort((a, b) => a.name.localeCompare(b.name));
-          view.innerHTML = `<div class="smkv-grid sq">${list.map((a) => posterCard({ key: a.name, title: a.name, sub: `${a.albums} album${a.albums > 1 ? 's' : ''} · ${a.tracks} songs`, img: coverUrl(a.cover), square: true })).join('')}</div>`;
+          const pg = pageOf('artists:' + lib, 'cards', list.length, searchQ);
+          view.innerHTML = paged(pg, `<div class="smkv-grid sq">${list.slice(pg.from, pg.to).map((a) => posterCard({ key: a.name, title: a.name, sub: `${a.albums} album${a.albums > 1 ? 's' : ''} · ${a.tracks} songs`, img: coverUrl(a.cover), square: true })).join('')}</div>`);
           view.querySelectorAll('.smkv-poster').forEach((p) => p.classList.add('round'));
           bindCards(view, (k) => (location.hash = `#/artist/${encodeURIComponent(lib)}/${encodeURIComponent(k)}`));
+          bindPager(view, draw);
         } else if (tab === 'genres') {
           const g = new Map();
           for (const a of albums) for (const x of (a.genres.size ? a.genres : ['Unknown'])) g.set(x, (g.get(x) || 0) + 1);
           view.innerHTML = `<div class="smkv-chips big">${[...g.entries()].filter(([n]) => matchQ(n)).sort().map(([n, c]) => `<a href="${mbase(lib)}/genres/${encodeURIComponent(n)}">${esc(n)} <small>${c}</small></a>`).join('')}</div>`;
         } else {
           const list = d.items.filter((t) => matchQ(t.title, t.artist, t.album)).sort((a, b) => (a.artist || '').localeCompare(b.artist || '') || (a.album || '').localeCompare(b.album || '') || trackSort(a, b));
-          view.innerHTML = trackTable(list, true, lib);
-          bindTracks(view, list, lib);
+          const pg = pageOf('songs:' + lib, 'songs', list.length, searchQ);
+          view.innerHTML = list.length ? paged(pg, trackTable(list, true, lib, pg.from, pg.to)) : '<div class="smkv-dim">No songs</div>';
+          bindTracks(view, list, lib); // the whole list: playing one plays on past this page
+          bindPager(view, draw);
         }
       }
       draw();
     }
 
-    function trackTable(list, showAlbum, editLib) {
-      return `<table class="smkv-tracks">${list.map((t, i) => `<tr data-i="${i}" class="${A.cur && A.cur.path === t.path ? 'on' : ''}">
+    // [from, to): the part shown (a page); data-i stays the index in the whole list
+    function trackTable(list, showAlbum, editLib, from = 0, to = list.length) {
+      return `<table class="smkv-tracks">${list.slice(from, to).map((t, k, _a, i = from + k) => `<tr data-i="${i}" class="${A.cur && A.cur.path === t.path ? 'on' : ''}">
         <td class="n">${t.track || ''}</td><td><b>${esc(t.title || t.name)}</b>${rawNames([t], t.dir)}${showAlbum ? `<div class="smkv-dim2">${esc(t.artist || '')}${t.album ? ' · ' + esc(t.album) : ''}${ownerOfPath(t.path) ? ` · <span class="smkv-from">👤 ${esc(ownerOfPath(t.path))}</span>` : ''}</div>` : (t.artist && t.artist !== t.albumArtist ? `<div class="smkv-dim2">${esc(t.artist)}</div>` : '')}</td>
         <td class="d">${t.duration ? fmtTime(t.duration) : ''}</td><td class="e"><button class="smkv-tadd" data-i="${i}" title="Play next · add to queue · add to a playlist">＋</button>${canSave() ? `<a class="smkv-tdl" href="${esc(dlUrl(t.path))}" download title="Save to this computer" onclick="event.stopPropagation()">⬇</a>` : ''}</td>${editLib && canEditPath(t.path) ? `<td class="e"><button class="smkv-tedit" data-i="${i}" title="Edit tags">✎</button></td>` : ''}</tr>`).join('')}</table>`;
     }
@@ -6276,6 +6340,9 @@ body.smkv-video-mode.smkv-audio-on #smkv-app{height:100vh}
 .smkv-pager button{min-width:32px}
 .smkv-pager button:disabled{opacity:.35;cursor:default}
 .smkv-pager select{background:#151920;color:#c9cfd8;border:1px solid #2a313c;border-radius:6px;padding:3px 6px}
+.smkv-pager button.on{background:#2b6fd6 !important;border-color:#2b6fd6 !important;color:#fff !important}
+.smkv-pager .smkv-pgn{color:#8a93a3;margin:0 6px}
+.smkv-lpg.top{margin-top:6px}
 /* ---- party */
 #smkv-party{position:fixed;right:12px;top:12px;bottom:88px;width:330px;z-index:18;display:flex;flex-direction:column;background:rgba(16,20,27,.97);border:1px solid #2a313c;border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,.5);overflow:hidden;color:#c9cfd8;font-size:13.5px}
 #smkv-party[hidden]{display:none}
