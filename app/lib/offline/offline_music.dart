@@ -3,14 +3,13 @@ import 'package:flutter/material.dart';
 import '../audio.dart';
 import '../util.dart';
 import '../widgets.dart';
+import 'select.dart';
 import 'store.dart';
 
 /// Songs saved on this device, by album. Plays without the server.
-class OfflineMusicTab extends StatelessWidget {
+class OfflineMusicTab extends StatefulWidget {
   const OfflineMusicTab({super.key, required this.audio});
   final AudioController? audio;
-
-  OfflineStore get store => OfflineStore.instance;
 
   static List<(String, String, List<OfflineItem>)> albums(List<OfflineItem> songs) {
     final m = <String, List<OfflineItem>>{};
@@ -29,6 +28,31 @@ class OfflineMusicTab extends StatelessWidget {
     return out;
   }
 
+  @override
+  State<OfflineMusicTab> createState() => _OfflineMusicTabState();
+}
+
+class _OfflineMusicTabState extends State<OfflineMusicTab> {
+  OfflineStore get store => OfflineStore.instance;
+  AudioController? get audio => widget.audio;
+  final _sel = OfflineSelection();
+
+  @override
+  void initState() {
+    super.initState();
+    _sel.addListener(_changed);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _sel.dispose();
+    super.dispose();
+  }
+
   void _play(List<OfflineItem> songs, int i, {bool shuffled = false}) {
     final a = audio;
     if (a == null) return;
@@ -43,9 +67,12 @@ class OfflineMusicTab extends StatelessWidget {
     final failed = active.where((i) => i.status == 'failed').toList();
     final going = active.length - failed.length;
     final size = done.fold<int>(0, (s, i) => s + i.size);
-    final albumList = albums(done);
-    return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
-      Padding(
+    final albumList = OfflineMusicTab.albums(done);
+    if (_sel.on && done.isEmpty) _sel.on = false;
+    return Column(children: [
+      if (_sel.on) SelectBar(sel: _sel, items: done, files: false),
+      Expanded(child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+      if (!_sel.on) Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
         child: Row(children: [
           Expanded(
@@ -56,13 +83,14 @@ class OfflineMusicTab extends StatelessWidget {
               style: const TextStyle(color: Color(0xFF8B95A5)),
             ),
           ),
+          if (done.isNotEmpty) IconButton(tooltip: 'Select', icon: const Icon(Icons.checklist), onPressed: _sel.start),
           if (done.isNotEmpty && audio != null) ...[
             IconButton(tooltip: 'Shuffle all', icon: const Icon(Icons.shuffle), onPressed: () => _play(done, 0, shuffled: true)),
             IconButton(tooltip: 'Play all', icon: const Icon(Icons.play_arrow), onPressed: () => _play([for (final a in albumList) ...a.$3], 0)),
           ],
         ]),
       ),
-      if (going > 0)
+      if (going > 0 && !_sel.on)
         ListTile(
           leading: const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
           title: Text('Saving $going song${going > 1 ? 's' : ''}…'),
@@ -91,15 +119,28 @@ class OfflineMusicTab extends StatelessWidget {
         ),
       for (final (title, artist, songs) in albumList)
         ListTile(
+          selected: _sel.on && _sel.has(songs),
+          selectedTileColor: const Color(0x224A9EFF),
           leading: ClipRRect(
             borderRadius: BorderRadius.circular(6),
-            child: SizedBox(width: 52, height: 52, child: NetImage(songs.firstWhere((s) => s.poster.isNotEmpty, orElse: () => songs.first).poster, placeholder: '♪')),
+            child: SizedBox(
+                width: 52,
+                height: 52,
+                child: selectable(
+                    selecting: _sel.on,
+                    selected: _sel.has(songs),
+                    radius: 6,
+                    child: NetImage(songs.firstWhere((s) => s.poster.isNotEmpty, orElse: () => songs.first).poster, placeholder: '♪'))),
           ),
           title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text('$artist · ${songs.length} song${songs.length > 1 ? 's' : ''}', maxLines: 1, overflow: TextOverflow.ellipsis),
-          trailing: audio == null ? null : IconButton(icon: const Icon(Icons.play_arrow), onPressed: () => _play(songs, 0)),
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => _OfflineAlbum(title: title, artist: artist, audio: audio))),
+          subtitle: Text('$artist · ${songs.length} song${songs.length > 1 ? 's' : ''} · ${fmtSize(songs.fold<int>(0, (s, i) => s + i.size))}',
+              maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: _sel.on || audio == null ? null : IconButton(icon: const Icon(Icons.play_arrow), onPressed: () => _play(songs, 0)),
+          onTap: _sel.on
+              ? () => _sel.toggle(songs)
+              : () => Navigator.push(context, MaterialPageRoute(builder: (_) => _OfflineAlbum(title: title, artist: artist, audio: audio))),
         ),
+    ])),
     ]);
   }
 }

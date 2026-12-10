@@ -12,6 +12,7 @@ import '../util.dart';
 import '../widgets.dart';
 import 'local_player.dart';
 import 'offline_music.dart';
+import 'select.dart';
 import 'store.dart';
 
 const _typeNames = {'movies': 'Movies', 'tv': 'TV series', 'videos': 'Other videos'};
@@ -31,6 +32,15 @@ class OfflineView extends StatefulWidget {
 class _OfflineViewState extends State<OfflineView> {
   OfflineStore get store => OfflineStore.instance;
   String folderFilter = '';
+  // Select → several at once (downloads / my folders)
+  final _selDl = OfflineSelection(), _selFo = OfflineSelection();
+
+  @override
+  void dispose() {
+    _selDl.dispose();
+    _selFo.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -44,7 +54,7 @@ class _OfflineViewState extends State<OfflineView> {
         ]),
         Expanded(
           child: ListenableBuilder(
-            listenable: store,
+            listenable: Listenable.merge([store, _selDl, _selFo]),
             builder: (context, _) => TabBarView(children: [_downloaded(context), OfflineMusicTab(audio: widget.audio), _folders(context)]),
           ),
         ),
@@ -57,20 +67,32 @@ class _OfflineViewState extends State<OfflineView> {
     final all = store.downloads.where((i) => !i.isMusic).toList();
     final active = all.where((i) => i.status != 'done').toList();
     final done = all.where((i) => i.status == 'done').toList();
-    return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-        child: Text(
-          done.isEmpty && active.isEmpty
-              ? (widget.api == null
-                  ? 'Movies you save from a Delos server appear here. Sign in to a server to download.'
-                  : 'Long-press a movie or episode → "Download to this device" to watch it without internet.')
-              : '${done.length} saved · ${fmtSize(store.downloadedBytes)} on this device${active.isNotEmpty ? ' · ${active.length} in progress' : ''}',
-          style: const TextStyle(color: Color(0xFF8B95A5)),
-        ),
+    if (_selDl.on && done.isEmpty) _selDl.on = false;
+    return Column(children: [
+      if (_selDl.on) SelectBar(sel: _selDl, items: done, files: false),
+      Expanded(
+        child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+          if (!_selDl.on)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+              child: Row(children: [
+                Expanded(
+                  child: Text(
+                    done.isEmpty && active.isEmpty
+                        ? (widget.api == null
+                            ? 'Movies you save from a Delos server appear here. Sign in to a server to download.'
+                            : 'Long-press a movie or episode → "Download to this device" to watch it without internet.')
+                        : '${done.length} saved · ${fmtSize(store.downloadedBytes)} on this device${active.isNotEmpty ? ' · ${active.length} in progress' : ''}',
+                    style: const TextStyle(color: Color(0xFF8B95A5)),
+                  ),
+                ),
+                if (done.isNotEmpty) TextButton.icon(onPressed: _selDl.start, icon: const Icon(Icons.checklist), label: const Text('Select')),
+              ]),
+            ),
+          if (!_selDl.on) for (final it in active) _progressTile(it),
+          if (done.isNotEmpty) _grid(context, done, _selDl),
+        ]),
       ),
-      for (final it in active) _progressTile(it),
-      if (done.isNotEmpty) _grid(context, done),
     ]);
   }
 
@@ -105,8 +127,11 @@ class _OfflineViewState extends State<OfflineView> {
     final folders = store.folders.values.toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     if (folderFilter.isNotEmpty && !store.folders.containsKey(folderFilter)) folderFilter = '';
     final items = store.folderItems(folderFilter.isEmpty ? null : folderFilter);
-    return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
-      Padding(
+    if (_selFo.on && items.isEmpty) _selFo.on = false;
+    return Column(children: [
+      if (_selFo.on) SelectBar(sel: _selFo, items: items, files: true),
+      Expanded(child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+      if (!_selFo.on) Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
         child: Row(children: [
           Expanded(
@@ -115,6 +140,7 @@ class _OfflineViewState extends State<OfflineView> {
               style: const TextStyle(color: Color(0xFF8B95A5)),
             ),
           ),
+          if (items.isNotEmpty) TextButton.icon(onPressed: _selFo.start, icon: const Icon(Icons.checklist), label: const Text('Select')),
           FilledButton.tonalIcon(onPressed: () => _addFolder(context), icon: const Icon(Icons.create_new_folder_outlined), label: const Text('Add folder')),
         ]),
       ),
@@ -136,7 +162,8 @@ class _OfflineViewState extends State<OfflineView> {
             for (final f in folders) ChoiceChip(label: Text(f.name), selected: folderFilter == f.id, onSelected: (_) => setState(() => folderFilter = f.id)),
           ]),
         ),
-      if (items.isNotEmpty) _grid(context, items),
+      if (items.isNotEmpty) _grid(context, items, _selFo),
+    ])),
     ]);
   }
 
@@ -207,7 +234,7 @@ class _OfflineViewState extends State<OfflineView> {
   }
 
   // ---------------------------------------------------------------- grid
-  Widget _grid(BuildContext context, List<OfflineItem> items) {
+  Widget _grid(BuildContext context, List<OfflineItem> items, OfflineSelection sel) {
     // episodes of a show become one card
     final cards = <Widget>[];
     final shows = <String, List<OfflineItem>>{};
@@ -222,24 +249,34 @@ class _OfflineViewState extends State<OfflineView> {
     for (final eps in shows.values) {
       eps.sort((a, b) => a.season != b.season ? a.season.compareTo(b.season) : a.episode.compareTo(b.episode));
       final first = eps.first;
-      cards.add(PosterCard(
-        title: first.show,
-        subtitle: '${eps.length} episode${eps.length > 1 ? 's' : ''}',
-        image: first.poster,
-        badge: first.isServer ? '📥' : '📁',
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => _ShowScreen(eps: eps, api: widget.api, settings: widget.settings))),
+      cards.add(selectable(
+        selecting: sel.on,
+        selected: sel.has(eps),
+        child: PosterCard(
+          title: first.show,
+          subtitle: '${eps.length} episode${eps.length > 1 ? 's' : ''}',
+          image: first.poster,
+          badge: first.isServer ? '📥' : '📁',
+          onTap: sel.on
+              ? () => sel.toggle(eps)
+              : () => Navigator.push(context, MaterialPageRoute(builder: (_) => _ShowScreen(eps: eps, api: widget.api, settings: widget.settings))),
+        ),
       ));
     }
     singles.sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
     for (final it in singles) {
-      cards.add(PosterCard(
-        title: it.label,
-        subtitle: [if (it.year > 0) '${it.year}', fmtSize(it.size)].join(' · '),
-        image: it.poster,
-        progress: it.fraction,
-        badge: it.isServer ? '📥' : '📁',
-        onTap: () => playLocal(context, it, api: widget.api, settings: widget.settings),
-        onLongPress: () => localItemMenu(context, it, api: widget.api, settings: widget.settings),
+      cards.add(selectable(
+        selecting: sel.on,
+        selected: sel.has([it]),
+        child: PosterCard(
+          title: it.label,
+          subtitle: [if (it.year > 0) '${it.year}', fmtSize(it.size)].join(' · '),
+          image: it.poster,
+          progress: it.fraction,
+          badge: it.isServer ? '📥' : '📁',
+          onTap: sel.on ? () => sel.toggle([it]) : () => playLocal(context, it, api: widget.api, settings: widget.settings),
+          onLongPress: sel.on ? null : () => localItemMenu(context, it, api: widget.api, settings: widget.settings),
+        ),
       ));
     }
     return CardGrid(shrink: true, children: cards);

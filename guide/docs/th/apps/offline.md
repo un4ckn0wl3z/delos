@@ -20,6 +20,10 @@
 
 ตัวเล่นแบบ offline อ่าน subtitle PGS, VobSub และ ASS จากไฟล์ MKV โดยตรง — ไม่ต้องใช้ server
 
+## ลบทีละหลายอัน {#select}
+
+กด **Select** (☑) ในแท็บ **Videos from server**, **Music** หรือ **My folders** แล้วแตะอันที่จะลบ (หนัง, ทั้งซีรีส์, ทั้งอัลบั้ม) หรือกด **Select all** แล้ว **Remove** ของที่โหลดมาจะหายจากเครื่องอย่างเดียว ยังอยู่บน server ส่วนใน **My folders** ปุ่ม **Delete** จะลบไฟล์จริงออกจากเครื่อง (ถามยืนยันก่อน)
+
 ## ไฟล์ที่โหลดไปอยู่ที่ไหน {#where-downloads-go}
 
 *Offline → ⚙ Offline settings*:

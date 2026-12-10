@@ -20,6 +20,10 @@ On iPhone / iPad, the folder is the app's own *Files → On My iPhone → Delos 
 
 The offline player reads PGS, VobSub and ASS subtitles straight out of the MKV — no server needed.
 
+## Removing several at once {#select}
+
+**Select** (☑) on **Videos from server**, **Music** or **My folders**, then tap what to remove — a film, a whole series, a whole album — or **Select all**, and **Remove**. Downloads just leave this device (they stay on the server); in **My folders**, **Delete** deletes the files themselves, after asking.
+
 ## Where downloads go
 
 *Offline → ⚙ Offline settings*:
