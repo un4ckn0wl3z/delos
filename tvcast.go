@@ -83,17 +83,42 @@ func (s *Server) tvTokenUser(r *http.Request, tok string) (string, bool) {
 }
 
 // POST /api/tvtoken {path} → {token, exp} — for the TV the user plays [path] on.
+// {paths: [...]} → {tokens: {path: token}, exp}: the songs a TV plays one after the other
+// (Delos Bridge moves on by itself); files the user can't open are left out.
 func (s *Server) handleTVToken(w http.ResponseWriter, r *http.Request) {
 	st := s.settings.Get()
 	if st.TVCastOff {
 		httpErr(w, http.StatusForbidden, "playing on a TV straight from a phone is off on this server — use a PC at home")
 		return
 	}
-	var b struct{ Path string }
-	if !decodeJSON(w, r, &b) {
+	var b struct {
+		Path  string
+		Paths []string
+	}
+	if !decodeJSONMax(w, r, &b, 512<<10) {
 		return
 	}
 	me := userOf(r)
+	if len(b.Paths) > 0 {
+		if len(b.Paths) > 500 {
+			httpErr(w, 400, "at most 500 files")
+			return
+		}
+		gen, ok := s.users.GenOf(me)
+		if !ok {
+			httpErr(w, http.StatusForbidden, "no such user")
+			return
+		}
+		exp := time.Now().Add(tvTokenTTL)
+		out := map[string]string{}
+		for _, p := range b.Paths {
+			if p != "" && out[p] == "" && s.canOpen(me, p) {
+				out[p] = s.makeTVToken(me, gen, p, exp)
+			}
+		}
+		writeJSON(w, 200, map[string]any{"tokens": out, "exp": exp.Unix(), "convert": !st.TVConvertOff})
+		return
+	}
 	if b.Path == "" || !s.canOpen(me, b.Path) {
 		httpErr(w, http.StatusForbidden, "can't open that file")
 		return

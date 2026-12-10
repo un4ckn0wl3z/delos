@@ -16,6 +16,8 @@ type fakeTV struct {
 	mu   sync.Mutex
 	acts []string
 	uri  string
+	// what it says it does ("" = PLAYING at 0:01:05 of 1:30:00)
+	state, pos, dur string
 }
 
 func (f *fakeTV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -28,13 +30,17 @@ func (f *fakeTV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.uri = leaves(body)["CurrentURI"]
 	}
 	uri := f.uri
+	state, pos, dur := f.state, f.pos, f.dur
 	f.mu.Unlock()
+	if state == "" {
+		state, pos, dur = "PLAYING", "0:01:05", "1:30:00"
+	}
 	out := ""
 	switch a {
 	case "GetTransportInfo":
-		out = "<CurrentTransportState>PLAYING</CurrentTransportState>"
+		out = "<CurrentTransportState>" + state + "</CurrentTransportState>"
 	case "GetPositionInfo":
-		out = "<RelTime>0:01:05</RelTime><TrackDuration>1:30:00</TrackDuration><TrackURI>" + strings.ReplaceAll(uri, "&", "&amp;") + "</TrackURI>"
+		out = "<RelTime>" + pos + "</RelTime><TrackDuration>" + dur + "</TrackDuration><TrackURI>" + strings.ReplaceAll(uri, "&", "&amp;") + "</TrackURI>"
 	case "GetVolume":
 		out = "<CurrentVolume>23</CurrentVolume>"
 	}

@@ -114,6 +114,7 @@ func main() {
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() { pres.run(stop); close(done) }()
+	go follow(st, pres, stop)
 
 	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 20 * time.Second}
 	go hs.Serve(ln)
@@ -256,10 +257,17 @@ type Store struct {
 	path     string
 	origins  map[string]bool
 	noUpdate bool // auto-update turned off on the bridge's page
+	follows  map[string]Follow
+}
+
+// Follow: what the user plays on their other devices, read from their Delos server (follow.go).
+type Follow struct {
+	URL      string `json:"url"` // …/api/presence/mine?discord=1&pt=… on the paired site
+	ClientID string `json:"clientId"`
 }
 
 func openStore(path string) (*Store, error) {
-	s := &Store{path: path, origins: map[string]bool{}}
+	s := &Store{path: path, origins: map[string]bool{}, follows: map[string]Follow{}}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -268,8 +276,9 @@ func openStore(path string) (*Store, error) {
 		return nil, err
 	}
 	var c struct {
-		Origins    []string `json:"origins"`
-		AutoUpdate *bool    `json:"autoUpdate"`
+		Origins    []string          `json:"origins"`
+		AutoUpdate *bool             `json:"autoUpdate"`
+		Follows    map[string]Follow `json:"follows"`
 	}
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, err
@@ -278,6 +287,11 @@ func openStore(path string) (*Store, error) {
 	for _, o := range c.Origins {
 		if n, ok := normOrigin(o); ok {
 			s.origins[n] = true
+		}
+	}
+	for o, f := range c.Follows {
+		if s.origins[o] && sameSite(f.URL, o) {
+			s.follows[o] = f
 		}
 	}
 	return s, nil
@@ -302,8 +316,35 @@ func (s *Store) Set(o string, on bool) error {
 		s.origins[o] = true
 	} else {
 		delete(s.origins, o)
+		delete(s.follows, o)
 	}
 	return s.saveLocked()
+}
+
+// SetFollow: read what the user plays elsewhere from f.URL (empty URL: stop).
+func (s *Store) SetFollow(o string, f Follow) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if old, ok := s.follows[o]; ok == (f.URL != "") && old == f {
+		return nil
+	}
+	if f.URL == "" {
+		delete(s.follows, o)
+	} else {
+		s.follows[o] = f
+	}
+	return s.saveLocked()
+}
+
+// Follows: a copy, origin → follow.
+func (s *Store) Follows() map[string]Follow {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]Follow, len(s.follows))
+	for o, f := range s.follows {
+		out[o] = f
+	}
+	return out
 }
 
 // AutoUpdate: does the bridge update itself (on unless turned off).
@@ -321,7 +362,7 @@ func (s *Store) SetAutoUpdate(on bool) error {
 }
 
 func (s *Store) saveLocked() error {
-	b, _ := json.MarshalIndent(map[string]any{"origins": sortedOrigins(s.origins), "autoUpdate": !s.noUpdate}, "", "  ")
+	b, _ := json.MarshalIndent(map[string]any{"origins": sortedOrigins(s.origins), "autoUpdate": !s.noUpdate, "follows": s.follows}, "", "  ")
 	tmp := s.path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err

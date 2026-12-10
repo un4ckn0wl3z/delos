@@ -60,6 +60,7 @@ type source struct {
 type Presence struct {
 	mu      sync.Mutex
 	sources map[string]*source // origin + "\x00" + tab
+	remote  map[string]*source // origin → what the user plays on another device (follow.go)
 	status  string             // idle · connecting · connected · notRunning
 	user    string             // the Discord account (from READY)
 	kick    chan struct{}
@@ -67,7 +68,7 @@ type Presence struct {
 }
 
 func NewPresence() *Presence {
-	return &Presence{sources: map[string]*source{}, status: "idle", kick: make(chan struct{}, 1), now: time.Now}
+	return &Presence{sources: map[string]*source{}, remote: map[string]*source{}, status: "idle", kick: make(chan struct{}, 1), now: time.Now}
 }
 
 // Set: what one tab is playing now (activity nil = nothing).
@@ -88,9 +89,69 @@ func (p *Presence) Set(origin, tab, clientID string, activity json.RawMessage) {
 	p.poke()
 }
 
+// SetRemote: what the user plays on another device, from their server (nil = nothing).
+// Only the start time moving a little (each device reports its position now and then) isn't
+// a change: Discord keeps the bar steady.
+func (p *Presence) SetRemote(origin, clientID string, activity json.RawMessage) {
+	p.mu.Lock()
+	now := p.now()
+	s := p.remote[origin]
+	if activity == nil {
+		if s == nil {
+			p.mu.Unlock()
+			return
+		}
+		delete(p.remote, origin)
+	} else {
+		if s == nil {
+			s = &source{origin: origin}
+			p.remote[origin] = s
+		}
+		if s.clientID != clientID || !sameButTime(s.activity, activity) {
+			s.activity, s.changed = activity, now
+		}
+		s.clientID, s.seen = clientID, now
+	}
+	p.mu.Unlock()
+	p.poke()
+}
+
+// sameButTime: a and b differ at most in a start time less than 10 s apart.
+func sameButTime(a, b json.RawMessage) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	var x, y map[string]any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return bytes.Equal(a, b)
+	}
+	// the start, and how long (end − start; -1 = no end); both taken out of the activity
+	times := func(m map[string]any) (float64, float64) {
+		ts, _ := m["timestamps"].(map[string]any)
+		delete(m, "timestamps")
+		if ts == nil {
+			return -1, -1
+		}
+		st, _ := ts["start"].(float64)
+		if end, ok := ts["end"].(float64); ok {
+			return st, end - st
+		}
+		return st, -1
+	}
+	sx, lx := times(x)
+	sy, ly := times(y)
+	if (sx < 0) != (sy < 0) || sx-sy > 10000 || sy-sx > 10000 || lx-ly > 1000 || ly-lx > 1000 {
+		return false
+	}
+	ex, _ := json.Marshal(x)
+	ey, _ := json.Marshal(y)
+	return bytes.Equal(ex, ey)
+}
+
 // Forget everything from one site (when it is unpaired).
 func (p *Presence) Forget(origin string) {
 	p.mu.Lock()
+	delete(p.remote, origin)
 	for k, s := range p.sources {
 		if s.origin == origin {
 			delete(p.sources, k)
@@ -122,7 +183,8 @@ func (p *Presence) poke() {
 	}
 }
 
-// pick: the activity to show — the most recently changed one among live tabs.
+// pick: the activity to show — the most recently changed one among live tabs on this computer;
+// when none plays anything, what the user plays on another device (newest first).
 func (p *Presence) pick() (json.RawMessage, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -135,6 +197,17 @@ func (p *Presence) pick() (json.RawMessage, string) {
 		}
 		if s.activity != nil && (best == nil || s.changed.After(best.changed)) {
 			best = s
+		}
+	}
+	if best == nil {
+		for o, s := range p.remote {
+			if now.Sub(s.seen) > sourceTTL { // the server stopped answering
+				delete(p.remote, o)
+				continue
+			}
+			if best == nil || s.changed.After(best.changed) || (s.changed.Equal(best.changed) && o < best.origin) {
+				best = s
+			}
 		}
 	}
 	if best == nil {

@@ -284,6 +284,11 @@ class Settings {
   /// Show what's playing on the Discord profile (desktop, Discord running on this computer).
   bool get discord => _p.getBool('discord') ?? false;
   set discord(bool v) => _p.setBool('discord', v);
+
+  /// Discord (desktop): when nothing plays here, also what plays on my other devices
+  /// (the phone, a TV it drives, another computer).
+  bool get discordOthers => _p.getBool('discordOthers') ?? true;
+  set discordOthers(bool v) => _p.setBool('discordOthers', v);
   /// The Discord application the server asks for ('' = Delos, 'off' = turned off by the admin).
   String get discordAppId => _p.getString(_k('discordAppId')) ?? '';
   set discordAppId(String v) => _p.setString(_k('discordAppId'), v);

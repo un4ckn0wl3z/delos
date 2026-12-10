@@ -30,10 +30,18 @@ Future<void> queueMenu(BuildContext context, AppCtx app, List<Item> tracks) asyn
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         ListTile(leading: const Icon(Icons.queue_play_next), title: const Text('Play next'), onTap: () => Navigator.pop(ctx, 'next')),
         ListTile(leading: const Icon(Icons.queue_music), title: const Text('Add to queue'), onTap: () => Navigator.pop(ctx, 'end')),
+        if (app.remote != null)
+          ListTile(
+            leading: const Icon(Icons.cast),
+            title: const Text('Play on…'),
+            subtitle: const Text('Another device or a TV — it plays them one after the other'),
+            onTap: () => Navigator.pop(ctx, 'playon'),
+          ),
       ]),
     ),
   );
   if (a == null || !context.mounted) return;
+  if (a == 'playon') return playOnDevice(context, app, tracks.first, queue: tracks);
   await enqueue(context, app, tracks, next: a == 'next');
 }
 
@@ -96,7 +104,9 @@ Future<void> songMenu(BuildContext context, AppCtx app, Item t, {List<Item>? lis
     case 'playlist':
       await addToPlaylist(context, app, [t]);
     case 'playon':
-      await playOnDevice(context, app, t);
+      // the list it is in plays on after it (else a TV plays on through its album)
+      final l = list;
+      await playOnDevice(context, app, t, queue: l != null && l.length > 1 && index < l.length && l[index].path == t.path ? l.sublist(index) : null);
     case 'save':
       await saveMusic(context, app, [t]);
     case 'unsave':

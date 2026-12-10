@@ -11,6 +11,7 @@ import '../settings.dart';
 import '../social.dart';
 import 'dlna_cast.dart';
 import 'dlna_server.dart' show DlnaServer, mimeOf;
+import 'tv_queue.dart';
 import 'video_conv.dart';
 
 /// Play on… a TV straight from this phone, with no PC at home.
@@ -190,6 +191,7 @@ class DirectCast extends ChangeNotifier {
         if (c.audios.length > 1) 'audios': c.audios,
         if (c.audios.length > 1) 'audioSel': c.audio,
         if (c.next != null) 'next': c.next!.$2,
+        if (c.q?.prevPath != null) 'prev': true,
       };
       if (st.playing) c.starting = false;
       if (st.pos > 0) c.lastPos = pos;
@@ -199,9 +201,17 @@ class DirectCast extends ChangeNotifier {
         api.saveProgress(c.path, pos: pos, duration: c.duration > 0 ? c.duration : (dur > 0 ? dur : null)).catchError((_) {});
       }
     } else {
-      if (c != null && !c.starting && st.state == 'STOPPED') {
+      if (c != null && !c.starting && (st.state == 'STOPPED' || st.state == 'NO_MEDIA_PRESENT')) {
         _finished(c);
         _now.remove(id);
+        // a song that ended by itself: the next one on its list
+        final q = c.q, n = c.q?.nextPath;
+        if (q != null && n != null && TvQueue.ended(c.lastPos, c.duration)) {
+          unawaited(_open(r, n, 0, q: q.at(n)).then((_) => _report(r, force: true)).catchError((e) {
+            debugPrint('cast: next song on ${r.name}: $e');
+          }));
+          return;
+        }
       }
       NowOnTv.clear(id);
       s = {'idle': true, ..._route, 'udn': r.id, if (st.volume >= 0) 'volume': st.volume};
@@ -239,9 +249,11 @@ class DirectCast extends ChangeNotifier {
         final c = _now[id];
         if (found != null && c != null && c.path == path) {
           final (lib, it, d) = found;
-          _now[id] = _DCast(c.uri, path, _label(lib, it, d), _subOf(lib, it), _kind(lib, it), it.duration > 0 ? it.duration : c.duration, c.audios,
-              c.audio, await _nextEpisode(lib, it),
-              live: c.live, offset: c.offset)
+          final kind = _kind(lib, it);
+          final q = kind == 'music' ? TvQueue.of(d.items, it, null) : null; // a song: on through its album
+          _now[id] = _DCast(c.uri, path, _label(lib, it, d), _subOf(lib, it), kind, it.duration > 0 ? it.duration : c.duration, c.audios,
+              c.audio, kind == 'music' ? q?.next : await _nextEpisode(lib, it),
+              live: c.live, offset: c.offset, q: q)
             ..starting = false
             ..lastPos = c.lastPos;
           _sent.remove(id);
@@ -268,7 +280,7 @@ class DirectCast extends ChangeNotifier {
     try {
       switch ('${c['cmd']}') {
         case 'open':
-          await _open(r, '${c['path'] ?? ''}', (c['pos'] as num?)?.toDouble() ?? -1);
+          await _open(r, '${c['path'] ?? ''}', (c['pos'] as num?)?.toDouble() ?? -1, sent: c['queue'] as List?);
         case 'toggle':
           if ((await ctl.state(r)).playing) {
             await ctl.pause(r);
@@ -306,7 +318,17 @@ class DirectCast extends ChangeNotifier {
             await _open(r, cur.path, cur.offset + st.pos, audio: ((c['index'] as num?) ?? 0).toInt());
           }
         case 'nextEp':
-          if (cur?.next != null) await _open(r, cur!.next!.$1, 0);
+        case 'next':
+          // the next episode, or the next song on the list
+          final n = cur?.next;
+          if (n != null) await _open(r, n.$1, 0, q: cur?.q?.at(n.$1));
+        case 'previous':
+          final p = cur?.q?.prevPath;
+          if (cur != null && (await ctl.state(r)).pos > 5) {
+            await ctl.seek(r, 0); // like a player: the start of this song first
+          } else if (cur != null && p != null) {
+            await _open(r, p, 0, q: cur.q!.at(p));
+          }
       }
     } catch (e) {
       debugPrint('cast ${c['cmd']} on ${r.name}: $e');
@@ -384,13 +406,16 @@ class DirectCast extends ChangeNotifier {
     return s.dlnaBadAudio.any((b) => c == b || (b == 'truehd' && c == 'mlp') || (b == 'dts' && c == 'dca'));
   }
 
-  Future<void> _open(DlnaRenderer r, String path, double pos, {int? audio}) async {
+  /// [q]: the list a song plays on through (when moving along it); [sent]: the list the
+  /// command came with (or else the song's album).
+  Future<void> _open(DlnaRenderer r, String path, double pos, {int? audio, TvQueue? q, List? sent}) async {
     final api = _api;
     if (api == null) throw StateError('Sign in first');
     final found = await _find(path);
     if (found == null) throw StateError("Can't find that file on the server");
     final (lib, it, d) = found;
     final kind = _kind(lib, it);
+    if (kind == 'music') q ??= TvQueue.of(d.items, it, sent);
     final info = kind == 'music' ? null : await api.probe(path).then<ProbeInfo?>((p) => p).catchError((_) => null);
     // the picture: only a PC can convert it
     final v = info?.video;
@@ -411,7 +436,7 @@ class DirectCast extends ChangeNotifier {
     if (conv && tok['convert'] == false) {
       throw StateError("This file's sound needs converting for the TV, and the server doesn't do that for TVs — play it through a PC at home");
     }
-    final double start = pos >= 0 ? pos : (((await api.progress(path))['pos'] as num?)?.toDouble() ?? 0.0);
+    final double start = kind == 'music' ? (pos > 0 ? pos : 0.0) : (pos >= 0 ? pos : (((await api.progress(path))['pos'] as num?)?.toDouble() ?? 0.0));
     final String uri, mime;
     if (conv) {
       final bad = s?.dlnaBadAudio ?? const ['dts', 'truehd'];
@@ -428,8 +453,8 @@ class DirectCast extends ChangeNotifier {
     final meta = _didl(title, kind, uri, mime, live: conv, duration: it.duration, poster: poster);
     final id = deviceId(r);
     final c = _DCast(uri, path, title, _subOf(lib, it), kind, it.duration > 0 ? it.duration : (info?.duration ?? 0),
-        [for (final t in tracks) t.label], idx, await _nextEpisode(lib, it),
-        live: conv, offset: conv && start > 5 ? start : 0, image: poster.startsWith('https://') ? poster : '')
+        [for (final t in tracks) t.label], idx, kind == 'music' ? q?.next : await _nextEpisode(lib, it),
+        live: conv, offset: conv && start > 5 ? start : 0, image: poster.startsWith('https://') ? poster : '', q: kind == 'music' ? q : null)
       ..lastPos = start;
     _now[id] = c;
     await ctl.play(r, uri, meta);
@@ -474,7 +499,10 @@ class DirectCast extends ChangeNotifier {
 
 class _DCast {
   _DCast(this.uri, this.path, this.title, this.sub, this.kind, this.duration, this.audios, this.audio, this.next,
-      {this.live = false, this.offset = 0, this.image = ''});
+      {this.live = false, this.offset = 0, this.image = '', this.q});
+
+  /// Songs: the list it plays on through (tv_queue.dart).
+  final TvQueue? q;
   final String uri, path, title, sub, kind;
 
   /// Poster (https only), for Discord / friends.

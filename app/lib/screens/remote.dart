@@ -322,7 +322,9 @@ class _RemoteScreenState extends State<RemoteScreen> {
             ),
             const SizedBox(height: 8),
             Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-              if (music && d['kind'] != 'dlna') IconButton(tooltip: 'Previous', iconSize: 32, icon: const Icon(Icons.skip_previous), onPressed: () => _send('previous')),
+              // a TV: only while it plays through a list (songs of an album / playlist)
+              if (music && (d['kind'] != 'dlna' || s['prev'] == true || s['next'] != null))
+                IconButton(tooltip: 'Previous', iconSize: 32, icon: const Icon(Icons.skip_previous), onPressed: () => _send('previous')),
               IconButton(tooltip: 'Back 10 s', iconSize: 32, icon: const Icon(Icons.replay_10), onPressed: () => _send('seekBy', {'by': -10})),
               IconButton.filled(
                 tooltip: playing ? 'Pause' : 'Play',
@@ -334,7 +336,8 @@ class _RemoteScreenState extends State<RemoteScreen> {
                 },
               ),
               IconButton(tooltip: 'Forward 30 s', iconSize: 32, icon: const Icon(Icons.forward_30), onPressed: () => _send('seekBy', {'by': 30})),
-              if (music && d['kind'] != 'dlna') IconButton(tooltip: 'Next', iconSize: 32, icon: const Icon(Icons.skip_next), onPressed: () => _send('next')),
+              if (music && (d['kind'] != 'dlna' || s['next'] != null))
+                IconButton(tooltip: s['next'] != null ? 'Next: ${s['next']}' : 'Next', iconSize: 32, icon: const Icon(Icons.skip_next), onPressed: () => _send('next')),
             ]),
             const SizedBox(height: 8),
             Row(children: [
@@ -459,7 +462,8 @@ Future<Map?> _pickRoute(BuildContext context, List<Map> routes) => showModalBott
     );
 
 /// "Play on…": pick one of your devices and start [it] there (then open the remote).
-Future<void> playOnDevice(BuildContext context, AppCtx app, Item it) async {
+/// [queue]: songs — the list to play on through from [it] (an album, a playlist…).
+Future<void> playOnDevice(BuildContext context, AppCtx app, Item it, {List<Item>? queue}) async {
   final rc = app.remote;
   if (rc == null) return;
   // the TVs on this phone's Wi-Fi say hello first (a quick look, at most every 20 s)
@@ -502,7 +506,11 @@ Future<void> playOnDevice(BuildContext context, AppCtx app, Item it) async {
   if (dev == null || !context.mounted) return;
   final messenger = ScaffoldMessenger.of(context);
   try {
-    await rc.send('open', device: '${dev['id']}', args: {'path': it.path, if (it.pos > 0) 'pos': it.pos});
+    await rc.send('open', device: '${dev['id']}', args: {
+      'path': it.path,
+      if (it.pos > 0) 'pos': it.pos,
+      if (queue != null && queue.length > 1) 'queue': [for (final x in queue.take(500)) x.path],
+    });
     await rc.select('${dev['id']}');
     if (!context.mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => RemoteScreen(app: app)));

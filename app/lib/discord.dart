@@ -105,18 +105,104 @@ class DiscordPresence extends ChangeNotifier {
     } else {
       _clearAndClose();
     }
+    _followElsewhere();
     notifyListeners();
   }
 
   /// Called with what this app is playing (the same activity the server gets), or null.
   void update(Map<String, dynamic>? activity) {
-    _want = activity == null ? null : Map<String, dynamic>.from(activity);
+    _local = activity == null ? null : Map<String, dynamic>.from(activity);
+    _followElsewhere();
+    _apply();
+  }
+
+  void _apply() {
+    _want = _local ?? _remote;
     if (!supported || !enabled) return;
     if (!_ready) {
       _connect();
       return;
     }
     _schedule();
+  }
+
+  // ---------------------------------------------------------------- the user's other devices
+
+  /// What the user plays on their other devices (social.dart sets it: GET /api/presence/mine,
+  /// leaving out this app and this computer).
+  Future<Map?> Function()? elsewhere;
+
+  /// The server this app is signed in to ("https://host:port"), for asking Delos Bridge.
+  String Function()? serverOrigin;
+
+  Map<String, dynamic>? _local, _remote;
+  Timer? _follow;
+  DateTime _bridgeAsked = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _bridgeFollows = false;
+
+  bool get _followOn => supported && enabled && (_settings?.discordOthers ?? true) && elsewhere != null;
+
+  /// Asks the server every 15 s, while Discord is on here and the setting is.
+  void _followElsewhere() {
+    if (!_followOn) {
+      _follow?.cancel();
+      _follow = null;
+      _remote = null;
+      return;
+    }
+    if (_follow == null) {
+      _follow = Timer.periodic(const Duration(seconds: 15), (_) => _readElsewhere());
+      _readElsewhere();
+    }
+  }
+
+  /// The setting changed (Settings → Discord).
+  void othersChanged() {
+    _follow?.cancel();
+    _follow = null;
+    _followElsewhere();
+    _apply();
+  }
+
+  Future<void> _readElsewhere() async {
+    final f = elsewhere;
+    if (!_followOn || f == null) return;
+    Map<String, dynamic>? next;
+    // Delos Bridge on this computer already shows it (for this server): leave it to the bridge
+    if (!await _bridgeShowsIt()) {
+      try {
+        final a = (await f())?['activity'];
+        if (a is Map) {
+          next = Map<String, dynamic>.from(a);
+          next['_at'] = ((a['at'] as num?) ?? 0).toInt() * 1000; // its position was at that time
+        }
+      } catch (_) {
+        return; // offline for a moment: keep what shows
+      }
+    }
+    if (_key(next) == _key(_remote) && (_start(next) - _start(_remote)).abs() < 10000) return;
+    _remote = next;
+    _apply();
+  }
+
+  Future<bool> _bridgeShowsIt() async {
+    if (DateTime.now().difference(_bridgeAsked).inSeconds < 60) return _bridgeFollows;
+    _bridgeAsked = DateTime.now();
+    final origin = serverOrigin?.call() ?? '';
+    var follows = false;
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    try {
+      final rq = await c.getUrl(Uri.parse('http://127.0.0.1:26481/v1/status'));
+      if (origin.isNotEmpty) rq.headers.set('Origin', origin);
+      final rs = await rq.close().timeout(const Duration(seconds: 3));
+      final j = jsonDecode(await rs.transform(utf8.decoder).join());
+      follows = j is Map && j['app'] == 'delos-bridge' && j['following'] == true;
+    } catch (_) {
+      // no bridge here
+    } finally {
+      c.close(force: true);
+    }
+    return _bridgeFollows = follows;
   }
 
   // ---------------------------------------------------------------- connection
@@ -239,10 +325,12 @@ class DiscordPresence extends ChangeNotifier {
   static String _key(Map? a) => a == null ? '' : '${a['kind']}|${a['path']}|${a['title']}|${a['sub']}|${a['playing']}';
 
   /// When playback "started" (now − position), in ms; 0 when paused or unknown.
+  /// ('_at': the time the position was taken, for another device's activity.)
   static int _start(Map? a) {
     if (a == null || a['playing'] == false) return 0;
     final pos = (a['pos'] as num?)?.toDouble() ?? 0;
-    return DateTime.now().millisecondsSinceEpoch - (pos * 1000).round();
+    final at = (a['_at'] as num?)?.toInt() ?? 0;
+    return (at > 0 ? at : DateTime.now().millisecondsSinceEpoch) - (pos * 1000).round();
   }
 
   Map<String, dynamic> _payload(Map a) {

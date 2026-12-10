@@ -433,6 +433,16 @@ func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
 			h(w, r.WithContext(context.WithValue(context.WithValue(r.Context(), ctxUser, user), ctxAdmin, false)))
 			return
 		}
+		// Delos Bridge reading what the user plays (for Discord): that and nothing else
+		if t := r.URL.Query().Get("pt"); t != "" {
+			user, ok := s.presenceTokenUser(r, t)
+			if !ok {
+				httpErr(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			h(w, r.WithContext(context.WithValue(context.WithValue(r.Context(), ctxUser, user), ctxAdmin, false)))
+			return
+		}
 		// candidates: ?token=, Bearer, then every session cookie (an old one may sit beside a fresh one)
 		var toks []string
 		if q := r.URL.Query().Get("token"); q != "" {

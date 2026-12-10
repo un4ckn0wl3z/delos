@@ -319,13 +319,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   'notRunning' => 'On — waiting for Discord (open Discord on this computer)',
                   _ => 'Off',
                 };
-                return SwitchListTile(
-                  secondary: const Icon(Icons.discord),
-                  title: const Text('Show on my Discord profile'),
-                  subtitle: Text('"Watching …" / "Listening to …" with the poster, while you play here. $state'),
-                  value: d.enabled,
-                  onChanged: (v) => d.setEnabled(v),
-                );
+                return Column(mainAxisSize: MainAxisSize.min, children: [
+                  SwitchListTile(
+                    secondary: const Icon(Icons.discord),
+                    title: const Text('Show on my Discord profile'),
+                    subtitle: Text('"Watching …" / "Listening to …" with the poster, while you play here. $state'),
+                    value: d.enabled,
+                    onChanged: (v) => d.setEnabled(v),
+                  ),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.devices_other),
+                    title: const Text('…and on my other devices'),
+                    subtitle: const Text('When nothing plays here: what you play on your phone, on a TV, or on another computer'),
+                    value: s.discordOthers,
+                    onChanged: d.enabled
+                        ? (v) => setState(() {
+                              s.discordOthers = v;
+                              d.othersChanged();
+                            })
+                        : null,
+                  ),
+                ]);
               },
             ),
           ],

@@ -21,6 +21,15 @@ Only sites you allowed can set your status. The bridge's own page, `http://127.0
 
 **On a TV:** what you play on a TV from Delos also shows on Discord, with *📺 TV name* — from the desktop app (TVs through its DLNA server) and from the web app (TVs through Delos Bridge), when nothing is playing on that computer itself.
 
+## What you play on your other devices
+
+When nothing plays on the computer with Discord, the status shows what you play **anywhere else**: the phone app (music, films, a TV it drives), another computer, another browser. The newest thing that is playing wins; something paused only shows when nothing plays.
+
+- **Desktop app:** *Settings → Discord → …and on my other devices* (on by default).
+- **Browser:** *Chats → 🎮 Discord status → …and what I play on my other devices* (on by default). Delos Bridge then asks your server itself every 15 s, so it keeps working **with no Delos tab open**. It gets a token that can only read *what you play now* (90 days; void when your password changes or you sign out everywhere); the bridge's page shows *also what you play on your other devices* next to the site.
+
+If both the desktop app and Delos Bridge run on the same computer, the bridge shows the other devices and leaves out what the desktop app there plays (that shows by itself) — nothing appears twice. Music covers stay as the Delos logo (they need a sign-in that Discord doesn't have); film posters show.
+
 !!! warning
     It needs the web app on **https** (or `localhost`) — browsers don't let a plain-http page reach the bridge.
 

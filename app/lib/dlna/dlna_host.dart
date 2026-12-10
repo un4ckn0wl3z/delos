@@ -16,6 +16,7 @@ import '../social.dart';
 import 'dlna_cast.dart';
 import 'dlna_server.dart';
 import 'keep_awake.dart';
+import 'tv_queue.dart';
 import 'video_conv.dart';
 
 part 'cast_bridge.dart';

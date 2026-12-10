@@ -129,10 +129,11 @@ var remoteCmds = map[string]bool{"open": true, "toggle": true, "play": true, "pa
 	"stop": true, "next": true, "previous": true, "volume": true, "fullscreen": true, "subs": true, "audio": true,
 	"subDelay": true, "nextEp": true, "home": true}
 
-// POST /api/remote/devices/{id}/cmd {cmd, path?, pos?, by?, volume?, from?}
+// POST /api/remote/devices/{id}/cmd {cmd, path?, queue?, pos?, by?, volume?, from?}
+// queue (open, songs): the list to play on from [path] — the files the user can't open are left out.
 func (s *Server) handleRemoteCmd(w http.ResponseWriter, r *http.Request) {
 	var b map[string]any
-	if !decodeJSON(w, r, &b) {
+	if !decodeJSONMax(w, r, &b, 512<<10) {
 		return
 	}
 	cmd, _ := b["cmd"].(string)
@@ -154,6 +155,17 @@ func (s *Server) handleRemoteCmd(w http.ResponseWriter, r *http.Request) {
 			httpErr(w, 403, "can't open that file")
 			return
 		}
+	}
+	if q, ok := b["queue"].([]any); ok && cmd == "open" {
+		var keep []string
+		for _, x := range q {
+			if p, _ := x.(string); p != "" && len(keep) < 500 && s.canOpen(me, p) {
+				keep = append(keep, p)
+			}
+		}
+		b["queue"] = keep
+	} else {
+		delete(b, "queue")
 	}
 	b["to"] = id
 	delete(b, "admin") // only the admin route says a command is an admin's

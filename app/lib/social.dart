@@ -60,6 +60,12 @@ class Social extends ChangeNotifier {
     audio.addListener(_audioChanged);
     NowWatching.onChange = () => heartbeat(force: true);
     NowOnTv.onChange = () => heartbeat(force: true);
+    // Discord here also shows what I play on my other devices (when nothing plays here)
+    DiscordPresence.instance.elsewhere = () => api.presenceMine();
+    DiscordPresence.instance.serverOrigin = () {
+      final u = Uri.tryParse(api.settings.server);
+      return u == null || u.host.isEmpty ? '' : '${u.scheme}://${u.host}${u.hasPort ? ':${u.port}' : ''}';
+    };
   }
   final Api api;
   final AudioController audio;

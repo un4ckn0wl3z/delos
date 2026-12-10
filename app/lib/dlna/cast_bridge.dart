@@ -128,6 +128,7 @@ class CastBridge extends ChangeNotifier {
         if (c.audios.length > 1) 'audios': c.audios,
         if (c.audios.length > 1) 'audioSel': c.audio,
         if (c.next != null) 'next': c.next!.$2,
+        if (c.q?.prevPath != null) 'prev': true,
       };
       if (st.playing) c.starting = false;
       if (st.pos > 0) c.lastPos = st.pos;
@@ -139,9 +140,17 @@ class CastBridge extends ChangeNotifier {
         api.saveProgress(c.path, pos: st.pos, duration: dur > 0 ? dur : null).catchError((_) {});
       }
     } else {
-      if (c != null && !c.starting && st.state == 'STOPPED') {
+      if (c != null && !c.starting && (st.state == 'STOPPED' || st.state == 'NO_MEDIA_PRESENT')) {
         _finished(c);
         _now.remove(id);
+        // a song that ended by itself: the next one on its list
+        final q = c.q, n = c.q?.nextPath;
+        if (q != null && n != null && TvQueue.ended(c.lastPos, c.duration)) {
+          unawaited(_open(r, n, 0, q: q.at(n)).then((_) => _report(r, force: true)).catchError((e) {
+            debugPrint('cast: next song on ${r.name}: $e');
+          }));
+          return;
+        }
       }
       NowOnTv.clear(id);
       s = {'idle': true, 'via': _pc, 'route': 'pc', 'udn': r.id, if (st.volume >= 0) 'volume': st.volume};
@@ -173,7 +182,7 @@ class CastBridge extends ChangeNotifier {
     try {
       switch ('${c['cmd']}') {
         case 'open':
-          await _open(r, '${c['path'] ?? ''}', (c['pos'] as num?)?.toDouble() ?? -1);
+          await _open(r, '${c['path'] ?? ''}', (c['pos'] as num?)?.toDouble() ?? -1, sent: c['queue'] as List?);
         case 'toggle':
           if ((await ctl.state(r)).playing) {
             await ctl.pause(r);
@@ -202,7 +211,17 @@ class CastBridge extends ChangeNotifier {
           // a TV can't switch tracks itself: start again from here with the other track (converted)
           if (cur != null) await _open(r, cur.path, (await ctl.state(r)).pos, audio: ((c['index'] as num?) ?? 0).toInt());
         case 'nextEp':
-          if (cur?.next != null) await _open(r, cur!.next!.$1, 0);
+        case 'next':
+          // the next episode, or the next song on the list
+          final n = cur?.next;
+          if (n != null) await _open(r, n.$1, 0, q: cur?.q?.at(n.$1));
+        case 'previous':
+          final p = cur?.q?.prevPath;
+          if (cur != null && (await ctl.state(r)).pos > 5) {
+            await ctl.seek(r, 0); // like a player: the start of this song first
+          } else if (cur != null && p != null) {
+            await _open(r, p, 0, q: cur.q!.at(p));
+          }
       }
     } catch (e) {
       debugPrint('cast ${c['cmd']} on ${r.name}: $e');
@@ -213,12 +232,21 @@ class CastBridge extends ChangeNotifier {
     await _report(r, force: true);
   }
 
-  Future<void> _open(DlnaRenderer r, String path, double pos, {int? audio}) async {
+  /// [q]: the list a song plays on through (when moving along it); [sent]: the list the
+  /// command came with (or else the song's album).
+  Future<void> _open(DlnaRenderer r, String path, double pos, {int? audio, TvQueue? q, List? sent}) async {
     final api = host._account, srv = host.server;
     if (api == null || srv == null || !srv.running) throw StateError('The DLNA server is off');
     final found = await host._findItem(path);
     if (found == null) throw StateError("Can't find that file on the server");
     final (lib, o) = found;
+    if (o.kind == 'music' && q == null) {
+      try {
+        final d = await (host._castRepo ??= LibraryRepo(api)).lib(lib);
+        final it = d.items.where((i) => i.path == path).firstOrNull;
+        if (it != null) q = TvQueue.of(d.items, it, sent);
+      } catch (_) {}
+    }
     // the audio tracks: the TV plays the default one; another one (or one it can't play) goes out converted
     final info = o.kind == 'music' ? null : await api.probe(path).then<ProbeInfo?>((p) => p).catchError((_) => null);
     final tracks = info?.audio ?? const <AudioInfo>[];
@@ -274,16 +302,17 @@ class CastBridge extends ChangeNotifier {
     srv.touch();
     final title = DlnaHost.labelOf(e);
     final m = srv.mediaFor(e, r.ip, title);
-    final next = o.kind == 'episode' ? await host._nextEpisode(lib, o) : null;
+    final next = o.kind == 'episode' ? await host._nextEpisode(lib, o) : (o.kind == 'music' ? q?.next : null);
     final sub = o.kind == 'music'
         ? [o.artist, o.album].where((x) => x.isNotEmpty).join(' — ')
         : o.kind == 'episode'
             ? ''
             : (o.year > 0 ? '${o.year}' : '');
-    final double start = pos >= 0 ? pos : (((await api.progress(path))['pos'] as num?)?.toDouble() ?? 0.0);
+    final double start = o.kind == 'music' ? (pos > 0 ? pos : 0.0) : (pos >= 0 ? pos : (((await api.progress(path))['pos'] as num?)?.toDouble() ?? 0.0));
     _now[id] = _Cast(key, path, m.uri, o.kind == 'episode' ? title : o.title, sub, o.kind, o.duration,
         [for (final t in tracks) t.label], idx, next, o.poster.startsWith('https://') ? o.poster : '')
-      ..lastPos = start;
+      ..lastPos = start
+      ..q = o.kind == 'music' ? q : null;
     await ctl.play(r, m.uri, m.meta);
     debugPrint('cast: "$title" on ${r.name}${audioConv ? ' (AC3)' : ''}${video != null ? ' (video: ${host.encoder})' : ''}');
     if (start > 5) {
@@ -311,8 +340,11 @@ class _Cast {
   final List<String> audios;
   final int audio;
 
-  /// The next episode: (path, label).
+  /// The next episode, or the next song: (path, label).
   final (String, String)? next;
+
+  /// Songs: the list it plays on through (tv_queue.dart).
+  TvQueue? q;
   bool starting = true; // until the TV first says PLAYING
   double lastPos = 0;
   DateTime saved = DateTime.now();

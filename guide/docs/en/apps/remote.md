@@ -21,6 +21,8 @@ sequenceDiagram
 
 On the phone, long-press a film, episode or song → **Play on…** → pick the device. It starts there, and the phone shows the remote. On the **web**, the 📺 button next to a film's file or an episode does the same, and the dialog becomes the remote.
 
+**Music:** a song plays on through the list you started it from — long-press a song in an album, a playlist or an artist's songs, or use **Queue → Play on…** for the whole album / playlist (web: **＋ → 📺 Play on…** next to a song, or **＋ Queue / playlist → 📺 Play on…**). Another Delos app plays the list as its queue; a **TV** plays the songs one after the other by itself, and the remote gets ⏮ / ⏭ with *Next: …*. A song started on its own plays on through its album.
+
 ## The remote
 
 **📡 Remote** in the app's top bar lists your online devices and what each one is playing. Controls:
@@ -36,6 +38,8 @@ Rename a device with **🪪** (e.g. *Living room PC*). Commands go through your 
 ## TVs without Delos
 
 While the [desktop app](tv-dlna.md) runs its DLNA server at home, the smart TVs on its network appear on your phone too, as *"TV via PC name"*. **Play on…** → the TV plays the film from the PC, and the remote drives it: play/pause, seek, ±10/30 s, volume, stop, **next episode** and **audio track** (the TV can't switch tracks, so it restarts from the same spot with the track you chose, converted). Progress is saved as usual. Turn this off in the desktop app: *Settings → Share to TV (DLNA) → Show the TVs on your phone*.
+
+Songs on a TV play one after the other whichever way they go — through the PC, straight from the phone, or through Delos Bridge (the bridge moves on by itself, even with the web page closed). The TV moves on when a song ends; pressing stop ends the list.
 
 ### Straight from the phone (no PC)
 

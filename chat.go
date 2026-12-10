@@ -38,8 +38,53 @@ type Activity struct {
 
 type presence struct {
 	seen     int64
-	activity *Activity
-	client   string // the app that reported the activity ("Android app 2.7.2")
+	activity *Activity // the one shown: see pick
+	client   string    // the app that reported it ("Android app 2.7.2")
+	// What each of the user's devices plays (phone, PC, another tab, a TV one of them drives):
+	// one stopping doesn't hide what another plays.
+	devs map[string]*devActivity
+}
+
+type devActivity struct {
+	a       *Activity
+	client  string
+	host    string // the computer's name (desktop app), so the bridge there leaves it out
+	seen    int64 // last heartbeat
+	changed int64 // when its activity last changed
+}
+
+// devGone: a device not heard from for this long plays nothing any more.
+const devGone = 90
+
+// pick: what the user plays now — among the devices heard from lately, one that plays (not
+// paused) before one that doesn't, then the most recently changed; except the device [skip]
+// and the computer [host] (asking what plays elsewhere). Locked by the caller.
+func (p *presence) pick(skip, host string, now int64) (*Activity, string, string) {
+	var best *devActivity
+	key := ""
+	for k, d := range p.devs {
+		if k == skip || d.a == nil || now-d.seen >= devGone || (host != "" && strings.EqualFold(d.host, host)) {
+			continue
+		}
+		playing := func(x *devActivity) bool { return x.a.Playing == nil || *x.a.Playing }
+		if best == nil || (playing(d) && !playing(best)) || (playing(d) == playing(best) && (d.changed > best.changed || (d.changed == best.changed && k < key))) {
+			best, key = d, k
+		}
+	}
+	if best == nil {
+		return nil, "", ""
+	}
+	return best.a, best.client, key
+}
+
+// refresh: the activity shown, after a device changed or went quiet. Locked by the caller.
+func (p *presence) refresh(now int64) {
+	for k, d := range p.devs {
+		if now-d.seen >= devGone {
+			delete(p.devs, k)
+		}
+	}
+	p.activity, p.client, _ = p.pick("", "", now)
 }
 
 type OnlinePerson struct {
@@ -226,7 +271,7 @@ func (c *Chat) unsubscribe(user string, ch chan []byte) {
 	last := len(c.subs[user]) == 0
 	if last {
 		if p := c.pres[user]; p != nil {
-			p.activity = nil
+			p.activity, p.devs = nil, nil
 		}
 	}
 	c.pmu.Unlock()
@@ -336,13 +381,20 @@ func (c *Chat) presenceLoop() {
 		changed := false
 		c.pmu.Lock()
 		now := map[string]bool{}
-		for u := range c.pres {
+		t := time.Now().Unix()
+		for u, p := range c.pres {
 			now[u] = c.online(u)
 			if now[u] != last[u] {
 				changed = true
 			}
-			if !now[u] && c.pres[u].activity != nil {
-				c.pres[u].activity = nil
+			if !now[u] {
+				p.activity, p.devs = nil, nil
+				continue
+			}
+			was := activityKey(p.activity)
+			p.refresh(t) // a device gone quiet stops showing
+			if activityKey(p.activity) != was {
+				changed = true
 			}
 		}
 		c.pmu.Unlock()
@@ -358,6 +410,8 @@ func (c *Chat) presenceLoop() {
 func (s *Server) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/events", s.auth(s.handleEvents))
 	mux.HandleFunc("POST /api/presence", s.auth(s.handlePresence))
+	mux.HandleFunc("GET /api/presence/mine", s.auth(s.handlePresenceMine))
+	mux.HandleFunc("POST /api/presence/token", s.auth(s.handlePresenceToken))
 	mux.HandleFunc("GET /api/people", s.auth(s.handlePeople))
 	mux.HandleFunc("POST /api/me/privacy", s.auth(s.handlePrivacy))
 	mux.HandleFunc("GET /api/chat", s.auth(s.handleChatList))
@@ -413,9 +467,14 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// POST /api/presence {"activity": {...} | null} — heartbeat + what I'm playing
+// POST /api/presence {"activity": {...} | null, "device": id} — heartbeat + what this device plays
+// (device: the app's / page's own id; older ones send none and count as one per kind of client)
 func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request) {
-	var b struct{ Activity *Activity }
+	var b struct {
+		Activity *Activity
+		Device   string
+		Host     string
+	}
 	if r.ContentLength > 0 && !decodeJSON(w, r, &b) {
 		return
 	}
@@ -432,16 +491,44 @@ func (s *Server) handlePresence(w http.ResponseWriter, r *http.Request) {
 		}
 		a.At = time.Now().Unix()
 	}
+	ci := s.clients.Seen(user, r)
+	dev := clip(b.Device, 64)
+	if dev == "" {
+		dev = "client:" + ci.key()
+	}
+	now := time.Now().Unix()
 	c := s.chat
 	c.pmu.Lock()
 	wasOnline := c.online(user)
 	c.touchLocked(user)
 	p := c.pres[user]
-	changed := !wasOnline || activityKey(p.activity) != activityKey(b.Activity)
-	p.activity = b.Activity
-	if b.Activity != nil {
-		p.client = s.clients.Seen(user, r).Label()
+	if p.devs == nil {
+		p.devs = map[string]*devActivity{}
 	}
+	d := p.devs[dev]
+	if d == nil {
+		d = &devActivity{}
+		p.devs[dev] = d
+	}
+	if activityKey(d.a) != activityKey(b.Activity) {
+		d.changed = now
+	}
+	d.a, d.seen, d.host = b.Activity, now, clip(b.Host, 64)
+	if b.Activity != nil {
+		d.client = ci.Label()
+	}
+	if len(p.devs) > 32 { // a client making up ids: forget the quietest
+		var q string
+		for k, x := range p.devs {
+			if q == "" || x.seen < p.devs[q].seen {
+				q = k
+			}
+		}
+		delete(p.devs, q)
+	}
+	was := activityKey(p.activity)
+	p.refresh(now)
+	changed := !wasOnline || activityKey(p.activity) != was
 	c.pmu.Unlock()
 	s.stats.Music(user, b.Activity)
 	if changed {

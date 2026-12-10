@@ -41,7 +41,12 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(v); err != nil {
+	return decodeJSONMax(w, r, v, 8192)
+}
+
+// decodeJSONMax: decodeJSON for a bigger body (a list of songs).
+func decodeJSONMax(w http.ResponseWriter, r *http.Request, v any, max int64) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, max)).Decode(v); err != nil {
 		httpErr(w, 400, "bad request")
 		return false
 	}

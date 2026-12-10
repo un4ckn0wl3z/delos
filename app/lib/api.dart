@@ -319,7 +319,21 @@ class Api {
     return res;
   }
 
-  Future<void> presence(Map? activity) => _req('POST', 'presence', body: {'activity': activity});
+  /// What this device plays (null = nothing). host: this computer's name (desktop), so Delos
+  /// Bridge here doesn't show it a second time on Discord.
+  Future<void> presence(Map? activity) => _req('POST', 'presence', body: {
+        'activity': activity,
+        if (settings.deviceId.isNotEmpty) 'device': settings.deviceId,
+        if (_desktop) 'host': Platform.localHostname,
+      });
+
+  static bool get _desktop => (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
+  /// What I play on my other devices (not this app, not this computer): {activity, client}.
+  Future<Map> presenceMine() async => await _req('GET', 'presence/mine', q: {
+        if (settings.deviceId.isNotEmpty) 'device': settings.deviceId,
+        if (_desktop) 'host': Platform.localHostname,
+      }) as Map;
   Future<Map> people() async => await _req('GET', 'people') as Map;
   Future<void> setHideActivity(bool hide) => _req('POST', 'me/privacy', body: {'hideActivity': hide});
   Future<List<Map>> chats() async => List<Map>.from((await _req('GET', 'chat') as Map)['conversations'] as List? ?? const []);

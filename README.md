@@ -44,7 +44,7 @@
 | 👤 | **Profiles & watchlists** — anyone's page shows what they're watching, what they've watched and what they want to watch. |
 | 📱 | **Remote control** — your phone drives Delos on the PC / TV, over the internet — and any DLNA TV at home through the desktop app (**Play on… → TV**). |
 | 📺 | **DLNA for TVs** from the desktop app, converting what the TV can't play on the fly — sound, and video on the graphics card — or ahead as TV copies. |
-| 🎮 | **Discord** — the desktop app shows *Watching …* / *Listening to …* with the poster on your Discord profile (Settings → Discord), and the web app does too with the small [Delos Bridge](#-use-it-in-a-browser); admins can add a *Join our Discord* button for everyone. |
+| 🎮 | **Discord** — the desktop app shows *Watching …* / *Listening to …* with the poster on your Discord profile (Settings → Discord), and the web app does too with the small [Delos Bridge](#-use-it-in-a-browser) — including what you play on your phone, a TV or another computer; admins can add a *Join our Discord* button for everyone. |
 | 🛡️ | **Multi-user** with roles, per-library access, limits, announcements and a full admin dashboard. |
 
 ## 📸 Screenshots
@@ -345,6 +345,7 @@ Watch a movie or listen to music together: one **host** plays, everyone in the p
 Use your phone as the remote for Delos on a PC or TV (the app, or the web page in any browser, TV browsers included), signed in as the same user.
 
 - Phone: long-press a movie, episode or song → **Play on…** → pick the device. It starts there, and the phone shows the remote.
+- **Music:** songs play on through the list they were started from (album, playlist, an artist's songs; *Queue → Play on…* for all of it; web: *＋ → 📺 Play on…*). A TV plays them one after the other by itself — through the PC, straight from the phone, or through Delos Bridge (which carries on with the page closed) — with ⏮ / ⏭ on the remote.
 - Remote (📡 in the top bar): your online devices and what each one is playing. Controls: play/pause, seek, ±10/30 s, previous/next song, volume, stop.
 - For videos the remote also has shortcuts: subtitles (pick a track or turn them off), subtitle delay ±0.1 s (double-tap to reset), audio track, next episode, full screen, and Home (closes the player and goes back to the start page).
 - Commands go through your server, so the phone and the TV don't need to be on the same Wi-Fi. A device appears while Delos is open on it.
@@ -768,6 +769,8 @@ The desktop app shows *Watching …* / *Listening to …* on your Discord profil
    - **Windows:** run it once. It copies itself to `%LOCALAPPDATA%\Programs\Delos Bridge`, starts with Windows and keeps running. Running a newer download the same way upgrades it.
    - **macOS / Linux:** `chmod +x delos-bridge-*` (macOS also `xattr -d com.apple.quarantine delos-bridge-*`), then `./delos-bridge-… -install` — it starts at login (LaunchAgent / XDG autostart) and now.
 2. In Delos: **Chats → 🎮 Discord status** → turn it on → **Connect**. The bridge opens its own page asking *Let https://your-server set your Discord status?* → **Allow**. Chrome / Edge may also ask to let the site reach devices on your network — allow it (that's the bridge).
+
+**Your other devices:** when nothing plays on that computer, the status shows what you play anywhere else — the phone, a TV it drives, another computer (desktop app: *Settings → Discord → …and on my other devices*; browser: *…and what I play on my other devices* in the Discord dialog, on by default). The bridge then reads it from the server itself every 15 s with a token that can only read that (90 days, void on a password change), so it keeps going with no tab open; it leaves out what the desktop app on the same computer plays, so nothing shows twice.
 
 Only sites you allowed can set the status. The bridge's page, `http://127.0.0.1:26481`, shows Discord's state and the allowed sites (Remove), and turns starting with the computer on or off or stops the bridge. `delos-bridge -uninstall` stops it and takes it out of startup. The Application ID and buttons are the server's (**/admin → Discord**), the same as the desktop app; setting it to `off` turns this off too. It needs the site on **https** (or `localhost`): browsers don't let a plain-http page reach the bridge.
 

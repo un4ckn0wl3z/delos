@@ -198,7 +198,21 @@ class RemoteController extends ChangeNotifier {
         final isMusic = libs.where((l) => l.id == path.split('/').first).firstOrNull?.type == 'music';
         if (isMusic) {
           v?.close();
-          await audio.partyOpen(it, pos < 0 ? 0 : pos, true);
+          final sent = c['queue'];
+          final list = <Item>[];
+          if (sent is List && sent.length > 1 && sent.contains(path)) {
+            // a list (an album, a playlist…): played on from that song
+            for (final p in sent.take(500)) {
+              final x = p == path ? it : await _find('$p');
+              if (x != null) list.add(x);
+            }
+          }
+          final at = list.indexWhere((x) => x.path == path);
+          if (list.length > 1 && at >= 0 && party.party == null) {
+            await audio.playQueue(list, at);
+          } else {
+            await audio.partyOpen(it, pos < 0 ? 0 : pos, true);
+          }
         } else {
           if (v != null) {
             v.close();

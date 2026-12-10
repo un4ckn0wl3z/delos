@@ -1531,7 +1531,7 @@
       toast(`Preparing ${tracks.length} songs…`);
     }
     function bindAdd(root, list) {
-      root.querySelectorAll('.smkv-tadd').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); addToPlaylist([list[+b.dataset.i]], b); });
+      root.querySelectorAll('.smkv-tadd').forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); addToPlaylist([list[+b.dataset.i]], b, { list, index: +b.dataset.i }); });
     }
     function bindTracks(root, list, lib) {
       root.querySelectorAll('.smkv-tracks tr').forEach((tr) => tr.onclick = () => playQueue(list, +tr.dataset.i));
@@ -1595,7 +1595,8 @@
     }
 
     // ------------------------------------------------------------ music: playlists
-    async function addToPlaylist(tracks, anchor) {
+    // ctx: the list one song is in ({list, index}) — Play on… plays on from it
+    async function addToPlaylist(tracks, anchor, ctx) {
       tracks = tracks.filter(Boolean);
       if (!tracks.length) return;
       closePops();
@@ -1604,13 +1605,21 @@
       const pop = document.createElement('div');
       pop.className = 'smkv-pop smkv-plpop';
       pop.innerHTML = `<div class="smkv-plh">${tracks.length > 1 ? tracks.length + ' songs' : 'Queue'}</div>
-        <button data-q="next">⏭ Play next</button><button data-q="end">☰ Add to queue</button>
+        <button data-q="next">⏭ Play next</button><button data-q="end">☰ Add to queue</button>${guest() ? '' : '<button data-po>📺 Play on…</button>'}
         <div class="smkv-plh">Add to playlist</div>
         <button data-new>＋ New playlist…</button>${pls.map((p) => `<button data-id="${esc(p.id)}">${esc(p.name)} <small>${p.count}</small></button>`).join('')}`;
       document.body.appendChild(pop);
       placePop(pop, anchor);
       const paths = tracks.map((t) => t.path);
       pop.querySelectorAll('[data-q]').forEach((b) => b.onclick = () => { closePops(); enqueue(tracks, b.dataset.q === 'next'); });
+      const po = pop.querySelector('[data-po]');
+      if (po) po.onclick = () => {
+        closePops();
+        const t = tracks[0], name = t.title || t.name;
+        // several songs: those; one song from a list: that list from there on; else (no list) the TV plays its album
+        const list = tracks.length > 1 ? tracks : ctx && ctx.list && ctx.list.length > 1 ? ctx.list.slice(ctx.index) : null;
+        playOn(t.path, tracks.length > 1 ? `${name} + ${tracks.length - 1} more` : name, list ? list.slice(0, 500).map((x) => x.path) : null);
+      };
       pop.querySelector('[data-new]').onclick = async () => {
         closePops();
         const name = prompt('Playlist name', tracks.length > 1 && tracks[0].album && tracks.every((t) => t.album === tracks[0].album) ? tracks[0].album : '');
@@ -2740,7 +2749,7 @@
         try { await apiPost('guest/now', { id: guestId(), activity: a ? Object.assign({}, a, { image: '' }) : null }); } catch (_) {}
         return;
       }
-      try { await apiPost('presence', { activity: a }); } catch (_) {}
+      try { await apiPost('presence', { activity: a, device: lsGet('deviceId', '') || '' }); } catch (_) {}
     }
     function guestId() {
       if (guestId.v) return guestId.v;
@@ -2807,6 +2816,30 @@
       DB.sentNull = !a;
       try { bridgeStatus(await bridgeCall('activity', { clientId: discordAppId(), tab: DB.tab, activity: a ? discordActivity(a) : null }, keepalive)); }
       catch (_) { bridgeStatus({ down: true }); DB.sentNull = false; }
+      if (!keepalive) discordFollow();
+    }
+    // what I play on my other devices (the phone, a TV it drives, another computer) shows through
+    // the bridge too, when nothing plays here — even with no tab open: the bridge asks the server
+    // itself, with a token that can read only that (presence_mine.go)
+    async function discordFollow(force) {
+      const st = DB.st;
+      if (!st || st.down || !st.paired || DB.following || guest()) return;
+      const want = DB.on && discordPossible() && lsGet('discordOthers', true);
+      const stale = want && Date.now() - (+lsGet('discordFollowAt', 0) || 0) > 30 * 864e5; // the token lasts 90 days
+      if (!force && !stale && !!st.following === want) return;
+      DB.following = true;
+      try {
+        let body = { url: '' };
+        if (want) {
+          const tok = await apiPost('presence/token', {});
+          const u = new URL('api/presence/mine', BASE);
+          u.search = new URLSearchParams({ discord: '1', pt: tok.token, web: BASE }).toString();
+          body = { url: u.href, clientId: discordAppId() };
+        }
+        bridgeStatus(await bridgeCall('follow', body));
+        if (want) lsSet('discordFollowAt', Date.now());
+      } catch (_) { /* an older bridge: only this browser shows */ }
+      DB.following = false;
     }
     addEventListener('pagehide', () => { if (DB.on && DB.st && DB.st.paired) discordSend(null, true); });
 
@@ -2829,6 +2862,7 @@
         <p class="smkv-dim2" style="margin:0 0 14px">Show <i>Watching …</i> / <i>Listening to …</i> on your Discord profile while you use Delos in this browser.
           It needs the Discord app running on this computer and <b>Delos Bridge</b>, a small program that passes it on (a web page can't reach Discord by itself).</p>
         <label class="smkv-check" style="font-size:14px;color:#d7dce4"><input type="checkbox" id="smkv-dbon" ${DB.on ? 'checked' : ''}> Show what I play on Discord (this browser)</label>
+        <label class="smkv-check" style="font-size:14px;color:#d7dce4;margin-top:6px"><input type="checkbox" id="smkv-dbothers" ${lsGet('discordOthers', true) ? 'checked' : ''}> …and what I play on my other devices (phone, a TV, another computer) when nothing plays here — Delos Bridge keeps showing it with no tab open</label>
         <div id="smkv-dbst" style="margin:14px 0 4px;line-height:1.7"></div>`, (root) => {
         const box = root.querySelector('#smkv-dbst');
         DB.draw = () => {
@@ -2862,10 +2896,14 @@
           box.innerHTML = `<div>${d}</div><div class="smkv-dim2">Delos Bridge ${esc(st.version || '')} · <a style="color:#7cc4ff" href="${DB.url}/" target="_blank" rel="noopener">bridge settings</a></div>`;
         };
         DB.draw();
+        root.querySelector('#smkv-dbothers').onchange = (e) => { lsSet('discordOthers', e.target.checked); discordFollow(true); };
         root.querySelector('#smkv-dbon').onchange = async (e) => {
           DB.on = e.target.checked; lsSet('discordBridge', DB.on);
           if (!DB.on) { // take it off the profile now
-            if (DB.st && DB.st.paired) bridgeCall('activity', { clientId: discordAppId(), tab: DB.tab, activity: null }).catch(() => {});
+            if (DB.st && DB.st.paired) {
+              bridgeCall('activity', { clientId: discordAppId(), tab: DB.tab, activity: null }).catch(() => {});
+              bridgeCall('follow', { url: '' }).catch(() => {});
+            }
             DB.st = null; DB.draw(); return;
           }
           DB.st = null; DB.sentNull = false; DB.draw();
@@ -5485,7 +5523,7 @@
       if (s.idle || !s.title) return kind + (s.error ? ' · ' + s.error : ' · idle');
       return `${kind} · ${s.playing ? '▶' : '⏸'} ${s.title}`;
     }
-    async function playOn(path, title) {
+    async function playOn(path, title, queue) {
       let devs = [];
       try { devs = (await api('remote/devices', { self: RM.id })).devices || []; } catch (x) { return toast(x.message); }
       const groups = [], by = {};
@@ -5501,7 +5539,7 @@
         const box = root.querySelector('.smkv-ponlist');
         const start = async (d) => {
           try {
-            await apiPost(`remote/devices/${encodeURIComponent(d.id)}/cmd`, { cmd: 'open', path, from: deviceName() });
+            await apiPost(`remote/devices/${encodeURIComponent(d.id)}/cmd`, Object.assign({ cmd: 'open', path, from: deviceName() }, queue && queue.length > 1 ? { queue } : {}));
           } catch (x) { return toast(x.message, 5000); }
           PO.dev = d; PO.state = d.state || {};
           poRemote(root, close);
@@ -5534,7 +5572,7 @@
         box.innerHTML = `<div class="smkv-dim2" style="margin-bottom:8px">${esc(d.kind === 'dlna' ? poRoute(d) : poSub(d))}</div>
           <div><b>${esc(s.idle || !s.title ? (s.error || 'Starting…') : s.title)}</b>${s.sub ? `<div class="smkv-dim2">${esc(s.sub)}</div>` : ''}</div>
           ${s.dur ? `<div class="smkv-dim2" style="margin:6px 0">${fmtTime(Math.min(pos, s.dur))} / ${fmtTime(s.dur)}</div>` : ''}
-          <div class="smkv-ponctl"><button data-c="seekBy" data-by="-30">⏪ 30</button><button data-c="toggle">${s.playing ? '⏸ Pause' : '▶ Play'}</button><button data-c="seekBy" data-by="30">30 ⏩</button><button data-c="stop">⏹ Stop</button>${s.next ? `<button data-c="nextEp">⏭ ${esc(s.next)}</button>` : ''}</div>`;
+          <div class="smkv-ponctl"><button data-c="seekBy" data-by="-30">⏪ 30</button><button data-c="toggle">${s.playing ? '⏸ Pause' : '▶ Play'}</button><button data-c="seekBy" data-by="30">30 ⏩</button><button data-c="stop">⏹ Stop</button>${s.kind === 'music' && s.prev ? '<button data-c="previous">⏮</button>' : ''}${s.next ? `<button data-c="${s.kind === 'music' ? 'next' : 'nextEp'}">⏭ ${esc(s.next)}</button>` : ''}</div>`;
         box.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => send(b.dataset.c, b.dataset.by ? { by: +b.dataset.by } : {}));
       };
       PO.at = Date.now();
@@ -5610,7 +5648,13 @@
             const d = await libData(lib), t = d.items.find((x) => x.path === c.path);
             if (!t) return toast('Remote: song not found', 3000);
             if (S.file) closeVideo();
-            A.queue = [t]; A.idx = 0; loadTrack(+c.pos || 0, true);
+            let q = [t];
+            if (Array.isArray(c.queue) && c.queue.length > 1) { // a list, from that song on
+              const all = await libData('_all').catch(() => d), by = new Map(all.items.map((x) => [x.path, x]));
+              const l = c.queue.map((p) => by.get(p)).filter(Boolean);
+              if (l.some((x) => x.path === t.path)) q = l;
+            }
+            A.queue = q; A.idx = Math.max(0, q.findIndex((x) => x.path === t.path)); loadTrack(+c.pos || 0, true);
           } else {
             if (A.cur && !A.el.paused) A.el.pause();
             await playVideo(c.path, c.pos != null ? { start: +c.pos } : {});
@@ -5698,9 +5742,20 @@
         const d = await libData(lib), t = d.items.find((x) => x.path === path);
         if (!t) return out;
         out.dur = +t.duration || 0;
-        if (libType(lib) === 'music') { out.kind = 'music'; out.title = t.title || t.name; out.sub = [t.albumArtist, t.album].filter(Boolean).join(' — '); }
-        else {
+        if (libType(lib) === 'music') {
+          out.kind = 'music'; out.title = t.title || t.name; out.sub = [t.albumArtist, t.album].filter(Boolean).join(' — ');
+          const k = albumKey(t);
+          out.album = d.items.filter((x) => albumKey(x) === k).sort(trackSort).map((x) => x.path);
+        } else {
           out.kind = t.show && t.episode ? 'episode' : 'movie'; out.title = itemLabel(t, d);
+          if (out.kind === 'episode') { // the one after it, for ⏭ on the remote
+            let n = null;
+            for (const x of d.items) {
+              if (x.show !== t.show || !x.episode || !(x.season > t.season || (x.season === t.season && x.episode > t.episode))) continue;
+              if (!n || x.season < n.season || (x.season === n.season && x.episode < n.episode)) n = x;
+            }
+            if (n) out.next = { path: n.path, label: `S${String(n.season).padStart(2, '0')}E${String(n.episode).padStart(2, '0')}${n.episodeTitle ? ' · ' + n.episodeTitle : ''}` };
+          }
           const m = t.movieId && d.movies ? d.movies[t.movieId] : null, sh = t.show && d.shows ? d.shows[t.show] : null;
           if (m && m.year) out.sub = String(m.year);
           const img = (sh && sh.poster) || (m && m.poster) || '';
@@ -5715,12 +5770,22 @@
       try { st = await tvbCall('tv', { id: t.id, action: 'state' }); } catch (_) { return; }
       let c = TVB.now[id];
       if (!c && (st.state === 'PLAYING' || st.state === 'PAUSED_PLAYBACK')) c = tvbAdopt(t, st);
+      if (c && c.queue) {
+        if (st.qi == null) c.queue = null; // the bridge's list is done
+        else if (st.qi !== c.qi && c.queue[st.qi]) { // the bridge moved on to another song
+          const x = c.queue[st.qi];
+          Object.assign(c, { qi: st.qi, uri: x.uri, path: x.path, title: x.title, sub: x.sub, dur: x.dur, starting: false, lastPos: 0 });
+          heartbeat(true);
+        }
+      }
       const route = { via: deviceName(), route: 'direct', udn: t.id };
       let s;
       if (c && (!st.uri || st.uri === c.uri || st.state === 'TRANSITIONING') && st.state !== 'NO_MEDIA_PRESENT' && !(st.state === 'STOPPED' && !c.starting)) {
         const pos = c.offset + (st.pos || 0), dur = c.dur || st.duration || 0;
         s = Object.assign({ kind: c.kind === 'music' ? 'music' : 'video', path: c.path, title: c.title, sub: c.sub, pos: Math.round(pos), dur: Math.round(dur),
           playing: st.state === 'PLAYING', volume: st.volume < 0 ? 100 : st.volume }, route, c.audios.length > 1 ? { audios: c.audios, audioSel: c.audio } : {});
+        if (c.queue) { const n = c.queue[c.qi + 1]; if (n) s.next = n.title; if (c.qi > 0) s.prev = true; }
+        else if (c.next) s.next = c.next.label;
         if (st.state === 'PLAYING') c.starting = false;
         if (st.pos > 0) c.lastPos = pos;
         const was = c.active && c.playing;
@@ -5735,7 +5800,7 @@
         }
         s = Object.assign({ idle: true }, route, st.volume >= 0 ? { volume: st.volume } : {});
       }
-      const key = [s.path, s.playing, s.volume, s.idle, s.audioSel, route.via].join('|'), last = TVB.sent[id], pos = s.pos || 0;
+      const key = [s.path, s.playing, s.volume, s.idle, s.audioSel, route.via, s.next].join('|'), last = TVB.sent[id], pos = s.pos || 0;
       const expect = last ? last.pos + (s.playing ? (Date.now() - last.at) / 1000 : 0) : 0;
       if (!force && last && last.key === key && Math.abs(pos - expect) <= 4 && Date.now() - last.at < 25000) return;
       TVB.sent[id] = { key, at: Date.now(), pos };
@@ -5766,8 +5831,9 @@
     }
     const TVB_MIME = { mkv: 'video/x-matroska', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', avi: 'video/x-msvideo', webm: 'video/webm', ts: 'video/mp2t', m2ts: 'video/mp2t',
       wmv: 'video/x-ms-wmv', mpg: 'video/mpeg', mpeg: 'video/mpeg', flac: 'audio/flac', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav' };
-    async function tvbOpen(t, path, pos, audio) {
+    async function tvbOpen(t, path, pos, audio, queue) {
       const x = await tvbItem(path);
+      if (x.kind === 'music') return tvbOpenSongs(t, path, Array.isArray(queue) && queue.includes(path) ? queue : x.album || [path]);
       const info = x.kind === 'music' ? null : await api('probe', { path }).catch(() => null);
       const v = info && info.video, vk = v ? tvbVideoKind(v) : '';
       if (vk && tvbBadVideo().includes(vk)) throw new Error(`The TV can't play this file's picture (${(TVB_VIDEO.find((k) => k[0] === vk) || [vk, vk])[1]}) — play it through a PC at home (Delos on the PC converts it)`);
@@ -5790,7 +5856,7 @@
       }
       const id = tvbDev(t.id);
       TVB.now[id] = { uri, path, title: x.title, sub: x.sub, kind: x.kind, image: x.image, dur: x.dur || (info && info.duration) || 0, audios: tracks.map((a, i) => a.title || a.language || 'Track ' + (i + 1)),
-        audio: idx, live: conv, offset: conv && start > 5 ? start : 0, starting: true, lastPos: start, saved: Date.now() };
+        audio: idx, live: conv, offset: conv && start > 5 ? start : 0, starting: true, lastPos: start, saved: Date.now(), next: x.next || null };
       await tvbCall('tv', { id: t.id, action: 'play', uri, meta: tvbDidl(x.title, x.kind, uri, mime, conv, x.dur) });
       if (!conv && start > 5) {
         for (let i = 0; i < 30; i++) {
@@ -5799,6 +5865,28 @@
         }
       }
     }
+    // songs: the whole list goes to the bridge (a TV token each), which plays it through by itself
+    async function tvbOpenSongs(t, path, paths) {
+      paths = paths.slice(Math.max(0, paths.indexOf(path) - 100)).slice(0, 500);
+      const tok = await apiPost('tvtoken', { paths });
+      const d = await libData('_all').catch(() => ({ items: [] })), by = new Map(d.items.map((x) => [x.path, x]));
+      const queue = [];
+      for (const p of paths) {
+        const it = by.get(p), tk = tok.tokens && tok.tokens[p];
+        if (!tk) continue;
+        const uri = new URL('api/raw?' + new URLSearchParams({ path: p, tvt: tk }), BASE).href;
+        const title = (it && (it.title || it.name)) || p.split('/').pop(), dur = (it && +it.duration) || 0;
+        queue.push({ path: p, uri, title, sub: it ? [it.albumArtist || it.artist, it.album].filter(Boolean).join(' — ') : '', dur,
+          meta: tvbDidl(title, 'music', uri, TVB_MIME[(p.split('.').pop() || '').toLowerCase()] || 'audio/mpeg', false, dur) });
+      }
+      const qi = queue.findIndex((x) => x.path === path);
+      if (qi < 0) throw new Error("Can't open that song");
+      const x = queue[qi], id = tvbDev(t.id);
+      TVB.now[id] = { uri: x.uri, path, title: x.title, sub: x.sub, kind: 'music', image: '', dur: x.dur, audios: [], audio: 0, live: false, offset: 0,
+        starting: true, lastPos: 0, saved: Date.now(), queue: queue.length > 1 ? queue : null, qi };
+      await tvbCall('tv', queue.length > 1 ? { id: t.id, action: 'play', uri: x.uri, meta: x.meta, queue: queue.map((q) => ({ uri: q.uri, meta: q.meta })), index: qi } // uri: an older bridge plays this one
+        : { id: t.id, action: 'play', uri: x.uri, meta: x.meta });
+    }
     // a remote command for a TV this page drives
     async function tvbHandle(c) {
       const t = TVB.tvs.find((x) => tvbDev(x.id) === c.to);
@@ -5806,7 +5894,12 @@
       const cur = TVB.now[c.to], call = (action, more) => tvbCall('tv', Object.assign({ id: t.id, action }, more || {}));
       try {
         switch (c.cmd) {
-          case 'open': await tvbOpen(t, String(c.path || ''), c.pos != null ? +c.pos : -1); break;
+          case 'open': await tvbOpen(t, String(c.path || ''), c.pos != null ? +c.pos : -1, undefined, c.queue); break;
+          case 'next': case 'previous': // songs: the bridge's list
+            if (cur && cur.queue) await call(c.cmd === 'next' ? 'next' : 'prev');
+            else if (cur && c.cmd === 'next' && cur.next) await tvbOpen(t, cur.next.path, 0);
+            break;
+          case 'nextEp': if (cur && cur.next) await tvbOpen(t, cur.next.path, 0); else if (cur && cur.queue) await call('next'); break;
           case 'toggle': await call((await call('state')).state === 'PLAYING' ? 'pause' : 'resume'); break;
           case 'play': await call('resume'); break;
           case 'pause': await call('pause'); break;
