@@ -195,6 +195,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     TmdbImages.api = widget.api; // posters come from this server's copy (img_cache.dart)
+    PicCache.setLimits(widget.api.settings.picMax, widget.api.settings.picDays);
     _load();
     widget.api.me().then((m) {
       app.admin = m['admin'] == true;

@@ -128,6 +128,40 @@ class PicSource {
 class PicCache {
   static final _caches = <String, CacheManager>{};
 
+  /// Limits per server, from Settings ([setLimits]).
+  static int maxPictures = 6000, keepDays = 365;
+
+  /// New limits: the caches are made again with them (what's kept stays; the extra goes).
+  static void setLimits(int max, int days) {
+    if (max == maxPictures && days == keepDays) return;
+    maxPictures = max;
+    keepDays = days;
+    for (final c in _caches.values) {
+      c.dispose();
+    }
+    _caches.clear();
+  }
+
+  static String _keyOf(String origin) => 'delos-pics-${_hash(origin)}';
+
+  /// How many pictures are kept and their size, for every server (Settings).
+  static Future<(int, int)> usage() async {
+    var n = 0, bytes = 0;
+    try {
+      final tmp = await getTemporaryDirectory();
+      await for (final d in tmp.list()) {
+        if (d is! Directory || !d.path.split(Platform.pathSeparator).last.startsWith('delos-pics-')) continue;
+        await for (final f in d.list(recursive: true)) {
+          if (f is File) {
+            n++;
+            bytes += await f.length();
+          }
+        }
+      }
+    } catch (_) {}
+    return (n, bytes);
+  }
+
   static String _hash(String s) {
     var h = 0x811c9dc5;
     for (final c in s.codeUnits) {
@@ -138,10 +172,10 @@ class PicCache {
 
   /// The cache for one server ("https://host:port"), or 'web' for pictures from elsewhere.
   static CacheManager forOrigin(String origin) => _caches[origin] ??= () {
-        final key = 'delos-pics-${_hash(origin)}';
+        final key = _keyOf(origin);
         return CacheManager(Config(key,
-            stalePeriod: const Duration(days: 365), // unused for a year: dropped
-            maxNrOfCacheObjects: 6000,
+            stalePeriod: Duration(days: keepDays), // not shown for that long: dropped
+            maxNrOfCacheObjects: maxPictures,
             repo: JsonCacheInfoRepository(databaseName: key))); // no database plugin needed (desktop too)
       }();
 

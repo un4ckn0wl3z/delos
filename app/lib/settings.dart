@@ -249,6 +249,14 @@ class Settings {
   String get dlnaUuid => _p.getString('dlnaUuid') ?? '';
   set dlnaUuid(String v) => _p.setString('dlnaUuid', v);
 
+  /// Pictures kept on this device (img_cache.dart), per server: at most this many…
+  int get picMax => _p.getInt('picMax') ?? 6000;
+  set picMax(int v) => _p.setInt('picMax', v);
+
+  /// …and one not shown for this many days is dropped.
+  int get picDays => _p.getInt('picDays') ?? 365;
+  set picDays(int v) => _p.setInt('picDays', v);
+
   /// Download to this device only on Wi-Fi.
   bool get wifiOnly => _p.getBool('wifiOnly') ?? true;
   set wifiOnly(bool v) => _p.setBool('wifiOnly', v);

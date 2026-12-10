@@ -29,6 +29,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   Settings get s => widget.api.settings;
+  late Future<(int, int)> _picUsage = PicCache.usage();
   late final _audio = TextEditingController(text: s.audioLang);
   late final _sub = TextEditingController(text: s.subLang);
   String _server = '…';
@@ -328,19 +329,55 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
             ),
           ],
-          const _Section('About'),
-          ListTile(title: const Text('App version'), subtitle: Text(appVersion)),
+          const _Section('Pictures'),
+          FutureBuilder<(int, int)>(
+            future: _picUsage,
+            builder: (context, u) => ListTile(
+              leading: const Icon(Icons.image_outlined),
+              title: const Text('Kept on this device'),
+              subtitle: Text('Posters, covers and photos, per server, so they show at once — even after a restart. '
+                  '${u.data == null ? '' : 'Now: ${u.data!.$1} pictures, ${(u.data!.$2 / 1048576).toStringAsFixed(1)} MB.'}'),
+            ),
+          ),
           ListTile(
-            leading: const Icon(Icons.image_outlined),
+            title: const Text('At most, per server'),
+            trailing: DropdownButton<int>(
+              value: const [1000, 3000, 6000, 10000, 20000].contains(s.picMax) ? s.picMax : 6000,
+              onChanged: (v) => setState(() {
+                s.picMax = v!;
+                PicCache.setLimits(s.picMax, s.picDays);
+              }),
+              items: const [1000, 3000, 6000, 10000, 20000]
+                  .map((n) => DropdownMenuItem(value: n, child: Text('$n pictures')))
+                  .toList(),
+            ),
+          ),
+          ListTile(
+            title: const Text('Drop one not shown for'),
+            trailing: DropdownButton<int>(
+              value: const [30, 90, 180, 365, 730].contains(s.picDays) ? s.picDays : 365,
+              onChanged: (v) => setState(() {
+                s.picDays = v!;
+                PicCache.setLimits(s.picMax, s.picDays);
+              }),
+              items: const [30, 90, 180, 365, 730]
+                  .map((d) => DropdownMenuItem(value: d, child: Text(d < 365 ? '$d days' : d == 365 ? '1 year' : '2 years')))
+                  .toList(),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.delete_outline),
             title: const Text('Clear kept pictures'),
-            subtitle: const Text('Posters and album covers are kept on this device (per server) so they show at once; '
-                'clear them to fetch them again'),
+            subtitle: const Text('They are fetched again from the server as they show'),
             onTap: () async {
               await PicCache.clear();
               PaintingBinding.instance.imageCache.clear();
+              setState(() => _picUsage = PicCache.usage());
               if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Pictures cleared')));
             },
           ),
+          const _Section('About'),
+          ListTile(title: const Text('App version'), subtitle: Text(appVersion)),
           ListTile(
             leading: const Icon(Icons.system_update),
             title: const Text('Check for app updates'),
