@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -78,14 +79,24 @@ class NetImage extends StatelessWidget {
           textAlign: TextAlign.center, maxLines: 4, overflow: TextOverflow.ellipsis,
           style: const TextStyle(color: Color(0xFF8B95A5), fontSize: 12)),
     );
-    if (url.isEmpty) return ph;
-    if (!url.startsWith('http') && TmdbImages.keyOf(url) == null) {
-      // artwork cached on this device (offline library)
+    final src = PicCache.of(url, headers: headers);
+    if (src == null) {
+      if (url.isEmpty) return ph;
+      // artwork on this device (offline library)
       return Image.file(File(url), fit: fit, errorBuilder: (_, __, ___) => ph);
     }
-    // TMDB pictures from the server's copy (img_cache.dart), others as they are
-    return Image(image: netImageProvider(url, headers: headers), fit: fit, errorBuilder: (_, __, ___) => ph,
-        frameBuilder: (_, child, frame, sync) => frame == null && !sync ? ph : child);
+    // kept on this device per server (img_cache.dart): shown from the disk after the first time
+    return CachedNetworkImage(
+      imageUrl: src.url,
+      cacheKey: src.key,
+      httpHeaders: src.headers,
+      cacheManager: src.cache,
+      fit: fit,
+      fadeInDuration: const Duration(milliseconds: 120),
+      fadeOutDuration: Duration.zero,
+      placeholder: (_, __) => ph,
+      errorWidget: (_, __, ___) => ph,
+    );
   }
 }
 

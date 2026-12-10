@@ -23,6 +23,9 @@ dependencies:
   ffi: ^2.1.0
   window_manager: ^0.7.1
   tray_manager: ^0.9.1
+  # pictures kept on the device per server (img_cache.dart)
+  cached_network_image: ^3.4.1
+  flutter_cache_manager: ^3.4.1
 
 dev_dependencies:
   flutter_test:

@@ -2,7 +2,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/painting.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -111,15 +113,78 @@ class TmdbImages {
   }
 }
 
-/// The picture for a URL. A TMDB one comes from the server's copy (/api/img, like the web app),
-/// so it shows when TMDB is down; any other from the network as it is. Flutter keeps the
-/// pictures in memory while the app runs; the server keeps them for good.
-ImageProvider netImageProvider(String url, {Map<String, String>? headers}) {
-  final k = TmdbImages.keyOf(url);
-  final a = TmdbImages.api;
-  if (k != null && a != null && a.settings.server.isNotEmpty) {
-    return NetworkImage(Uri.parse(a.settings.server).resolve('api/img/$k').toString(), headers: a.authHeaders);
+/// Where a picture comes from and where it's kept: one disk cache per server (the app can be
+/// signed in to several), keyed without tokens so a new session finds the old copies.
+class PicSource {
+  const PicSource(this.url, this.key, this.headers, this.cache);
+  final String url, key;
+  final Map<String, String>? headers;
+  final CacheManager cache;
+}
+
+/// Pictures (posters, backdrops, cast, album covers, episode pictures…) kept on this device —
+/// fetched once, then shown from the disk even after the app restarts; a server's copy that
+/// changes (album covers) is checked again when its server says it may have.
+class PicCache {
+  static final _caches = <String, CacheManager>{};
+
+  static String _hash(String s) {
+    var h = 0x811c9dc5;
+    for (final c in s.codeUnits) {
+      h = ((h ^ c) * 0x01000193) & 0xffffffff;
+    }
+    return h.toRadixString(36);
   }
-  if (k != null && k.startsWith('ext/')) return NetworkImage(url, headers: headers); // relative: nothing better
-  return NetworkImage(k != null ? '${TmdbImages.tmdb}$k' : url, headers: headers);
+
+  /// The cache for one server ("https://host:port"), or 'web' for pictures from elsewhere.
+  static CacheManager forOrigin(String origin) => _caches[origin] ??= () {
+        final key = 'delos-pics-${_hash(origin)}';
+        return CacheManager(Config(key,
+            stalePeriod: const Duration(days: 365), // unused for a year: dropped
+            maxNrOfCacheObjects: 6000,
+            repo: JsonCacheInfoRepository(databaseName: key))); // no database plugin needed (desktop too)
+      }();
+
+  static String originOf(Uri u) => '${u.scheme}://${u.host}${u.hasPort ? ':${u.port}' : ''}';
+
+  /// Forget every kept picture (Settings).
+  static Future<void> clear() async {
+    final a = TmdbImages.api;
+    if (a != null && a.settings.server.isNotEmpty) await forOrigin(originOf(Uri.parse(a.settings.server))).emptyCache();
+    for (final c in _caches.values) {
+      await c.emptyCache();
+    }
+  }
+
+  /// [url] as shown on screen → where to fetch it, its cache key and its cache. null: a file
+  /// on this device (offline library) or nothing at all.
+  static PicSource? of(String url, {Map<String, String>? headers}) {
+    if (url.isEmpty) return null;
+    final a = TmdbImages.api;
+    final server = a == null || a.settings.server.isEmpty ? null : Uri.parse(a.settings.server);
+    final k = TmdbImages.keyOf(url);
+    if (k != null) {
+      // TMDB pictures (and edits' pictures): from the server's copy, like the web app
+      if (server != null) {
+        return PicSource(server.resolve('api/img/$k').toString(), 'img/$k', a!.authHeaders, forOrigin(originOf(server)));
+      }
+      if (k.startsWith('ext/')) return null;
+      return PicSource('${TmdbImages.tmdb}$k', 'tmdb/$k', null, forOrigin('web'));
+    }
+    if (!url.startsWith('http')) return null;
+    final u = Uri.parse(url);
+    final origin = originOf(u);
+    final mine = server != null && origin == originOf(server);
+    // a key without the session (?token=): the same picture after signing in again
+    final q = Map.of(u.queryParameters)..remove('token');
+    final key = '${u.path}${q.isEmpty ? '' : '?${Uri(queryParameters: q).query}'}';
+    return PicSource(url, mine ? key : url, headers ?? (mine ? a!.authHeaders : null), forOrigin(mine ? origin : 'web'));
+  }
+}
+
+/// The picture for a URL, kept on this device (see [PicCache]).
+ImageProvider netImageProvider(String url, {Map<String, String>? headers}) {
+  final p = PicCache.of(url, headers: headers);
+  if (p == null) return FileImage(File(url));
+  return CachedNetworkImageProvider(p.url, cacheKey: p.key, headers: p.headers, cacheManager: p.cache);
 }

@@ -9,6 +9,7 @@ import '../dlna/direct_cast_screen.dart';
 import '../dlna/dlna_host.dart';
 import '../dlna/dlna_screen.dart';
 import '../enhance.dart';
+import '../img_cache.dart';
 import '../servers.dart';
 import '../settings.dart';
 import '../social.dart';
@@ -329,6 +330,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
           const _Section('About'),
           ListTile(title: const Text('App version'), subtitle: Text(appVersion)),
+          ListTile(
+            leading: const Icon(Icons.image_outlined),
+            title: const Text('Clear kept pictures'),
+            subtitle: const Text('Posters and album covers are kept on this device (per server) so they show at once; '
+                'clear them to fetch them again'),
+            onTap: () async {
+              await PicCache.clear();
+              PaintingBinding.instance.imageCache.clear();
+              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Pictures cleared')));
+            },
+          ),
           ListTile(
             leading: const Icon(Icons.system_update),
             title: const Text('Check for app updates'),

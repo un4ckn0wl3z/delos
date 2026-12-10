@@ -393,7 +393,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               color: const Color(0xFF1D2430),
               child: cover.isEmpty
                   ? const Icon(Icons.music_note, size: 20, color: Color(0xFF8B95A5))
-                  : Image.network(widget.app.api.coverUrl(cover), fit: BoxFit.cover, headers: widget.app.api.authHeaders, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                  : Image(image: netImageProvider(widget.app.api.coverUrl(cover), headers: widget.app.api.authHeaders), fit: BoxFit.cover, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
             ),
           ),
         ]),
