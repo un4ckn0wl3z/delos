@@ -120,7 +120,7 @@ jobs:
   # unhandled Dart exception / crash) before it can reach a release.
   launch:
     needs: apk
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # the test server needs ffmpeg from apt; the 26.04 image has no Ubuntu sources
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
