@@ -186,6 +186,33 @@ class OfflineStore extends ChangeNotifier {
   }
 
   File get _db => File('$dir/offline.json');
+
+  // ---- my playlists, kept for playing their saved songs with no server
+  /// [{id, name, server, tracks: [server paths]}], from every server signed in to.
+  List<Map> keptPlaylists = [];
+  File get _plFile => File('$dir/playlists.json');
+
+  /// While online: this account's playlists (all of them, with their songs) replace the ones
+  /// kept from this server.
+  Future<void> keepPlaylists(Api api) async {
+    final server = api.settings.server;
+    final out = <Map>[];
+    for (final p in await api.playlists()) {
+      final full = await api.playlist('${p['id']}');
+      out.add({'id': full['id'], 'name': full['name'], 'server': server, 'tracks': full['tracks'] ?? const []});
+    }
+    keptPlaylists = [...keptPlaylists.where((p) => p['server'] != server), ...out];
+    try {
+      await _plFile.writeAsString(jsonEncode(keptPlaylists));
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  /// A kept playlist's songs that are saved on this device, in its order.
+  List<OfflineItem> playlistSongs(Map p) => [
+        for (final t in (p['tracks'] as List? ?? const []))
+          if (byServer('${p['server']}', '$t') case final it? when it.ready) it
+      ];
   Directory get _posters => Directory('$dir/posters');
 
   Future<void> _load() async {
@@ -199,6 +226,9 @@ class OfflineStore extends ChangeNotifier {
         final f = LocalFolder.fromJson(x as Map);
         folders[f.id] = f;
       }
+    } catch (_) {}
+    try {
+      keptPlaylists = List<Map>.from(jsonDecode(await _plFile.readAsString()) as List);
     } catch (_) {}
   }
 

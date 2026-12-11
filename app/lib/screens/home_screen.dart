@@ -231,6 +231,8 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }).catchError((_) {});
     OfflineStore.instance.api = widget.api;
+    // my playlists, for playing their saved songs offline (offline_music.dart)
+    unawaited(OfflineStore.instance.keepPlaylists(widget.api).catchError((Object _) {}));
     MusicSession.attach(app.audio);
     if (AutoTest.config?['play'] == 'music') {
       Future.delayed(const Duration(seconds: 3), () async {
