@@ -79,7 +79,7 @@ func (s *Server) decorFor() map[string]any {
 		}
 	}
 	w := splashWhere(st.DecorWhere)
-	return map[string]any{"themes": on, "amount": decorAmount(st.DecorAmount), "web": w != "apps", "apps": w != "web"}
+	return map[string]any{"themes": on, "amount": decorAmount(st.DecorAmount), "web": w != "apps", "apps": w != "web", "always": st.DecorAlways}
 }
 
 func decorAmount(a string) string {
@@ -105,5 +105,5 @@ func (s *Server) decorAdmin() map[string]any {
 		}
 		list = append(list, map[string]any{"id": t.ID, "name": t.Name, "on": d.On, "from": d.From, "to": d.To, "usualFrom": t.From, "usualTo": t.To})
 	}
-	return map[string]any{"on": st.DecorOn, "amount": decorAmount(st.DecorAmount), "where": splashWhere(st.DecorWhere), "themes": list}
+	return map[string]any{"on": st.DecorOn, "amount": decorAmount(st.DecorAmount), "where": splashWhere(st.DecorWhere), "always": st.DecorAlways, "themes": list}
 }

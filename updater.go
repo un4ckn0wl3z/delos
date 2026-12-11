@@ -318,6 +318,7 @@ type ServerSettings struct {
 	Decor       []Decoration `json:"decor,omitempty"`
 	DecorAmount string       `json:"decorAmount,omitempty"` // light / normal / lots
 	DecorWhere  string       `json:"decorWhere,omitempty"`  // both (default) / web / apps
+	DecorAlways bool         `json:"decorAlways,omitempty"` // also on devices set to reduce motion
 	// Days of server log files kept in <data>/logs (logs.go); 0 = 14.
 	LogKeepDays int    `json:"logKeepDays,omitempty"`
 	MinClient   string `json:"minClient,omitempty"`
@@ -478,6 +479,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		Decor            *[]Decoration            `json:"decor"`
 		DecorAmount      *string                  `json:"decorAmount"`
 		DecorWhere       *string                  `json:"decorWhere"`
+		DecorAlways      *bool                    `json:"decorAlways"`
 		MinClient        *string                  `json:"minClient"`
 		DiscordAppID     *string                  `json:"discordAppId"`
 		DiscordButtons   *[]string                `json:"discordButtons"`
@@ -644,6 +646,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.DecorOn != nil {
 		cur.DecorOn = *b.DecorOn
+	}
+	if b.DecorAlways != nil {
+		cur.DecorAlways = *b.DecorAlways
 	}
 	if b.DecorWhere != nil {
 		cur.DecorWhere = splashWhere(*b.DecorWhere)

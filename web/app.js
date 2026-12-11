@@ -6710,7 +6710,7 @@
       if (logo) logo.style.backgroundImage = '';
       document.body.classList.toggle('smkv-decor', !!id);
       document.body.classList.toggle('smkv-decor-horror', id === 'horror');
-      DECOR.id = id; DECOR.t = DECOR_THEMES[id] || null;
+      DECOR.id = id; DECOR.t = DECOR_THEMES[id] || null; DECOR.always = !!(d && d.always);
       if (!id) { decorStop(); return; }
       const amount = new URLSearchParams(location.search).get('decoramount') || (d && d.amount) || 'normal';
       DECOR.mul = { light: 0.5, normal: 1, lots: 1.8 }[amount] || 1;
@@ -6719,9 +6719,16 @@
         logo.style.backgroundImage = DECOR.t.logo;
         const b = document.createElement('button');
         b.id = 'smkv-decor-badge'; b.type = 'button'; b.textContent = DECOR.t.badge;
-        const tip = () => b.title = `${DECOR.t.hello} — click to ${lsGet('decorHide', false) ? 'show' : 'hide'} the decorations`;
+        // a computer set to reduce motion gets the logo only — unless the server says always, or
+        // the viewer clicks the badge to have them anyway
+        const still = () => !DECOR.always && !lsGet('decorForce', false) && matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const tip = () => b.title = `${DECOR.t.hello} — click to ${lsGet('decorHide', false) || still() ? 'show' : 'hide'} the decorations${still() ? ' (this computer is set to reduce motion)' : ''}`;
         tip();
-        b.onclick = () => { lsSet('decorHide', !lsGet('decorHide', false)); tip(); decorWake(); };
+        b.onclick = () => {
+          if (still() && !lsGet('decorHide', false)) lsSet('decorForce', true);
+          else lsSet('decorHide', !lsGet('decorHide', false));
+          tip(); decorWake();
+        };
         // the badge sits on the logo's corner (like a hat), taking no room from the header
         let wrap = logo.parentElement;
         if (!wrap.classList.contains('smkv-logo-wrap')) { wrap = document.createElement('span'); wrap.className = 'smkv-logo-wrap'; logo.before(wrap); wrap.appendChild(logo); }
@@ -6749,7 +6756,7 @@
     const decorCanRun = () => !!DECOR.t && !document.hidden && !lsGet('decorHide', false)
       && !$('#smkv-watch')?.classList.contains('show')
       && performance.now() - DECOR.idle < 180000
-      && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      && (DECOR.always || lsGet('decorForce', false) || !matchMedia('(prefers-reduced-motion: reduce)').matches);
 
     function decorWake() {
       if (!decorCanRun()) { decorStop(); return; }

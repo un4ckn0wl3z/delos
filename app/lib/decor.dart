@@ -14,6 +14,8 @@ import 'settings.dart';
 class Decor {
   static final theme = ValueNotifier<DecorTheme?>(null);
   static double amount = 1;
+  /// The server says: also on devices set to remove animations.
+  static bool always = false;
   static Settings? settings;
 
   /// From /api/me's "decor".
@@ -23,6 +25,7 @@ class Decor {
       theme.value = null;
       return;
     }
+    always = cfg['always'] == true;
     amount = switch ('${cfg['amount'] ?? ''}') { 'light' => .5, 'lots' => 1.8, _ => 1.0 };
     final now = DateTime.now();
     String p(int n) => n.toString().padLeft(2, '0');
@@ -144,7 +147,7 @@ class _DecorLayerState extends State<DecorLayer> with SingleTickerProviderStateM
   void _changed() {
     if (!mounted) return;
     final t = Decor.theme.value;
-    final run = t != null && !Decor.hidden && !MediaQuery.disableAnimationsOf(context);
+    final run = t != null && !Decor.hidden && (Decor.always || !MediaQuery.disableAnimationsOf(context));
     if (!run) {
       _sim = null;
       if (_ticker.isActive) _ticker.stop();

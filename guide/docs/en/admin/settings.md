@@ -73,7 +73,7 @@ Dresses up the **web app and the apps** on the days you choose: fireworks at New
 
 **How many** sets a few / normal / lots. **Preview** opens the web app with that decoration whatever the date; **Today** says which one viewers see today (by their own date).
 
-It's drawn on each viewer's device — nothing extra on the server. It never covers a playing film or episode (in the apps it's on the library screens only), stops in a hidden tab or a backgrounded app, after 3 idle minutes on the web and when the device is set to reduce motion / remove animations, and each viewer can hide it by tapping the badge next to the logo (in the apps: Settings → Seasonal decorations too). Open pages and apps pick up a change when they reload / reopen.
+It's drawn on each viewer's device — nothing extra on the server. It never covers a playing film or episode (in the apps it's on the library screens only), stops in a hidden tab or a backgrounded app, after 3 idle minutes on the web and when the device is set to reduce motion / remove animations (unless **Also when a device is set to reduce motion** is on — or, on the web, the viewer clicks the badge to have them anyway), and each viewer can hide it by tapping the badge next to the logo (in the apps: Settings → Seasonal decorations too). Open pages and apps pick up a change when they reload / reopen.
 
 ## Chat files
 
