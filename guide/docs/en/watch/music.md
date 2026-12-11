@@ -66,3 +66,7 @@ It's drawn in the browser from the song as it plays (nothing on the server), abo
 ## Public playlists {#public-playlists}
 
 On one of your playlists, **🔒 Private** / **🌐 Public** switches who sees it. Public ones show up for everyone else in **Listen now → Playlists from others** — with only the songs from libraries they can open — where they can play it, queue it or **＋ Save a copy**. Nobody else can change yours. An admin can turn public playlists off (**Settings → Features**).
+
+## Adding lyrics by hand {#lyrics-edit}
+
+When a song has no lyrics (or wrong ones), admins and editors can click **✎ Add lyrics** / **✎ Edit** under the lyrics on **Now playing**: paste LRC (`[01:02.30] a line`) for lyrics that follow the song, or plain text. To time them yourself, play the song and click **⏱ … — click: time this line** as each line starts. They're kept by the server (not in the music folders) and come before the .lrc file, the tags and LRCLIB, for everyone; **Remove mine** goes back to those.

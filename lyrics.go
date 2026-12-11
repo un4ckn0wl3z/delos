@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -54,6 +55,11 @@ func (s *Server) handleLyrics(w http.ResponseWriter, r *http.Request) {
 	abs, fi, err := s.resolveFor(r, rel)
 	if err != nil {
 		httpErr(w, 404, err.Error())
+		return
+	}
+	// written in by hand: before anything else
+	if l, ok := s.manualLyrics(rel); ok {
+		writeJSON(w, 200, l)
 		return
 	}
 	// the lookup source is part of the key: switching it looks again
@@ -244,4 +250,73 @@ func lrcPlain(t string) string {
 		out = append(out, strings.TrimSpace(ln))
 	}
 	return strings.Trim(strings.Join(out, "\n"), "\n")
+}
+
+// ---- lyrics written in by hand (admins / editors): <data>/lyrics/<sha1(path)>.json. They come
+// before the .lrc, the tags and LRCLIB, for everyone, and stay until removed (not in the media
+// folders: nothing on the seedbox changes).
+
+func (s *Server) manualLyricsFile(rel string) string {
+	sum := sha1.Sum([]byte(rel))
+	return filepath.Join(s.cfg.DataDir, "lyrics", hex.EncodeToString(sum[:12])+".json")
+}
+
+func (s *Server) manualLyrics(rel string) (Lyrics, bool) {
+	b, err := os.ReadFile(s.manualLyricsFile(rel))
+	if err != nil {
+		return Lyrics{}, false
+	}
+	var l Lyrics
+	if json.Unmarshal(b, &l) != nil || (l.Synced == "" && l.Plain == "") {
+		return Lyrics{}, false
+	}
+	l.Source, l.Checked = "manual", time.Now().Unix()
+	return l, true
+}
+
+// POST /api/lyrics/edit {"path", "text"} — LRC ("[01:02.30] line") or plain text; "" removes them
+// (back to the .lrc / tags / LRCLIB).
+func (s *Server) handleLyricsEdit(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Path string `json:"path"`
+		Text string `json:"text"`
+	}
+	if !decodeJSONMax(w, r, &b, 256<<10) {
+		return
+	}
+	lib, _, _ := strings.Cut(b.Path, "/")
+	l, ok := s.libs.Get(lib)
+	if !ok || !s.canEditLib(r, l) {
+		httpErr(w, 403, "only admins and editors can change lyrics")
+		return
+	}
+	if _, _, err := s.resolveFor(r, b.Path); err != nil {
+		httpErr(w, 404, err.Error())
+		return
+	}
+	f := s.manualLyricsFile(b.Path)
+	t := strings.TrimSpace(strings.ReplaceAll(strings.TrimPrefix(b.Text, "\ufeff"), "\r\n", "\n"))
+	if t == "" {
+		os.Remove(f)
+		log.Printf("lyrics: %s removed the hand-written lyrics of %s", userOf(r), b.Path)
+		writeJSON(w, 200, map[string]any{"ok": true})
+		return
+	}
+	out := Lyrics{Plain: t}
+	if lrcHasTimes(t) {
+		out = Lyrics{Synced: t, Plain: lrcPlain(t)}
+	}
+	os.MkdirAll(filepath.Dir(f), 0o700)
+	data, _ := json.Marshal(struct {
+		Lyrics
+		Path string `json:"path"`
+		By   string `json:"by"`
+	}{out, b.Path, userOf(r)})
+	if err := os.WriteFile(f+".tmp", data, 0o600); err != nil || os.Rename(f+".tmp", f) != nil {
+		httpErr(w, 500, "couldn't save the lyrics")
+		return
+	}
+	log.Printf("lyrics: %s wrote the lyrics of %s", userOf(r), b.Path)
+	out.Source, out.Checked = "manual", time.Now().Unix()
+	writeJSON(w, 200, out)
 }
