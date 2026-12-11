@@ -208,6 +208,30 @@ class OfflineStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Episodes saved before the intro / credits times were kept with them get them now (once a
+  /// run of the app, while online) — so Skip intro works offline for those too.
+  final _introAsked = <String>{};
+  Future<void> keepIntros(Api api) async {
+    final server = api.settings.server;
+    final want = items.values
+        .where((i) => i.isServer && i.server == server && i.kind == 'episode' && i.introEnd == 0 && i.creditsStart == 0 && !_introAsked.contains(i.id))
+        .toList();
+    if (want.isEmpty) return;
+    _introAsked.addAll(want.map((i) => i.id));
+    final got = await api.intros([for (final i in want) i.serverPath]);
+    var any = false;
+    for (final i in want) {
+      final m = got[i.serverPath];
+      if (m is! Map) continue;
+      i
+        ..introStart = (m['introStart'] as num? ?? 0).toDouble()
+        ..introEnd = (m['introEnd'] as num? ?? 0).toDouble()
+        ..creditsStart = (m['creditsStart'] as num? ?? 0).toDouble();
+      any = true;
+    }
+    if (any) changed();
+  }
+
   /// A kept playlist's songs that are saved on this device, in its order.
   List<OfflineItem> playlistSongs(Map p) => [
         for (final t in (p['tracks'] as List? ?? const []))

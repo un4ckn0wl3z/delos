@@ -403,6 +403,31 @@ func (s *Server) introRead(ctx context.Context, it Item) (*introEp, error) {
 // ---------------------------------------------------------------- API
 
 func (s *Server) introRoutes(mux *http.ServeMux) {
+	// POST /api/intros {"paths": [...]} → {"intros": {path: {introStart, introEnd, creditsStart}}}:
+	// for episodes the apps saved before they kept these times (offline Skip intro). Only paths
+	// in libraries this user may open; ones with nothing known are left out.
+	mux.HandleFunc("POST /api/intros", s.auth(func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Paths []string `json:"paths"`
+		}
+		if !decodeJSONMax(w, r, &b, 512<<10) {
+			return
+		}
+		if len(b.Paths) > 2000 {
+			b.Paths = b.Paths[:2000]
+		}
+		out := map[string]any{}
+		for _, p := range b.Paths {
+			lib, _, _ := strings.Cut(p, "/")
+			if lib == "" || !s.canAccess(r, lib) {
+				continue
+			}
+			if m, ok := s.intros.Get(p); ok && (m.IntroEnd > 0 || m.CreditsStart > 0) {
+				out[p] = map[string]float64{"introStart": m.IntroStart, "introEnd": m.IntroEnd, "creditsStart": m.CreditsStart}
+			}
+		}
+		writeJSON(w, 200, map[string]any{"intros": out})
+	}))
 	mux.HandleFunc("POST /api/admin/intro/detect", s.adminOnly(s.handleIntroDetect))
 	mux.HandleFunc("GET /api/admin/intro/status", s.adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		s.introRun.mu.Lock()

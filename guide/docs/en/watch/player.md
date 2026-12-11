@@ -127,4 +127,4 @@ See also the [FAQ](../reference/faq.md).
 
 ## Offline {#offline}
 
-Films and episodes saved on the device play in the same player, with the same subtitles, audio, boost, Enhance and Stats (**i**). An episode whose next one is saved too gets **⏭ Next** (or **N**), the **Next:** button at the end credits and **Up next** when it ends; **Skip intro** works offline for episodes saved from this version on (the intro and credits times are saved with them). Saved songs keep their lyrics too — songs saved earlier get them the first time they play while the server is reachable.
+Films and episodes saved on the device play in the same player, with the same subtitles, audio, boost, Enhance and Stats (**i**). An episode whose next one is saved too gets **⏭ Next** (or **N**), the **Next:** button at the end credits and **Up next** when it ends; **Skip intro** works offline too: the intro and credits times are saved with each episode (ones saved earlier get them the next time the app is online). Saved songs keep their lyrics too — songs saved earlier get them the first time they play while the server is reachable.

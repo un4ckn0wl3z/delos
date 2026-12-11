@@ -362,6 +362,8 @@ class Api {
   /// A playlist: mine, or someone's public one ({owner, plays}; [play] counts a play of it).
   Future<Map> playlist(String id, {bool play = false}) async =>
       await _req('GET', 'playlists/${Uri.encodeComponent(id)}', q: {if (play) 'play': '1'}) as Map;
+  /// Intro / credits times the server knows for these episodes: {path: {introStart, introEnd, creditsStart}}.
+  Future<Map> intros(List<String> paths) async => ((await _req('POST', 'intros', body: {'paths': paths}) as Map)['intros'] as Map?) ?? const {};
   /// Other people's public playlists, as I see them (Listen now → Playlists from others).
   Future<List<Map>> publicPlaylists() async => List<Map>.from((await _req('GET', 'playlists-public') as Map)['playlists'] as List? ?? const []);
   Future<Map> createPlaylist(String name, List<String> tracks) async =>
