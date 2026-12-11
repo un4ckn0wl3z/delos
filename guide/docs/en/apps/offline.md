@@ -20,6 +20,10 @@ On iPhone / iPad, the folder is the app's own *Files → On My iPhone → Delos 
 
 The offline player reads PGS, VobSub and ASS subtitles straight out of the MKV — no server needed.
 
+## Finding a saved video {#find}
+
+**Videos from server** and **My folders** have a search box, **All · Movies · Series · Continue watching**, and an order: name, year, recently saved, or size (biggest first — handy for making room).
+
 ## Saved music {#music}
 
 **Offline → Music** has a search box and **Albums**, **Artists**, **Songs** (sorted by artist, album artist, title or recently saved) and **Playlists** — your playlists, kept whenever the app is online, with the songs of them saved on this device, in their order. All of it plays with no server.

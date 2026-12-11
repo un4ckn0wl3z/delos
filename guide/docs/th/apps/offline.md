@@ -20,6 +20,10 @@
 
 ตัวเล่นแบบ offline อ่าน subtitle PGS, VobSub และ ASS จากไฟล์ MKV โดยตรง — ไม่ต้องใช้ server
 
+## หาวิดีโอที่ save ไว้ {#find}
+
+**Videos from server** และ **My folders** มีช่องค้นหา, ชิป **All · Movies · Series · Continue watching** และเลือกเรียงลำดับได้ตาม ชื่อ, ปี, ที่ save ล่าสุด หรือขนาดไฟล์ (ใหญ่สุดก่อน ช่วยเวลาจะหาอะไรลบให้ที่ว่างพอ)
+
 ## เพลงที่ save ไว้ {#music}
 
 **Offline → Music** มีช่องค้นหาและแบ่งเป็น **Albums**, **Artists**, **Songs** (เรียงตามศิลปิน, album artist, ชื่อเพลง หรือที่ save ล่าสุด) และ **Playlists** (playlist ของเรา แอปเก็บไว้ทุกครั้งที่ออนไลน์ แสดงเฉพาะเพลงที่ save ไว้ในเครื่อง เรียงตามลำดับใน playlist) ทั้งหมดเล่นได้โดยไม่ต้องต่อ server

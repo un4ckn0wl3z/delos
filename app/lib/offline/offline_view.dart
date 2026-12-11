@@ -39,6 +39,8 @@ class _OfflineViewState extends State<OfflineView> {
   void dispose() {
     _selDl.dispose();
     _selFo.dispose();
+    _qDl.dispose();
+    _qFo.dispose();
     super.dispose();
   }
 
@@ -66,8 +68,10 @@ class _OfflineViewState extends State<OfflineView> {
   Widget _downloaded(BuildContext context) {
     final all = store.downloads.where((i) => !i.isMusic).toList();
     final active = all.where((i) => i.status != 'done').toList();
-    final done = all.where((i) => i.status == 'done').toList();
-    if (_selDl.on && done.isEmpty) _selDl.on = false;
+    final saved = all.where((i) => i.status == 'done').toList();
+    if (_kindDl != 'all' && !saved.any((i) => _filter([i], '', _kindDl).isNotEmpty)) _kindDl = 'all';
+    final done = _filter(saved, _qDl.text, _kindDl);
+    if (_selDl.on && saved.isEmpty) _selDl.on = false;
     return Column(children: [
       if (_selDl.on) SelectBar(sel: _selDl, items: done, files: false),
       Expanded(
@@ -82,7 +86,7 @@ class _OfflineViewState extends State<OfflineView> {
                         ? (widget.api == null
                             ? 'Movies you save from a Delos server appear here. Sign in to a server to download.'
                             : 'Long-press a movie or episode → "Download to this device" to watch it without internet.')
-                        : '${done.length} saved · ${fmtSize(store.downloadedBytes)} on this device${active.isNotEmpty ? ' · ${active.length} in progress' : ''}',
+                        : '${saved.length} saved · ${fmtSize(store.downloadedBytes)} on this device${active.isNotEmpty ? ' · ${active.length} in progress' : ''}',
                     style: const TextStyle(color: Color(0xFF8B95A5)),
                   ),
                 ),
@@ -90,7 +94,10 @@ class _OfflineViewState extends State<OfflineView> {
               ]),
             ),
           if (!_selDl.on) for (final it in active) _progressTile(it),
+          if (saved.length > 1) _filterBar(_qDl, _kindDl, (k) => _kindDl = k, saved),
           if (done.isNotEmpty) _grid(context, done, _selDl),
+          if (done.isEmpty && saved.isNotEmpty)
+            const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('Nothing matches', style: TextStyle(color: Color(0xFF8B95A5))))),
         ]),
       ),
     ]);
@@ -126,8 +133,10 @@ class _OfflineViewState extends State<OfflineView> {
   Widget _folders(BuildContext context) {
     final folders = store.folders.values.toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     if (folderFilter.isNotEmpty && !store.folders.containsKey(folderFilter)) folderFilter = '';
-    final items = store.folderItems(folderFilter.isEmpty ? null : folderFilter);
-    if (_selFo.on && items.isEmpty) _selFo.on = false;
+    final inFolder = store.folderItems(folderFilter.isEmpty ? null : folderFilter);
+    if (_kindFo != 'all' && !inFolder.any((i) => _filter([i], '', _kindFo).isNotEmpty)) _kindFo = 'all';
+    final items = _filter(inFolder, _qFo.text, _kindFo);
+    if (_selFo.on && inFolder.isEmpty) _selFo.on = false;
     return Column(children: [
       if (_selFo.on) SelectBar(sel: _selFo, items: items, files: true),
       Expanded(child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
@@ -136,11 +145,11 @@ class _OfflineViewState extends State<OfflineView> {
         child: Row(children: [
           Expanded(
             child: Text(
-              folders.isEmpty ? 'Add a folder of your own videos on this device.' : '${items.length} videos in ${folders.length} folder${folders.length > 1 ? 's' : ''}',
+              folders.isEmpty ? 'Add a folder of your own videos on this device.' : '${inFolder.length} videos in ${folders.length} folder${folders.length > 1 ? 's' : ''}',
               style: const TextStyle(color: Color(0xFF8B95A5)),
             ),
           ),
-          if (items.isNotEmpty) TextButton.icon(onPressed: _selFo.start, icon: const Icon(Icons.checklist), label: const Text('Select')),
+          if (inFolder.isNotEmpty) TextButton.icon(onPressed: _selFo.start, icon: const Icon(Icons.checklist), label: const Text('Select')),
           FilledButton.tonalIcon(onPressed: () => _addFolder(context), icon: const Icon(Icons.create_new_folder_outlined), label: const Text('Add folder')),
         ]),
       ),
@@ -162,7 +171,10 @@ class _OfflineViewState extends State<OfflineView> {
             for (final f in folders) ChoiceChip(label: Text(f.name), selected: folderFilter == f.id, onSelected: (_) => setState(() => folderFilter = f.id)),
           ]),
         ),
+      if (inFolder.length > 1) _filterBar(_qFo, _kindFo, (k) => _kindFo = k, inFolder),
       if (items.isNotEmpty) _grid(context, items, _selFo),
+      if (items.isEmpty && inFolder.isNotEmpty)
+        const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('Nothing matches', style: TextStyle(color: Color(0xFF8B95A5))))),
     ])),
     ]);
   }
@@ -235,8 +247,8 @@ class _OfflineViewState extends State<OfflineView> {
 
   // ---------------------------------------------------------------- grid
   Widget _grid(BuildContext context, List<OfflineItem> items, OfflineSelection sel) {
-    // episodes of a show become one card
-    final cards = <Widget>[];
+    // episodes of a show become one card; cards in the chosen order
+    final cards = <(String, int, int, int, Widget)>[]; // name, year, added, size, card
     final shows = <String, List<OfflineItem>>{};
     final singles = <OfflineItem>[];
     for (final it in items) {
@@ -249,7 +261,12 @@ class _OfflineViewState extends State<OfflineView> {
     for (final eps in shows.values) {
       eps.sort((a, b) => a.season != b.season ? a.season.compareTo(b.season) : a.episode.compareTo(b.episode));
       final first = eps.first;
-      cards.add(selectable(
+      cards.add((
+        first.show.toLowerCase(),
+        first.year,
+        eps.fold<int>(0, (m, e) => e.added > m ? e.added : m),
+        eps.fold<int>(0, (s, e) => s + e.size),
+        selectable(
         selecting: sel.on,
         selected: sel.has(eps),
         child: PosterCard(
@@ -261,11 +278,10 @@ class _OfflineViewState extends State<OfflineView> {
               ? () => sel.toggle(eps)
               : () => Navigator.push(context, MaterialPageRoute(builder: (_) => _ShowScreen(eps: eps, api: widget.api, settings: widget.settings))),
         ),
-      ));
+      )));
     }
-    singles.sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
     for (final it in singles) {
-      cards.add(selectable(
+      cards.add((it.label.toLowerCase(), it.year, it.added, it.size, selectable(
         selecting: sel.on,
         selected: sel.has([it]),
         child: PosterCard(
@@ -277,9 +293,79 @@ class _OfflineViewState extends State<OfflineView> {
           onTap: sel.on ? () => sel.toggle([it]) : () => playLocal(context, it, api: widget.api, settings: widget.settings),
           onLongPress: sel.on ? null : () => localItemMenu(context, it, api: widget.api, settings: widget.settings),
         ),
-      ));
+      )));
     }
-    return CardGrid(shrink: true, children: cards);
+    cards.sort((a, b) => switch (_sort) {
+          'year' => b.$2 != a.$2 ? b.$2.compareTo(a.$2) : a.$1.compareTo(b.$1),
+          'added' => b.$3.compareTo(a.$3),
+          'size' => b.$4.compareTo(a.$4),
+          _ => a.$1.compareTo(b.$1),
+        });
+    return CardGrid(shrink: true, children: [for (final c in cards) c.$5]);
+  }
+
+  // ---------------------------------------------------------------- search, kinds, order
+  static String _sort = 'name';
+  static const _sorts = {'name': 'Name', 'year': 'Year', 'added': 'Recently saved', 'size': 'Size'};
+  final _qDl = TextEditingController(), _qFo = TextEditingController();
+  String _kindDl = 'all', _kindFo = 'all';
+
+  /// What a search, a kind (movies / series / continue watching) leaves.
+  List<OfflineItem> _filter(List<OfflineItem> items, String q, String kind) {
+    final words = q.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    return items.where((i) {
+      if (kind == 'movies' && i.kind == 'episode') return false;
+      if (kind == 'series' && i.kind != 'episode') return false;
+      if (kind == 'continue' && !(i.pos > 0 && i.fraction < .95)) return false;
+      if (words.isEmpty) return true;
+      final hay = '${i.label} ${i.show} ${i.title} ${i.episodeTitle} ${i.year > 0 ? i.year : ''} ${i.genres.join(' ')}'.toLowerCase();
+      return words.every(hay.contains);
+    }).toList();
+  }
+
+  Widget _filterBar(TextEditingController q, String kind, void Function(String) onKind, List<OfflineItem> all) {
+    final hasEps = all.any((i) => i.kind == 'episode'), hasOther = all.any((i) => i.kind != 'episode');
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+        child: TextField(
+          controller: q,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: 'Search saved videos',
+            prefixIcon: const Icon(Icons.search, size: 20),
+            suffixIcon: q.text.isEmpty ? null : IconButton(icon: const Icon(Icons.clear, size: 18), onPressed: () => setState(q.clear)),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        ),
+      ),
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+        child: Row(children: [
+          for (final (k, label) in [
+            ('all', 'All'),
+            if (hasEps && hasOther) ('movies', 'Movies'),
+            if (hasEps && hasOther) ('series', 'Series'),
+            if (all.any((i) => i.pos > 0 && i.fraction < .95)) ('continue', 'Continue watching'),
+          ])
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: ChoiceChip(label: Text(label), selected: kind == k, onSelected: (_) => setState(() => onKind(k))),
+            ),
+          const SizedBox(width: 4),
+          const Icon(Icons.sort, size: 18, color: Color(0xFF8B95A5)),
+          const SizedBox(width: 6),
+          DropdownButton<String>(
+            value: _sort,
+            underline: const SizedBox(),
+            items: [for (final e in _sorts.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+            onChanged: (v) => setState(() => _sort = v ?? 'name'),
+          ),
+        ]),
+      ),
+    ]);
   }
 }
 
