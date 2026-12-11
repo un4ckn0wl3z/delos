@@ -50,12 +50,27 @@ class Lyrics {
 
 final _cache = <String, Lyrics>{};
 
+/// A song saved on this device: its kept lyrics, or the server's (kept now) when there are none
+/// yet and the server can be asked — source 'offline' when it couldn't.
+Future<Lyrics> _savedLyrics(OfflineItem it, bool refresh) async {
+  if (refresh || (it.lyricsSynced.isEmpty && it.lyricsPlain.isEmpty)) {
+    final api = OfflineStore.instance.api;
+    final asked = api != null && api.settings.server == it.server && await OfflineStore.instance.keepLyrics(api, it, refresh: refresh);
+    if (!asked && it.lyricsSynced.isEmpty && it.lyricsPlain.isEmpty) return Lyrics(const [], '', 'offline');
+  }
+  return Lyrics(it.lyricsSynced.isEmpty ? const [] : parseLrc(it.lyricsSynced), it.lyricsPlain, 'saved');
+}
+
 /// Lyrics for [t]: the server looks in the .lrc next to the song, its tags and LRCLIB.
-/// Songs from this device's own library only use a .lrc next to the file.
+/// Songs saved on this device use the lyrics kept with them (no server needed); songs of this
+/// device's own folders use a .lrc next to the file.
 Future<Lyrics> loadLyrics(AudioController audio, Item t, {bool refresh = false}) async {
   if (!refresh && _cache[t.path] != null) return _cache[t.path]!;
   Lyrics l = Lyrics(const [], '', '');
-  if (t.path.startsWith('file:')) {
+  final saved = t.path.startsWith('file:') ? null : OfflineStore.instance.downloaded(audio.api.settings.server, t.path);
+  if (saved != null) {
+    l = await _savedLyrics(saved, refresh);
+  } else if (t.path.startsWith('file:')) {
     final f = t.path.substring(5);
     final dot = f.lastIndexOf('.');
     final lrc = File('${dot > 0 ? f.substring(0, dot) : f}.lrc');
@@ -66,13 +81,7 @@ Future<Lyrics> loadLyrics(AudioController audio, Item t, {bool refresh = false})
     } else {
       // a song saved from a server: its lyrics were kept with it (or are fetched now, once)
       final it = OfflineStore.instance.byFile(f);
-      if (it != null && it.isServer) {
-        if (it.lyricsSynced.isEmpty && it.lyricsPlain.isEmpty) {
-          final api = OfflineStore.instance.api;
-          if (api != null && api.settings.server == it.server) await OfflineStore.instance.keepLyrics(api, it);
-        }
-        l = Lyrics(it.lyricsSynced.isEmpty ? const [] : parseLrc(it.lyricsSynced), it.lyricsPlain, 'saved');
-      }
+      if (it != null && it.isServer) l = await _savedLyrics(it, refresh);
     }
   } else {
     try {
@@ -80,10 +89,10 @@ Future<Lyrics> loadLyrics(AudioController audio, Item t, {bool refresh = false})
       final synced = (d['synced'] as String?) ?? '';
       l = Lyrics(synced.isEmpty ? const [] : parseLrc(synced), (d['plain'] as String?) ?? '', (d['source'] as String?) ?? '');
     } catch (_) {
-      // offline: no lyrics
+      l = Lyrics(const [], '', 'offline'); // couldn't ask: try again next time
     }
   }
-  _cache[t.path] = l;
+  if (l.source != 'offline') _cache[t.path] = l;
   return l;
 }
 
@@ -183,8 +192,17 @@ class _LyricsViewState extends State<LyricsView> {
     } else if (l.empty) {
       body = Center(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('No lyrics found for this song.', style: TextStyle(color: Colors.white54)),
-          if (t != null && !t.path.startsWith('file:')) TextButton(onPressed: () => _load(t, refresh: true), child: const Text('Search again')),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 32),
+            child: Text(
+                l.source == 'offline'
+                    ? 'No lyrics saved with this song yet.\nDelos looks for them the next time the server can be reached.'
+                    : 'No lyrics found for this song.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white54, height: 1.5)),
+          ),
+          if (t != null && (!t.path.startsWith('file:') || OfflineStore.instance.byFile(t.path.substring(5))?.isServer == true))
+            TextButton(onPressed: () => _load(t, refresh: true), child: Text(l.source == 'offline' ? 'Try again' : 'Search again')),
         ]),
       );
     } else if (l.synced.isNotEmpty) {

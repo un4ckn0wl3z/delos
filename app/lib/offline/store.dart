@@ -449,13 +449,17 @@ class OfflineStore extends ChangeNotifier {
 
   /// Keep a saved song's lyrics with it (the server's: .lrc, tags, LRCLIB), for playing it with
   /// no server. Songs saved before this get theirs the first time they play while online.
-  Future<void> keepLyrics(Api api, OfflineItem it) async {
+  /// Returns false when the server couldn't be asked (offline).
+  Future<bool> keepLyrics(Api api, OfflineItem it, {bool refresh = false}) async {
     try {
-      final d = await api.lyrics(it.serverPath);
+      final d = await api.lyrics(it.serverPath, refresh: refresh);
       it.lyricsSynced = '${d['synced'] ?? ''}';
       it.lyricsPlain = '${d['plain'] ?? ''}';
       if (it.lyricsSynced.isNotEmpty || it.lyricsPlain.isNotEmpty) changed();
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// The saved item for a file on this device.
