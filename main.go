@@ -84,6 +84,7 @@ type Server struct {
 	tmdbImgs    *tmdbImages
 	taglines    taglineCache // splash.go
 	looks       *PlayerLooks // playerlook.go
+	fileJob     fileJobs     // filemgr.go
 	seeds       *SeedBook
 	discord     *Discord
 	requests    *Requests
@@ -263,6 +264,7 @@ func main() {
 	s.logRoutes(mux)
 	mux.HandleFunc("GET /api/admin/splash/search", s.adminOnly(s.handleSplashSearch))
 	s.playerLookRoutes(mux)
+	s.fileRoutes(mux)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/me", s.auth(s.handleMe))
 	mux.HandleFunc("POST /api/me/password", s.auth(s.handleOwnPassword))

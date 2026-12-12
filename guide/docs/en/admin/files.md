@@ -1,0 +1,25 @@
+# Files
+
+**⚙ Admin → 📁 Files** shows what the libraries hold and how much room they take, and moves things between them — a torrent that went into the wrong library, a film into a folder of its own, songs that landed in a video library.
+
+## Storage {#storage}
+
+- **Disk** — how full each disk the libraries are on is.
+- **Libraries** — how many files each holds and their size; **Browse** opens one.
+- **Biggest files** — the 60 largest, with when anyone last watched or played them.
+- **Not watched or played for** 30 / 90 / 180 / 365 days — what nobody has opened in that long (and how much room it takes): the first things to clear when the disk fills up.
+
+Tick files in these lists to **➜ Move to…** or **🗑 Delete** them.
+
+## Browse {#browse}
+
+Pick a library, open folders (the path at the top goes back up). Folder sizes count the media in them; 🌱 marks what's seeding. Tick files or folders, then:
+
+- **➜ Move to…** — pick a library and a folder in it (or **＋ New folder here**), then **Move here**. It warns when songs go into a video library or the other way round (they wouldn't show there).
+- **✎ Rename** one file or folder (not while it's seeding — move it instead).
+- **＋ New folder**.
+- **🗑 Delete** — files, or folders with everything in them, from the disk. Torrents seeding them are removed. It can't be undone.
+
+## What moves with the files {#what-moves}
+
+Watch positions and "watched", plays, playlists, skip-intro times, corrections made to the files and hand-written lyrics all follow them to the new place. A torrent seeding the files goes on seeding from where they are now (rtorrent is told); if only part of a torrent is moved, that torrent stops seeding (its files stay). On the same disk a move is instant; to another disk the files are copied, then removed — the box at the top shows how far along it is.

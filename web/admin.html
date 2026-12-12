@@ -43,6 +43,8 @@
   .count{background:#252b35;color:var(--dim);border-radius:9px;padding:0 7px;font-size:12px;font-weight:normal}
   table{width:100%;border-collapse:collapse}
   th,td{text-align:left;padding:9px 16px;border-bottom:1px solid #1d222b;vertical-align:middle}
+  .fm-row{padding:7px 12px;cursor:pointer;border-bottom:1px solid #1d222b}.fm-row:hover{background:#1a2030}
+  #fm-crumbs a{color:var(--accent)}
   th{color:var(--dim);font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.4px}
   tr:last-child td{border-bottom:none}
   td.file{max-width:420px;word-break:break-word}
@@ -161,6 +163,7 @@
     <button data-t="downloads">⬇ Downloads</button>
     <button data-t="users">👥 Users &amp; roles</button>
     <button data-t="settings">⚙ Settings</button>
+    <button data-t="files">📁 Files</button>
     <button data-t="data">🗂 Data</button>
     <button data-t="logs">📜 Logs</button>
   </nav>
@@ -180,6 +183,23 @@
       <label class="dim" title="Log files older than this are deleted">Keep <select id="log-keep"><option value="3">3 days</option><option value="7">7 days</option><option value="14">14 days</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">365 days</option></select></label>
     </div>
     <pre id="log-box" style="margin:0 16px 16px;max-height:70vh;overflow:auto;background:#0b0d11;border:1px solid #232a35;border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-all"></pre>
+  </section>
+
+  <section data-tab="files" id="files-sec">
+    <h2>📁 Files<span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px">what the libraries hold, and moving things between them</span><span class="sp"></span>
+      <span class="chips" id="fm-view" style="margin:0"><button data-v="storage" class="on">Storage</button><button data-v="browse">Browse</button></span>
+      <button id="fm-reload" title="Reload">↻</button></h2>
+    <div id="fm-job" style="display:none;margin:10px 16px;padding:10px 12px;border:1px solid #2a3a55;background:#121a28;border-radius:8px;font-size:13px"></div>
+    <div id="fm-storage"></div>
+    <div id="fm-browse" hidden>
+      <div class="add" style="border-top:none;display:flex;flex-direction:row;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 16px;font-size:13px">
+        <select id="fm-lib"></select><div id="fm-crumbs" style="flex:1;min-width:200px"></div>
+        <span class="dim" id="fm-sel"></span>
+        <button id="fm-mkdir">＋ New folder</button><button id="fm-ren" disabled>✎ Rename</button><button id="fm-move" disabled>➜ Move to…</button><button id="fm-del" class="danger" disabled>🗑 Delete</button>
+      </div>
+      <table id="fm-table"></table>
+    </div>
+    <div class="dim" style="font-size:12px;margin:8px 16px 14px">Moving keeps what's tied to the files — watch positions, plays, playlists, skip-intro times, corrections, hand-written lyrics. A torrent seeding moved files goes on seeding from the new place; if only part of a torrent moves, it stops seeding (its files stay). Between disks, files are copied, then removed. 🌱 = seeding.</div>
   </section>
 
   <section data-tab="data" id="data-sec">
@@ -2989,8 +3009,154 @@
     });
   }
 
+  // ---------------------------------------------------------- files (filemgr.go)
+  const FM = { view: 'storage', lib: '', dir: '', sel: new Set(), entries: [], libs: [], ov: null, stale: 180, jobT: 0 };
+  const fmKey = (name) => FM.lib + '/' + (FM.dir ? FM.dir + '/' : '') + name;
+  const fmBar = (used, total) => `<span style="display:inline-block;width:160px;height:8px;background:#232a35;border-radius:4px;vertical-align:middle;overflow:hidden"><i style="display:block;height:100%;width:${total ? Math.min(100, used / total * 100) : 0}%;background:${total && used / total > 0.9 ? '#e5534b' : 'var(--accent)'}"></i></span>`;
+  async function fmLoad() {
+    $('#fm-storage').hidden = FM.view !== 'storage'; $('#fm-browse').hidden = FM.view !== 'browse';
+    document.querySelectorAll('#fm-view button').forEach((b) => b.classList.toggle('on', b.dataset.v === FM.view));
+    fmJob();
+    if (FM.view === 'storage') return fmStorage();
+    return fmBrowse();
+  }
+  $('#fm-view').onclick = (e) => { const b = e.target.closest('button'); if (b) { FM.view = b.dataset.v; fmLoad(); } };
+  $('#fm-reload').onclick = () => fmLoad();
+  async function fmStorage() {
+    const box = $('#fm-storage');
+    box.innerHTML = '<div class="empty">Adding things up…</div>';
+    let d; try { d = FM.ov = await api('admin/files/overview?stale=' + FM.stale); } catch (x) { box.innerHTML = `<div class="empty">${esc(x.message)}</div>`; return; }
+    FM.libs = d.libs;
+    const libName = (id) => (d.libs.find((l) => l.ID === id) || {}).Name || id;
+    const rows = (list) => list.map((f) => `<tr><td style="width:26px"><input type="checkbox" data-p="${esc(f.path)}"></td>
+      <td><div>${esc(f.title || f.name)}${f.seeding ? ' <span title="Seeding">🌱</span>' : ''}</div><div class="dim" style="font-size:12px">${esc(f.path)}</div></td>
+      <td class="dim">${esc(libName(f.lib))}</td><td style="white-space:nowrap">${size(f.size)}</td><td class="dim" style="white-space:nowrap">${f.last ? ago(f.last) : 'never'}</td></tr>`).join('');
+    const tbl = (id, list) => `<table id="${id}"><tr><th></th><th>File</th><th>Library</th><th>Size</th><th>Last watched / played</th></tr>${rows(list)}</table>
+      <div class="add" style="border-top:none;padding:8px 16px;gap:8px"><span class="dim" data-n></span><span class="sp" style="flex:1"></span><button data-act="move" disabled>➜ Move to…</button><button data-act="del" class="danger" disabled>🗑 Delete</button></div>`;
+    box.innerHTML = `
+      ${(d.disks || []).map((k) => `<div style="margin:10px 16px;font-size:13px">💽 Disk: ${fmBar(k.total - k.free, k.total)} <b>${size(k.total - k.free)}</b> used of ${size(k.total)} · <b>${size(k.free)}</b> free</div>`).join('')}
+      <h3 style="margin:14px 16px 6px">Libraries</h3>
+      <table><tr><th>Library</th><th>Type</th><th>Files</th><th>Size</th><th></th></tr>${d.libs.map((l) => `<tr><td>${esc(l.Name)}${l.owner ? ` <span class="dim">· ${esc(l.owner)}'s</span>` : ''}<div class="dim" style="font-size:12px">${esc(l.Path)}</div></td><td class="dim">${esc(l.Type)}</td><td>${l.files}</td><td style="white-space:nowrap">${size(l.size)}</td>
+        <td><button data-open="${esc(l.ID)}">Browse</button></td></tr>`).join('')}</table>
+      <h3 style="margin:18px 16px 6px">Biggest files</h3>${tbl('fm-big', d.largest)}
+      <h3 style="margin:18px 16px 6px">Not watched or played for <select id="fm-stale">${[30, 90, 180, 365].map((n) => `<option value="${n}"${n === d.staleDays ? ' selected' : ''}>${n} days</option>`).join('')}</select> <span class="dim" style="font-weight:normal;font-size:13px">— ${size(d.staleSize)} in all${d.stale.length >= 120 ? ' (the first 120 shown)' : ''}</span></h3>${tbl('fm-old', d.stale)}`;
+    box.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => { FM.view = 'browse'; FM.lib = b.dataset.open; FM.dir = ''; fmLoad(); });
+    box.querySelector('#fm-stale').onchange = (e) => { FM.stale = +e.target.value; fmStorage(); };
+    box.querySelectorAll('table[id^=fm-]').forEach((t) => {
+      const bar = t.nextElementSibling;
+      const picked = () => [...t.querySelectorAll('input[data-p]:checked')].map((c) => c.dataset.p);
+      t.onchange = () => {
+        const p = picked();
+        bar.querySelector('[data-n]').textContent = p.length ? `${p.length} selected` : '';
+        bar.querySelectorAll('button').forEach((b) => (b.disabled = !p.length));
+      };
+      bar.querySelector('[data-act=move]').onclick = () => fmMoveDialog(picked());
+      bar.querySelector('[data-act=del]').onclick = () => fmDelete(picked());
+    });
+  }
+  async function fmBrowse() {
+    if (!FM.libs.length) { try { FM.libs = (await api('admin/files/overview')).libs; } catch {} }
+    if (!FM.lib && FM.libs.length) FM.lib = FM.libs[0].ID;
+    $('#fm-lib').innerHTML = FM.libs.map((l) => `<option value="${esc(l.ID)}"${l.ID === FM.lib ? ' selected' : ''}>${esc(l.Name)} (${esc(l.Type)})</option>`).join('');
+    const parts = FM.dir ? FM.dir.split('/') : [];
+    $('#fm-crumbs').innerHTML = [`<a href="#" data-d="">/</a>`, ...parts.map((p, i) => `<a href="#" data-d="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</a>`)].join(' / ');
+    $('#fm-crumbs').querySelectorAll('a').forEach((a) => a.onclick = (e) => { e.preventDefault(); FM.dir = a.dataset.d; FM.sel.clear(); fmBrowse(); });
+    const t = $('#fm-table');
+    t.innerHTML = '<tr><td class="empty">Loading…</td></tr>';
+    let d; try { d = await api('admin/files/list?lib=' + encodeURIComponent(FM.lib) + '&dir=' + encodeURIComponent(FM.dir)); } catch (x) { t.innerHTML = `<tr><td class="empty">${esc(x.message)}</td></tr>`; return; }
+    FM.entries = d.entries;
+    t.innerHTML = `<tr><th style="width:26px"><input type="checkbox" id="fm-all"></th><th>Name</th><th>Size</th><th>Media</th><th>Last watched / played</th><th>Changed</th></tr>
+      ${FM.dir ? '<tr><td></td><td colspan="5"><a href="#" data-up>⬑ ..</a></td></tr>' : ''}
+      ${d.entries.map((e, i) => `<tr><td><input type="checkbox" data-i="${i}"${FM.sel.has(e.name) ? ' checked' : ''}></td>
+        <td>${e.dir ? `<a href="#" data-in="${i}">📁 ${esc(e.name)}</a>` : `📄 ${esc(e.name)}`}${e.seeding ? ' <span title="Seeding">🌱</span>' : ''}</td>
+        <td style="white-space:nowrap">${e.dir && !e.media ? '—' : size(e.size)}</td><td class="dim">${e.media || ''}</td>
+        <td class="dim" style="white-space:nowrap">${e.last ? ago(e.last) : ''}</td><td class="dim" style="white-space:nowrap">${new Date(e.mod * 1000).toLocaleDateString()}</td></tr>`).join('') || ''}
+      ${d.entries.length ? '' : '<tr><td></td><td colspan="5" class="empty">Empty folder</td></tr>'}`;
+    if (d.diskTotal) $('#fm-sel').title = `${size(d.diskFree)} free on this disk`;
+    t.querySelectorAll('[data-in]').forEach((a) => a.onclick = (e) => { e.preventDefault(); FM.dir = (FM.dir ? FM.dir + '/' : '') + d.entries[+a.dataset.in].name; FM.sel.clear(); fmBrowse(); });
+    const up = t.querySelector('[data-up]'); if (up) up.onclick = (e) => { e.preventDefault(); FM.dir = FM.dir.split('/').slice(0, -1).join('/'); FM.sel.clear(); fmBrowse(); };
+    t.querySelector('#fm-all').onchange = (e) => { FM.sel = new Set(e.target.checked ? d.entries.map((x) => x.name) : []); fmBrowse(); };
+    t.querySelectorAll('input[data-i]').forEach((c) => c.onchange = () => { const n = d.entries[+c.dataset.i].name; c.checked ? FM.sel.add(n) : FM.sel.delete(n); fmSelInfo(); });
+    fmSelInfo();
+  }
+  function fmSelInfo() {
+    const n = FM.sel.size, tot = FM.entries.filter((e) => FM.sel.has(e.name)).reduce((a, e) => a + e.size, 0);
+    $('#fm-sel').textContent = n ? `${n} selected · ${size(tot)}` : '';
+    $('#fm-ren').disabled = n !== 1; $('#fm-move').disabled = !n; $('#fm-del').disabled = !n;
+  }
+  $('#fm-lib').onchange = (e) => { FM.lib = e.target.value; FM.dir = ''; FM.sel.clear(); fmBrowse(); };
+  $('#fm-mkdir').onclick = () => modal(`<h3>New folder in ${esc(FM.dir || '/')}</h3><input id="nm" placeholder="Name"><div class="row"><button data-close>Cancel</button><button class="primary" id="ok">Create</button></div>`, (b, close) => {
+    b.querySelector('#ok').onclick = async () => { try { await api('admin/files/mkdir', { method: 'POST', body: { dir: FM.lib + '/' + FM.dir, name: b.querySelector('#nm').value } }); close(); fmBrowse(); } catch (x) { toast(x.message); } };
+  });
+  $('#fm-ren').onclick = () => {
+    const name = [...FM.sel][0];
+    modal(`<h3>Rename</h3><input id="nm" value="${esc(name)}"><div class="row"><button data-close>Cancel</button><button class="primary" id="ok">Rename</button></div>`, (b, close) => {
+      b.querySelector('#ok').onclick = async () => { try { await api('admin/files/rename', { method: 'POST', body: { path: fmKey(name), name: b.querySelector('#nm').value } }); close(); FM.sel.clear(); fmBrowse(); toast('Renamed'); } catch (x) { toast(x.message); } };
+    });
+  };
+  $('#fm-move').onclick = () => fmMoveDialog([...FM.sel].map(fmKey));
+  $('#fm-del').onclick = () => fmDelete([...FM.sel].map(fmKey));
+  function fmDelete(paths) {
+    if (!paths.length) return;
+    confirmBox(`Delete ${paths.length === 1 ? '“' + paths[0].split('/').pop() + '”' : paths.length + ' items'} from the disk? Folders go with everything in them; torrents seeding them are removed. This can't be undone.`, 'Delete', async () => {
+      await api('admin/files/delete', { method: 'POST', body: { paths } });
+      toast('Deleted'); FM.sel.clear(); fmLoad();
+    });
+  }
+  // pick where to: a library and a folder in it
+  function fmMoveDialog(paths) {
+    if (!paths.length) return;
+    let lib = FM.lib || (FM.libs[0] || {}).ID, dir = '';
+    const srcLibs = new Set(paths.map((p) => p.split('/')[0]));
+    const typeOf = (id) => (FM.libs.find((l) => l.ID === id) || {}).Type || '';
+    modal(`<h3>Move ${paths.length === 1 ? '“' + esc(paths[0].split('/').pop()) + '”' : paths.length + ' items'} to…</h3>
+      <div class="row" style="justify-content:flex-start;gap:8px"><select id="ml">${FM.libs.map((l) => `<option value="${esc(l.ID)}">${esc(l.Name)} (${esc(l.Type)})</option>`).join('')}</select><span id="mc" class="dim"></span></div>
+      <div id="md" style="max-height:300px;overflow:auto;border:1px solid #232a35;border-radius:8px;margin:8px 0"></div>
+      <div id="mw" class="dim" style="font-size:12px;color:#f0b44c"></div>
+      <div class="row"><button data-close>Cancel</button><button id="mnew">＋ New folder here</button><button class="primary" id="ok">Move here</button></div>`, (b, close) => {
+      const draw = async () => {
+        b.querySelector('#ml').value = lib;
+        b.querySelector('#mc').textContent = '/' + dir;
+        const types = new Set([...srcLibs].map(typeOf));
+        const music = (t) => t === 'music';
+        b.querySelector('#mw').textContent = [...types].some((t) => music(t) !== music(typeOf(lib)))
+          ? (music(typeOf(lib)) ? 'This is a music library: videos moved here won\'t show in it.' : 'This is a video library: songs moved here won\'t show in it.') : '';
+        const box = b.querySelector('#md');
+        box.innerHTML = '<div class="dim" style="padding:8px">…</div>';
+        let d; try { d = await api('admin/files/list?lib=' + encodeURIComponent(lib) + '&dir=' + encodeURIComponent(dir)); } catch (x) { box.innerHTML = `<div class="dim" style="padding:8px">${esc(x.message)}</div>`; return; }
+        const dirs = d.entries.filter((e) => e.dir && !paths.includes(lib + '/' + (dir ? dir + '/' : '') + e.name));
+        box.innerHTML = (dir ? '<div class="fm-row" data-up>⬑ ..</div>' : '') + (dirs.map((e) => `<div class="fm-row" data-n="${esc(e.name)}">📁 ${esc(e.name)}</div>`).join('') || '<div class="dim" style="padding:8px">No folders here — move into this one, or make a new one.</div>');
+        box.querySelectorAll('[data-n]').forEach((x) => x.onclick = () => { dir = (dir ? dir + '/' : '') + x.dataset.n; draw(); });
+        const up = box.querySelector('[data-up]'); if (up) up.onclick = () => { dir = dir.split('/').slice(0, -1).join('/'); draw(); };
+      };
+      b.querySelector('#ml').onchange = (e) => { lib = e.target.value; dir = ''; draw(); };
+      b.querySelector('#mnew').onclick = async () => {
+        const n = prompt('New folder name'); if (!n) return;
+        try { await api('admin/files/mkdir', { method: 'POST', body: { dir: lib + '/' + dir, name: n } }); dir = (dir ? dir + '/' : '') + n.trim(); draw(); } catch (x) { toast(x.message); }
+      };
+      b.querySelector('#ok').onclick = async () => {
+        try { await api('admin/files/move', { method: 'POST', body: { paths, to: lib + '/' + dir } }); close(); FM.sel.clear(); fmJob.was = true; fmJob(); } catch (x) { toast(x.message); }
+      };
+      draw();
+    });
+  }
+  async function fmJob() {
+    clearTimeout(FM.jobT);
+    let j = null; try { j = (await api('admin/files/job')).job; } catch {}
+    const box = $('#fm-job');
+    if (!j || (j.finished && Date.now() / 1000 - j.finished > 600)) { box.style.display = 'none'; return; }
+    box.style.display = '';
+    const running = !j.finished;
+    box.innerHTML = `<b>${running ? (j.phase === 'copying' ? '⏳ Copying to the other disk…' : '⏳ Moving…') : j.phase === 'failed' ? '✕ Nothing could be moved' : `✓ Moved ${j.moved}${j.failed ? `, ${j.failed} failed` : ''}`}</b>
+      ${j.current ? `<span class="dim"> — ${esc(j.current)}</span>` : ''}${j.total ? ` <span class="dim">${size(j.done)} / ${size(j.total)}</span> ${fmBar(j.done, j.total)}` : ''}
+      ${j.log.length ? `<pre style="margin:6px 0 0;font-size:12px;max-height:140px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre>` : ''}`;
+    if (running) FM.jobT = setTimeout(fmJob, 1000);
+    else if (fmJob.was) { fmJob.was = false; if (FM.view === 'browse') fmBrowse(); else fmStorage(); }
+    if (running) fmJob.was = true;
+  }
+
   // ---------------------------------------------------------- tabs
-  const TABS = ['overview', 'libraries', 'requests', 'downloads', 'users', 'settings', 'data', 'logs'];
+  const TABS = ['overview', 'libraries', 'requests', 'downloads', 'users', 'settings', 'files', 'data', 'logs'];
   function showTab(t) {
     if (!TABS.includes(t)) t = 'overview';
     document.querySelectorAll('#app [data-tab]').forEach((el) => el.classList.toggle('tab-off', el.dataset.tab !== t));
@@ -3000,6 +3166,7 @@
     if (t === 'requests') loadRequests();
     if (t === 'settings') loadTools();
     if (t === 'data') loadData();
+    if (t === 'files') fmLoad();
     logsOn(t === 'logs');
   }
   document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => showTab(b.dataset.t));

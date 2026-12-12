@@ -135,6 +135,7 @@ nav:
       - admin/snapshots.md
       - admin/skip-intro.md
       - admin/crash-reports.md
+      - admin/files.md
       - admin/data.md
       - admin/maintenance.md
   - Reference:
