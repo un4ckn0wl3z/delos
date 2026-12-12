@@ -76,6 +76,7 @@ class Item {
   double get introStart => _d(j['introStart']);
   double get introEnd => _d(j['introEnd']);
   double get creditsStart => _d(j['creditsStart']);
+  String get introSource => _s(j['introSource']); // 'manual' | found
   String get episodeOverview => _s(j['episodeOverview']);
   String get still => _s(j['still']);
   String get artist => _s(j['artist']);

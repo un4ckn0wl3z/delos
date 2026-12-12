@@ -5,7 +5,7 @@ Delos หาได้ว่า **intro** (เพลงเปิด) และ **
 ## สั่งหาให้ซีรีส์ {#find-them}
 
 1. เปิดหน้าซีรีส์ admin จะเห็นบรรทัด **⏭ Skip intro: …** ใต้ซีรีส์ (*not looked for yet* หรือบอกว่ามีกี่ตอนแล้ว)
-2. กด **Find intros & credits…** แล้วกด **Find intros & credits**
+2. กด **Find intros & credits…** แล้วกด **Find intros & credits** ในแอปมือถือ/desktop: กดปุ่ม **⏭** ด้านบนของหน้าซีรีส์ (เฉพาะ admin)
 3. ดูความคืบหน้า: *Reading 3 of 10 — S01E03…* ตามด้วย *Comparing…* แล้วจะมี log ว่าเจออะไร ตอนละบรรทัด
 4. ตารางด้านล่างแสดงทุกตอน พร้อม **Intro from**, **to** และ **Credits from** ลองเช็คดู: เล่นตอนนั้นแล้วดูว่าปุ่มขึ้นไหม
 

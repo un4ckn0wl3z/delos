@@ -362,6 +362,14 @@ class Api {
   /// A playlist: mine, or someone's public one ({owner, plays}; [play] counts a play of it).
   Future<Map> playlist(String id, {bool play = false}) async =>
       await _req('GET', 'playlists/${Uri.encodeComponent(id)}', q: {if (play) 'play': '1'}) as Map;
+  // ⏭ skip intro, for admins (intro.go): find a series' intros & credits, follow the job, fix by hand
+  Future<void> introDetect(String lib, String show, {String? path, bool redoManual = false}) async =>
+      await _req('POST', 'admin/intro/detect', body: {'lib': lib, 'show': show, 'redoManual': redoManual, if (path != null) 'path': path});
+  Future<Map?> introStatus() async => (await _req('GET', 'admin/intro/status') as Map)['job'] as Map?;
+  Future<void> introCancel() async => await _req('POST', 'admin/intro/cancel', body: const {});
+  Future<void> introSet(String path, double introStart, double introEnd, double creditsStart) async =>
+      await _req('POST', 'admin/intro', body: {'path': path, 'introStart': introStart, 'introEnd': introEnd, 'creditsStart': creditsStart});
+
   /// Intro / credits times the server knows for these episodes: {path: {introStart, introEnd, creditsStart}}.
   Future<Map> intros(List<String> paths) async => ((await _req('POST', 'intros', body: {'paths': paths}) as Map)['intros'] as Map?) ?? const {};
   /// Other people's public playlists, as I see them (Listen now → Playlists from others).

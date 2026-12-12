@@ -7,6 +7,7 @@ import '../trailers.dart';
 import '../util.dart' show fmtDay;
 import '../widgets.dart';
 import 'home_screen.dart';
+import 'intro_screen.dart';
 import 'profile.dart';
 import 'movies.dart' show CastRow;
 
@@ -214,6 +215,15 @@ class _ShowScreenState extends State<ShowScreen> {
           pinned: true,
           title: Text(title),
           actions: [
+            if (widget.app.admin)
+              IconButton(
+                tooltip: 'Skip intro: find intros & credits',
+                icon: const Icon(Icons.skip_next_outlined),
+                onPressed: () async {
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) => IntroScreen(app: widget.app, data: widget.data, show: widget.show, title: title)));
+                  _reload();
+                },
+              ),
             IconButton(
               icon: const Icon(Icons.more_vert),
               onPressed: () => showItemMenu(context, widget.app, widget.data, title: title, items: eps, play: next, showKey: widget.show, onChanged: _reload),

@@ -5,7 +5,7 @@ Delos can find where each episode's **intro** (the opening theme) and **end cred
 ## Find them for a series {#find-them}
 
 1. Open the series page. Admins see a line **⏭ Skip intro: …** under the series (*not looked for yet*, or how many episodes have them).
-2. Click **Find intros & credits…**, then **Find intros & credits**.
+2. Click **Find intros & credits…**, then **Find intros & credits**. In the phone and desktop apps: **⏭** at the top of the series (admins).
 3. Watch it go: *Reading 3 of 10 — S01E03…*, then *Comparing…*, then a log of what it found, one line per episode.
 4. The table below lists every episode with **Intro from**, **to** and **Credits from**. Check one: play the episode and watch for the button.
 
