@@ -858,6 +858,7 @@
     // ---- series (TV libraries, and S01E02 files found in movie / plain-folder libraries)
     const epNums = (e) => { const out = []; for (let n = e.episode; n <= Math.max(e.episode, e.episodeEnd || 0); n++) out.push(n); return out; };
     const epLabel = (e) => e.episode ? (e.episodeEnd > e.episode ? `E${e.episode}–${e.episodeEnd}` : 'E' + e.episode) : '';
+    const epName = (e) => e.episode ? (e.season ? 'S' + String(e.season).padStart(2, '0') : '') + epLabel(e).replace(/E(\d+)/g, (m, n) => 'E' + n.padStart(2, '0')) : (e.name || e.path.split('/').pop());
     // episodes not on the server: from TMDB's season list when matched, otherwise the gaps before the last one we have
     function missingEps(d, sh, eps, season) {
       if (!season) return [];
@@ -1449,12 +1450,13 @@
             <span style="flex:1"></span><button class="smkv-btn2" id="sd-prev" title="See what would be sent to the translator for the first ${music ? 'song' : 'file'} — nothing is sent"${first ? '' : ' disabled'}>👁 Preview</button><button class="smkv-btn2" id="sd-stop" hidden>Cancel</button><button class="smkv-primary" id="sd-go"${first ? '' : ' disabled'}>Translate</button></div>
           <div id="sd-pv"></div>
 
-          <div id="sd-st" style="margin-top:12px"></div>`;
+          <div id="sd-st" style="margin-top:12px"></div>
+          ${o.eps && o.eps.length ? `<details id="sd-eps" style="margin-top:12px"><summary style="cursor:pointer"><b>Episodes</b> <span class="smkv-dim2">— translate one at a time, with the options above</span></summary><div id="sd-epsbox"></div></details>` : ''}`;
         if (first) body.querySelector(`input[value=${first}]`).checked = true;
         if (music) body.querySelector('#sd-redo').parentElement.lastChild.textContent = ' translate again the ones done before';
         // the request as it would go: built on the server, nothing sent
-        const req = () => { const e = body.querySelector('input[name=sd-eng]:checked'), src = body.querySelector('#sd-src').value;
-          return { lib: o.lib || '', show: o.show || '', paths: o.paths || [], title: o.title, engine: e && e.value, ocr: music ? '' : body.querySelector('#sd-ocr').value,
+        const req = (ep) => { const e = body.querySelector('input[name=sd-eng]:checked'), src = body.querySelector('#sd-src').value;
+          return { lib: o.lib || '', show: o.show || '', paths: ep ? [ep.path] : o.paths || [], title: ep ? `${o.title} — ${epName(ep)}` : o.title, engine: e && e.value, ocr: music ? '' : body.querySelector('#sd-ocr').value,
             source: !music && src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked, lyricsMode: music ? body.querySelector('#sd-mode').value : '',
             voices: music ? '' : body.querySelector('#sd-voices').value, characters: !music && body.querySelector('#sd-chars').checked, rebuild: !music && body.querySelector('#sd-rebuild').checked }; };
         // the characters sheet of this film / series: read it, fix it
@@ -1468,19 +1470,45 @@
           };
         };
         const pv = body.querySelector('#sd-pv');
-        body.querySelector('#sd-prev').onclick = async () => {
+        const preview = async (ep) => {
           pv.innerHTML = '<div class="smkv-dim2" style="margin-top:8px">Building…</div>';
-          let p; try { p = await apiPost('admin/subtr/preview', req()); } catch (x) { pv.innerHTML = `<div class="smkv-dim2" style="margin-top:8px">${esc(x.message)}</div>`; return; }
+          if (ep) pv.scrollIntoView({ block: 'nearest' });
+          let p; try { p = await apiPost('admin/subtr/preview', req(ep)); } catch (x) { pv.innerHTML = `<div class="smkv-dim2" style="margin-top:8px">${esc(x.message)}</div>`; return; }
           pv.innerHTML = `<div class="smkv-pv">${p.file ? `<div class="smkv-dim2">For <b>${esc(p.file.split('/').pop())}</b>${p.system ? ' — the first request:' : ''}</div>` : ''}
             ${p.note ? `<div class="smkv-dim2">${esc(p.note)}</div>` : ''}
             ${p.system ? `<div class="smkv-dim2">Instructions</div><pre>${esc(p.system)}</pre><div class="smkv-dim2">Lines</div><pre>${esc(p.user)}</pre>` : ''}
             ${p.skipped && p.skipped.length ? `<details><summary class="smkv-dim2">Skipped before it (${p.skipped.length})</summary><pre>${esc(p.skipped.join('\n'))}</pre></details>` : ''}</div>`;
         };
+        body.querySelector('#sd-prev').onclick = () => preview();
         body.querySelector('#sd-setmode').onclick = async () => {
           try { const r = await apiPost('admin/lyrics/mode', { paths: o.paths || [], mode: body.querySelector('#sd-mode').value }); toast(r.songs ? `${r.songs} songs changed` : 'No translated songs here yet'); LY.cache.clear(); if (LY.path) { LY.path = ''; drawLyrics(); } } catch (x) { toast(x.message); }
         };
         // the tracks to translate from (one film: its own; a series: those of its first episodes)
+        // the series' episodes, one row each: what it has been translated into, 👁 and 🌐 for it alone
+        let done = {}, epSeason = o.season, jobRunning = false;
+        const epsBox = body.querySelector('#sd-epsbox');
+        function drawEps() {
+          if (!epsBox) return;
+          const seasons = [...new Set(o.eps.map((e) => e.season))].sort((a, b) => a - b);
+          if (!seasons.includes(epSeason)) epSeason = seasons[0];
+          const lang = body.querySelector('#sd-lang').value.trim().toLowerCase();
+          const rows = o.eps.filter((e) => e.season === epSeason);
+          epsBox.innerHTML = `${seasons.length > 1 ? `<select id="sd-epseason" style="margin-top:6px">${seasons.map((n) => `<option value="${n}"${n === epSeason ? ' selected' : ''}>${n ? 'Season ' + n : 'No season'}</option>`).join('')}</select>` : ''}
+            <table class="smkv-intro-t"><tr><th>Episode</th><th>Translated</th><th></th></tr>${rows.map((e) => { const tr = done[e.path] || [], mine = tr.find((t) => t.lang === lang);
+              return `<tr data-p="${esc(e.path)}"><td>${esc(epName(e))}${e.episodeTitle ? `<div class="smkv-dim2">${esc(e.episodeTitle)}</div>` : ''}</td>
+                <td>${tr.length ? tr.map((t) => `<span${t.lang === lang ? '' : ' class="smkv-dim2"'} title="${esc([t.from && 'from ' + t.from, t.model || t.engine, t.at && new Date(t.at * 1000).toLocaleString()].filter(Boolean).join(' · '))}">✓ ${esc(t.lang.toUpperCase())}</span>`).join(' ') : '<span class="smkv-dim2">—</span>'}</td>
+                <td style="white-space:nowrap"><button class="smkv-btn2 sd-ep-pv" title="See what would be sent for this episode — nothing is sent">👁</button> <button class="smkv-btn2 sd-ep-go" title="${mine ? 'Translate this episode again (tick “translate anyway” above, or it is skipped)' : 'Translate this episode only'}"${first ? '' : ' disabled'}>🌐 Translate</button></td></tr>`; }).join('')}</table>`;
+          const sel = epsBox.querySelector('#sd-epseason');
+          if (sel) sel.onchange = () => { epSeason = +sel.value; drawEps(); };
+          const epOf = (b) => o.eps.find((e) => e.path === b.closest('tr').dataset.p);
+          epsBox.querySelectorAll('.sd-ep-pv').forEach((b) => { b.onclick = () => preview(epOf(b)); });
+          epsBox.querySelectorAll('.sd-ep-go').forEach((b) => { b.onclick = () => start(epOf(b)); });
+          busyEps();
+        }
+        const loadDone = () => apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: [] }).then((s) => { done = s.done || {}; drawEps(); }).catch(() => {});
+        if (epsBox) { drawEps(); body.querySelector('#sd-lang').addEventListener('input', drawEps); }
         if (!music) apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.paths || [] }).then((s) => {
+          done = s.done || {}; drawEps();
           const kind = (t) => t.extra === 'file' ? '.srt file' : t.extra === 'ocr' ? 'read from pictures' : t.text ? t.codec : /pgs/i.test(t.codec) ? 'picture (PGS)' : t.codec === 'dvd_subtitle' ? 'picture (VobSub)' : 'picture';
           const sel = body.querySelector('#sd-src');
           if (!sel) return;
@@ -1506,6 +1534,8 @@
           let j = null; try { j = (await api('admin/subtr')).job; } catch (_) {}
           const mine = isMine(j), running = j && !j.finished;
           go.disabled = !!running || !first; stop.hidden = !(running && mine);
+          jobRunning = !!running; busyEps();
+          if (was && !running && epsBox) loadDone();
           if (!j || (!mine && !running)) st.innerHTML = '';
           else if (!mine) st.innerHTML = `<div class="smkv-dim2">Busy with ${esc(j.title)} — this one can start when it's done.</div>`;
           else {
@@ -1519,12 +1549,15 @@
           was = running && mine;
           timer = setTimeout(poll, running ? 1500 : 3000);
         }
-        go.onclick = async () => {
-          const r = req();
+        function busyEps() { if (epsBox) epsBox.querySelectorAll('.sd-ep-go').forEach((b) => { b.disabled = jobRunning || !first; }); }
+        async function start(ep) {
+          const r = req(ep);
           if (r.ocr === 'browser') await ocrStart();
           try { await apiPost('admin/subtr/start', r); } catch (x) { return toast(x.message); }
+          if (ep) st.scrollIntoView({ block: 'nearest' });
           clearTimeout(timer); poll();
-        };
+        }
+        go.onclick = () => start();
         stop.onclick = async () => { try { await apiPost('admin/subtr/cancel', {}); } catch (_) {} };
         poll();
       });
@@ -1641,7 +1674,7 @@
         const intro = view.querySelector('.smkv-intro');
         if (intro) intro.onclick = (ev) => { ev.preventDefault(); introDialog(lib, key, sh.title || key, () => showView(lib, key)); };
         const str = view.querySelector('.smkv-subtr');
-        if (str) str.onclick = (ev) => { ev.preventDefault(); subtrDialog({ lib, show: key, title: sh.title || key, done: () => showView(lib, key) }); };
+        if (str) str.onclick = (ev) => { ev.preventDefault(); subtrDialog({ lib, show: key, title: sh.title || key, eps, season, done: () => showView(lib, key) }); };
         const fix = view.querySelector('.smkv-fix');
         if (fix) fix.onclick = (ev) => {
           ev.preventDefault();

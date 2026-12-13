@@ -402,7 +402,9 @@ func (st *sheetStore) put(k string, c charSheet) {
 func (s *Server) characters(ctx context.Context, key string, lines []string, run *trRun) (string, error) {
 	s.subtr.sheets.load(s.cfg.DataDir)
 	k := s.sheetKey(key)
-	if c, ok := s.subtr.sheets.get(k); ok && !run.rebuild {
+	// "make the sheet again": once in this job — the next episodes of the series use the new one
+	again := run.rebuild && !run.rebuilt[k]
+	if c, ok := s.subtr.sheets.get(k); ok && !again {
 		return c.Text, nil
 	}
 	if run.chat == nil {
@@ -446,6 +448,10 @@ func (s *Server) characters(ctx context.Context, key string, lines []string, run
 		return "", nil
 	}
 	s.subtr.sheets.put(k, charSheet{Text: out, At: time.Now().Unix(), By: run.model, Lang: run.lang})
+	if run.rebuilt == nil {
+		run.rebuilt = map[string]bool{}
+	}
+	run.rebuilt[k] = true
 	return out, nil
 }
 

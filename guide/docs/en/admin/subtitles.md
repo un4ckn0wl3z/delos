@@ -34,7 +34,7 @@ The server never connects to your PC: Delos Bridge asks the server for work, run
 
 ## Translate {#translate}
 
-- **A film or a series** — on its page, admins see **🌐 Subtitles · Translate…** (a series: every episode).
+- **A film or a series** — on its page, admins see **🌐 Subtitles · Translate…** (a series: every episode). For one episode, open **Episodes** at the bottom of the box: each row shows what the episode is translated into already (✓ TH), with **👁** to preview it and **🌐 Translate** for that episode alone, using the options above.
 - **Any files or folders** — **📁 Files → Browse**, tick them, **🌐 Subtitles…** (a folder: every video inside).
 
 Choose **who translates** (a translator that isn't set up, or a PC that isn't connected, is greyed out), the language and how to read [picture subtitles](#picture-subtitles), then **Translate**. The box shows *File 2 of 10 — … · 120 of 800 lines*, a log, and **Cancel**. You can close it; open it again to see where it got to. One translation runs at a time.
@@ -47,7 +47,7 @@ It skips a video that already has subtitles in that language — its own, a `.sr
 
 Subtitles don't say who speaks, so a translator has to guess whether a line is a man's or a woman's (ครับ / ค่ะ), and who is senior to whom (ผม / กู, คุณ / แก). Two optional helps, under **Who is talking** in the translate box:
 
-**Work out the characters first** — before translating, the translator reads the whole script once (with the film's details from TMDB) and writes a short **sheet**: each character, man or woman, their role, who they are to the others and how they speak to each other in the target language. Every request then carries the sheet, so the pronouns stay the same all through. A series keeps **one sheet for all its episodes** (made from the first episode translated); **make the sheet again** writes it anew. **👥 Characters…** shows the sheet — fix what's wrong (or write one yourself) and **Save the sheet**. One more request per film or series; DeepL can't write one.
+**Work out the characters first** — before translating, the translator reads the whole script once (with the film's details from TMDB) and writes a short **sheet**: each character, man or woman, their role, who they are to the others and how they speak to each other in the target language. Every request then carries the sheet, so the pronouns stay the same all through. A series keeps **one sheet for all its episodes** (made from the first episode translated); **make the sheet again** writes it anew — once, from the first episode of the job; the others use the new sheet. **👥 Characters…** shows the sheet — fix what's wrong (or write one yourself) and **Save the sheet**. One more request per film or series; DeepL can't write one.
 
 **Listen to the voices** — each line gets a hint of who says it, sent as `«S1·m»` in front of the line (the translator is told to use it and leave it out):
 

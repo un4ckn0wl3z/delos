@@ -467,6 +467,7 @@ type trRun struct {
 	lyricsMode          string                                           // songs: how they show by default (orig | both | tr); "" = keep / orig
 	voices              string                                           // "" | pitch | pc: hints of who says each line (voices.go)
 	sheet, rebuild      bool                                             // the characters sheet first (made again when rebuild)
+	rebuilt             map[string]bool                                  // sheets made again in this job: once each, not per episode
 	chat                func(context.Context, []chatMsg) (string, error) // nil for DeepL
 }
 
@@ -579,11 +580,18 @@ func (s *Server) subtrFiles(paths []string, libID, show string) []string {
 		}
 	}
 	if show != "" {
+		// a series: its episodes — only those picked, when some are (one episode from its page)
+		only := map[string]bool{}
+		for _, p := range paths {
+			only[strings.Trim(p, "/")] = true
+		}
 		for _, it := range s.index.Items(libID) {
-			if it.Show == show {
+			if it.Show == show && (len(only) == 0 || only[it.Path]) {
 				add(it.Path)
 			}
 		}
+		sort.Strings(files)
+		return files
 	}
 	for _, p := range paths {
 		lib, abs, rel, err := s.libDir(p)
@@ -1909,7 +1917,16 @@ func (s *Server) handleSubtrSources(w http.ResponseWriter, r *http.Request) {
 	if out == nil {
 		out = []*track{}
 	}
-	writeJSON(w, 200, map[string]any{"files": len(files), "looked": looked, "tracks": out})
+	// what each file has been translated into already (kept translations only: nothing probed)
+	done := map[string][]trTrack{}
+	for _, key := range files {
+		for _, t := range s.subtr.store.list(key) {
+			if t.Kind == "" {
+				done[key] = append(done[key], t)
+			}
+		}
+	}
+	writeJSON(w, 200, map[string]any{"files": len(files), "looked": looked, "tracks": out, "done": done})
 }
 
 // ---------------------------------------------------------------- song lyrics
