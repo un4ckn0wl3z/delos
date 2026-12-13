@@ -39,7 +39,9 @@ The server never connects to your PC: Delos Bridge asks the server for work, run
 
 Choose **who translates** (a translator that isn't set up, or a PC that isn't connected, is greyed out), the language and how to read [picture subtitles](#picture-subtitles), then **Translate**. The box shows *File 2 of 10 — … · 120 of 800 lines*, a log, and **Cancel**. You can close it; open it again to see where it got to. One translation runs at a time.
 
-What it translates from, for each video: its best **text** subtitles — the file's own or a `.srt` beside it — **English first**, a plain one before *SDH* / hearing-impaired, never *forced*. It skips a video that already has subtitles in that language, and one it translated before (tick **translate again the ones done before** to redo those).
+**Translate from** — *The best one* picks, for each video, its best **text** subtitles — the file's own or a `.srt` beside it — **English first**, a plain one before *SDH* / hearing-impaired, never *forced*; picture subtitles only when there's nothing else. Or pick a track yourself: for one film the list is its tracks; for a series it's the tracks of its first episodes, and each episode uses its own track like the one picked (same language, title and kind — *in 3 of the first 4* says some episodes don't have it; those are skipped). A picture track that was read before starts from the words read.
+
+It skips a video that already has subtitles in that language — its own, a `.srt` beside it, or translated before. Tick **translate anyway, even if it has them already** to translate it all the same (a translation made before is replaced).
 
 ## Picture subtitles (PGS / VobSub) {#picture-subtitles}
 

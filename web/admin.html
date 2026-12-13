@@ -3268,7 +3268,8 @@
           ${eng('api', 'LLM API', d.apiModel ? '· ' + esc(d.apiModel) : '· not set up')}
           ${eng('deepl', 'DeepL', d.deeplKeySet ? '' : '· not set up')}</div>
         <div class="row" style="justify-content:flex-start;gap:10px;margin-top:8px"><label>Into <input id="sd-lang" list="st-langs" value="${esc(d.lang)}" style="width:70px"></label>
-          <label><input type="checkbox" id="sd-redo"> translate again the ones done before</label></div>
+          <label title="Also when it already has subtitles in that language (its own, a .srt beside it, or translated before — that translation is replaced)"><input type="checkbox" id="sd-redo"> translate anyway, even if it has them already</label></div>
+        <div style="margin-top:10px"><b>Translate from</b><br><select id="sd-src" style="margin-top:4px;max-width:100%"><option value="">The best one (English first)</option></select></div>
         ${ocrSelect(d)}
         <div id="sd-tracks"></div>
         <div id="sd-st" style="margin-top:10px"></div>
@@ -3288,6 +3289,7 @@
         });
       }
       tracks();
+      srcOptions(body.querySelector('#sd-src'), { paths });
       const st = body.querySelector('#sd-st'), go = body.querySelector('#sd-go'), stop = body.querySelector('#sd-stop');
       let mine = false;
       async function poll() {
@@ -3308,7 +3310,8 @@
       go.onclick = async () => {
         const e = body.querySelector('input[name=eng]:checked'), ocr = body.querySelector('#sd-ocr').value;
         if (ocr === 'browser') await ocrBrowserStart();
-        try { await api('admin/subtr/start', { method: 'POST', body: { paths, title, engine: e && e.value, ocr, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked } }); mine = true; } catch (x) { return toast(x.message); }
+        const src = body.querySelector('#sd-src').value;
+        try { await api('admin/subtr/start', { method: 'POST', body: { paths, title, engine: e && e.value, ocr, source: src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked } }); mine = true; } catch (x) { return toast(x.message); }
         clearTimeout(timer); poll();
       };
       stop.onclick = async () => { try { await api('admin/subtr/cancel', { method: 'POST' }); } catch {} };
@@ -3318,10 +3321,17 @@
     });
   }
   const langNameOf = (c, d) => (d.langs || {})[c] || c;
+  // the subtitle tracks to translate from (one file: its own; several: those of the first few)
+  async function srcOptions(sel, what) {
+    let d; try { d = await api('admin/subtr/sources', { method: 'POST', body: what }); } catch { return; }
+    const kind = (t) => t.extra === 'file' ? '.srt file' : t.extra === 'ocr' ? 'read from pictures' : t.text ? t.codec : /pgs/i.test(t.codec) ? 'picture (PGS)' : t.codec === 'dvd_subtitle' ? 'picture (VobSub)' : 'picture';
+    sel.insertAdjacentHTML('beforeend', d.tracks.map((t) => `<option value="${esc(JSON.stringify({ index: t.index, lang: t.language, title: t.title, codec: t.codec, extra: t.extra || '' }))}">${d.files === 1 ? t.index + 1 + '. ' : ''}${esc((t.language || 'und').toUpperCase())}${t.title ? ' · ' + esc(t.title) : ''} · ${esc(kind(t))}${t.forced ? ' · forced' : ''}${d.files > 1 && t.in < d.looked ? ` — in ${t.in} of the first ${d.looked}` : ''}</option>`).join(''));
+    if (d.files > 1) sel.title = `Each of the ${d.files} files uses its track like this one (same language, title and kind)`;
+  }
   // picture subtitles: how to read them (subtr.go picReader); "This browser" runs web/ocr.js while the box is open
   function ocrSelect(d) {
     const o = d.ocr || {};
-    return `<div style="margin-top:10px"><b>Picture subtitles</b> <span class="dim">(PGS / VobSub — only for videos without text ones)</span><br>
+    return `<div style="margin-top:10px"><b>Picture subtitles</b> <span class="dim">(PGS / VobSub — when there are no text ones, or one is picked above)</span><br>
       <select id="sd-ocr" style="margin-top:4px;max-width:100%"><option value="">Skip those videos</option>
         <option value="api"${o.api ? '' : ' disabled'}>Read with the LLM API${d.apiVisionModel || d.apiModel ? ' · ' + esc(d.apiVisionModel || d.apiModel) : ' (not set up)'}</option>
         <option value="pc"${o.pc ? '' : ' disabled'}>Read on your PC${d.pcVisionModel ? ' · ' + esc(d.pcVisionModel) : ' (choose its vision model in Settings)'}${d.pc.online ? '' : ' (not connected)'}</option>

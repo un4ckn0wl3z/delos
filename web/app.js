@@ -1427,16 +1427,26 @@
             ${eng('pc', 'Your PC', d.pc.online ? (d.pcModel ? '· ' + esc(d.pcModel) : '· choose its model in Admin → Settings') : '· not connected (Admin → Settings → Subtitle translation)')}
             ${eng('api', 'LLM API', d.apiModel ? '· ' + esc(d.apiModel) : '· not set up')}
             ${eng('deepl', 'DeepL', d.deeplKeySet ? '' : '· not set up')}</div>
-          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>Into <input id="sd-lang" value="${esc(d.lang)}" style="width:70px" title="${esc(Object.entries(d.langs || {}).map(([c, n]) => c + ' ' + n).join(', '))}"></label>
-            <label class="smkv-check"><input type="checkbox" id="sd-redo"> translate again the ones done before</label>
-            <span style="flex:1"></span><button class="smkv-btn2" id="sd-stop" hidden>Cancel</button><button class="smkv-primary" id="sd-go"${first ? '' : ' disabled'}>Translate</button></div>
-          <div style="margin-top:10px"><b>Picture subtitles</b> <span class="smkv-dim2">(PGS / VobSub — only for videos without text ones)</span><br>
+          <div style="margin:0 0 10px"><b>Translate from</b><br><select id="sd-src" style="margin-top:4px;max-width:100%"><option value="">The best one (English first)</option></select></div>
+          <div style="margin:0 0 10px"><b>Picture subtitles</b> <span class="smkv-dim2">(PGS / VobSub — when there are no text ones, or one is picked above)</span><br>
             <select id="sd-ocr" style="margin-top:4px;max-width:100%"><option value="">Skip those videos</option>
               <option value="api"${d.ocr.api ? '' : ' disabled'}>Read with the LLM API${d.apiVisionModel || d.apiModel ? ' · ' + esc(d.apiVisionModel || d.apiModel) : ' (not set up)'}</option>
               <option value="pc"${d.ocr.pc ? '' : ' disabled'}>Read on your PC${d.pcVisionModel ? ' · ' + esc(d.pcVisionModel) : ' (choose its vision model in Admin → Settings)'}${d.pc.online ? '' : ' (not connected)'}</option>
               <option value="browser">Read in this browser (Tesseract, free — keep this box open)</option></select></div>
+          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>Into <input id="sd-lang" value="${esc(d.lang)}" style="width:70px" title="${esc(Object.entries(d.langs || {}).map(([c, n]) => c + ' ' + n).join(', '))}"></label>
+            <label class="smkv-check" title="Also when it already has subtitles in that language (its own, a .srt beside it, or translated before — that translation is replaced)"><input type="checkbox" id="sd-redo"> translate anyway, even if it has them already</label>
+            <span style="flex:1"></span><button class="smkv-btn2" id="sd-stop" hidden>Cancel</button><button class="smkv-primary" id="sd-go"${first ? '' : ' disabled'}>Translate</button></div>
+
           <div id="sd-st" style="margin-top:12px"></div>`;
         if (first) body.querySelector(`input[value=${first}]`).checked = true;
+        // the tracks to translate from (one film: its own; a series: those of its first episodes)
+        apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.paths || [] }).then((s) => {
+          const kind = (t) => t.extra === 'file' ? '.srt file' : t.extra === 'ocr' ? 'read from pictures' : t.text ? t.codec : /pgs/i.test(t.codec) ? 'picture (PGS)' : t.codec === 'dvd_subtitle' ? 'picture (VobSub)' : 'picture';
+          const sel = body.querySelector('#sd-src');
+          if (!sel) return;
+          sel.insertAdjacentHTML('beforeend', s.tracks.map((t) => `<option value="${esc(JSON.stringify({ index: t.index, lang: t.language, title: t.title, codec: t.codec, extra: t.extra || '' }))}">${s.files === 1 ? t.index + 1 + '. ' : ''}${esc((t.language || 'und').toUpperCase())}${t.title ? ' · ' + esc(t.title) : ''} · ${esc(kind(t))}${t.forced ? ' · forced' : ''}${s.files > 1 && t.in < s.looked ? ` — in ${t.in} of the first ${s.looked}` : ''}</option>`).join(''));
+          if (s.files > 1) sel.title = `Each of the ${s.files} episodes uses its track like this one (same language, title and kind)`;
+        }).catch(() => {});
         const st = body.querySelector('#sd-st'), go = body.querySelector('#sd-go'), stop = body.querySelector('#sd-stop');
         const isMine = (j) => j && (o.show ? j.lib === o.lib && j.show === o.show : j.title === o.title);
         // "This browser": web/ocr.js reads the pictures here while the box is open
@@ -1471,7 +1481,8 @@
         go.onclick = async () => {
           const e = body.querySelector('input[name=sd-eng]:checked'), ocr = body.querySelector('#sd-ocr').value;
           if (ocr === 'browser') await ocrStart();
-          try { await apiPost('admin/subtr/start', { lib: o.lib || '', show: o.show || '', paths: o.paths || [], title: o.title, engine: e && e.value, ocr, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked }); } catch (x) { return toast(x.message); }
+          const src = body.querySelector('#sd-src').value;
+          try { await apiPost('admin/subtr/start', { lib: o.lib || '', show: o.show || '', paths: o.paths || [], title: o.title, engine: e && e.value, ocr, source: src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked }); } catch (x) { return toast(x.message); }
           clearTimeout(timer); poll();
         };
         stop.onclick = async () => { try { await apiPost('admin/subtr/cancel', {}); } catch (_) {} };

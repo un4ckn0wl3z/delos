@@ -294,6 +294,7 @@ func (s *Server) subtrRoutes(mux *http.ServeMux) {
 		writeJSON(w, 200, map[string]any{"ok": true})
 	}))
 	mux.HandleFunc("POST /api/admin/subtr/test", s.adminOnly(s.handleSubtrTest))
+	mux.HandleFunc("POST /api/admin/subtr/sources", s.adminOnly(s.handleSubtrSources))
 	mux.HandleFunc("GET /api/admin/subtr/tracks", s.adminOnly(s.handleSubtrTracks))
 	mux.HandleFunc("POST /api/admin/subtr/remove", s.adminOnly(s.handleSubtrRemove))
 	mux.HandleFunc("POST /api/admin/subtr/workertoken", s.adminOnly(s.handleWorkerToken))
@@ -416,6 +417,7 @@ func (s *Server) handleSubtrStart(w http.ResponseWriter, r *http.Request) {
 		Lib, Show, Title  string
 		Lang, Engine, OCR string
 		Redo              bool
+		Source            *srcChoice // nil: the best one
 	}
 	if !decodeJSON(w, r, &b) {
 		return
@@ -438,7 +440,37 @@ func (s *Server) handleSubtrStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// the video files: a series' episodes, or what was picked (folders: every video inside)
+	files := s.subtrFiles(b.Paths, b.Lib, b.Show)
+	if len(files) == 0 {
+		httpErr(w, 400, "no video files there")
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.subtr.mu.Lock()
+	if s.subtr.job != nil && !s.subtr.job.Finished {
+		busy := s.subtr.job.Title
+		s.subtr.mu.Unlock()
+		cancel()
+		httpErr(w, 409, "busy translating "+busy+" — wait for it or cancel it")
+		return
+	}
+	title := cmpOr(b.Title, filepath.Base(files[0]))
+	if b.Title == "" && len(files) > 1 {
+		title = fmt.Sprintf("%d files", len(files))
+	}
+	s.subtr.job = &trJob{Title: title, Lib: b.Lib, Show: b.Show, Lang: lang, Engine: b.Engine, Files: len(files), Started: time.Now().Unix(), Log: []string{}, cancel: cancel}
+	s.subtr.mu.Unlock()
+	log.Printf("subtitles: %s started translating %s into %s (%s, %d files)", userOf(r), title, lang, b.Engine, len(files))
+	if b.Source != nil {
+		b.Source.single = len(files) == 1
+	}
+	go s.runSubtr(ctx, files, lang, b.Redo, b.Engine, model, eng, rd, b.Source, c)
+	writeJSON(w, 200, map[string]any{"files": len(files)})
+}
+
+// subtrFiles: the video files to work on — a series' episodes, or what was picked (folders:
+// every video inside), sorted.
+func (s *Server) subtrFiles(paths []string, libID, show string) []string {
 	var files []string
 	seen := map[string]bool{}
 	add := func(key string) {
@@ -447,14 +479,14 @@ func (s *Server) handleSubtrStart(w http.ResponseWriter, r *http.Request) {
 			files = append(files, key)
 		}
 	}
-	if b.Show != "" {
-		for _, it := range s.index.Items(b.Lib) {
-			if it.Show == b.Show {
+	if show != "" {
+		for _, it := range s.index.Items(libID) {
+			if it.Show == show {
 				add(it.Path)
 			}
 		}
 	}
-	for _, p := range b.Paths {
+	for _, p := range paths {
 		lib, abs, rel, err := s.libDir(p)
 		if err != nil || lib.Type == LibMusic {
 			continue
@@ -479,31 +511,10 @@ func (s *Server) handleSubtrStart(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	sort.Strings(files)
-	if len(files) == 0 {
-		httpErr(w, 400, "no video files there")
-		return
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	s.subtr.mu.Lock()
-	if s.subtr.job != nil && !s.subtr.job.Finished {
-		busy := s.subtr.job.Title
-		s.subtr.mu.Unlock()
-		cancel()
-		httpErr(w, 409, "busy translating "+busy+" — wait for it or cancel it")
-		return
-	}
-	title := cmpOr(b.Title, filepath.Base(files[0]))
-	if b.Title == "" && len(files) > 1 {
-		title = fmt.Sprintf("%d files", len(files))
-	}
-	s.subtr.job = &trJob{Title: title, Lib: b.Lib, Show: b.Show, Lang: lang, Engine: b.Engine, Files: len(files), Started: time.Now().Unix(), Log: []string{}, cancel: cancel}
-	s.subtr.mu.Unlock()
-	log.Printf("subtitles: %s started translating %s into %s (%s, %d files)", userOf(r), title, lang, b.Engine, len(files))
-	go s.runSubtr(ctx, files, lang, b.Redo, b.Engine, model, eng, rd, c)
-	writeJSON(w, 200, map[string]any{"files": len(files)})
+	return files
 }
 
-func (s *Server) runSubtr(ctx context.Context, files []string, lang string, redo bool, engine, model string, eng translateFunc, rd *picReader, c SubTrSettings) {
+func (s *Server) runSubtr(ctx context.Context, files []string, lang string, redo bool, engine, model string, eng translateFunc, rd *picReader, choice *srcChoice, c SubTrSettings) {
 	defer s.subtr.update(func(j *trJob) {
 		j.Finished, j.Current = true, ""
 		if j.cancel != nil {
@@ -516,7 +527,7 @@ func (s *Server) runSubtr(ctx context.Context, files []string, lang string, redo
 			return
 		}
 		s.subtr.update(func(j *trJob) { j.Current, j.Done, j.Lines, j.LinesDone = key, i, 0, 0 })
-		res, err := s.translateFile(ctx, key, lang, redo, engine, model, eng, rd, c)
+		res, err := s.translateFile(ctx, key, lang, redo, engine, model, eng, rd, choice, c)
 		name := key
 		if k := strings.LastIndex(name, "/"); k >= 0 {
 			name = name[k+1:]
@@ -540,7 +551,7 @@ func (s *Server) runSubtr(ctx context.Context, files []string, lang string, redo
 }
 
 // translateFile: "" when translated, else why it was skipped.
-func (s *Server) translateFile(ctx context.Context, key, lang string, redo bool, engine, model string, eng translateFunc, rd *picReader, c SubTrSettings) (string, error) {
+func (s *Server) translateFile(ctx context.Context, key, lang string, redo bool, engine, model string, eng translateFunc, rd *picReader, choice *srcChoice, c SubTrSettings) (string, error) {
 	_, abs, _, err := s.libDir(key)
 	if err != nil {
 		return "", err
@@ -554,29 +565,44 @@ func (s *Server) translateFile(ctx context.Context, key, lang string, redo bool,
 		return "", err
 	}
 	want := iso3(lang)
-	// already in that language: the file's own track, a file next to it, or done before
-	for _, t := range info.Subs {
-		if t.Language == want || strings.EqualFold(t.Language, lang) {
-			if t.Extra == "translated" && redo {
-				continue
+	// already in that language (the file's own track, a file next to it, or done before):
+	// skipped, unless asked to translate anyway
+	if !redo {
+		for _, t := range info.Subs {
+			if t.Language == want || strings.EqualFold(t.Language, lang) {
+				if t.Extra == "translated" {
+					return "already translated", nil
+				}
+				return "already has " + langName(lang) + " subtitles (tick “translate anyway”)", nil
 			}
-			if t.Extra == "translated" {
-				return "already translated", nil
-			}
-			return "already has " + langName(lang) + " subtitles", nil
 		}
 	}
-	src := pickSource(info.Subs, want)
+	src, pi := -1, -1
+	if choice != nil {
+		// the track the admin picked (one file: that one; several: the one like it in each)
+		i := choice.find(info.Subs)
+		if i < 0 {
+			return "no subtitles like the ones chosen (" + choice.label() + ")", nil
+		}
+		if info.Subs[i].Text {
+			src = i
+		} else if o := ocrOf(info.Subs, info.Subs[i].Language); o >= 0 {
+			src = o // read before: start from those words
+		} else {
+			pi = i
+		}
+	} else if src = pickSource(info.Subs, want); src < 0 {
+		pi = pickPicture(info.Subs, want)
+	}
 	var cues []subCue
 	var label string
 	if src < 0 {
-		// only picture subtitles: read them first (kept as their own track, so that's done once)
-		pi := pickPicture(info.Subs, want)
+		// picture subtitles: read them first (kept as their own track, so that's done once)
 		if pi < 0 {
 			return "no subtitles to translate from", nil
 		}
 		if rd == nil {
-			return "only picture subtitles (PGS / VobSub) — choose how to read them", nil
+			return "picture subtitles (PGS / VobSub) — choose how to read them", nil
 		}
 		if cues, err = s.readPictures(ctx, key, abs, info, info.Subs[pi], rd); err != nil {
 			return "", err
@@ -1594,3 +1620,109 @@ func cleanOCR(s string) string {
 }
 
 var ocrPipeRe = regexp.MustCompile(`(^|[\s"'(\[-])\|([\s'.,!?]|$)`)
+
+// ---------------------------------------------------------------- choosing the source track
+
+// srcChoice: the subtitle track to translate from, as the admin picked it. For one file its
+// index; for several (a series) a track like it in each: same language, title, format and kind.
+type srcChoice struct {
+	Index  int    `json:"index"`
+	Lang   string `json:"lang"`
+	Title  string `json:"title"`
+	Codec  string `json:"codec"`
+	Extra  string `json:"extra"`
+	single bool
+}
+
+func (c *srcChoice) find(subs []SubInfo) int {
+	if c.single && c.Index >= 0 && c.Index < len(subs) && subs[c.Index].Codec == c.Codec && subs[c.Index].Language == c.Lang {
+		return c.Index
+	}
+	for i, t := range subs {
+		if t.Language == c.Lang && t.Title == c.Title && t.Codec == c.Codec && t.Extra == c.Extra {
+			return i
+		}
+	}
+	// a file next to each episode is named after it: same language and kind is enough
+	if c.Extra == "file" {
+		for i, t := range subs {
+			if t.Extra == "file" && t.Language == c.Lang {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func (c *srcChoice) label() string {
+	l := strings.ToUpper(cmpOr(c.Lang, "und"))
+	if c.Title != "" {
+		l += " · " + c.Title
+	}
+	return l
+}
+
+// ocrOf: the words already read from a picture track in lang.
+func ocrOf(subs []SubInfo, lang string) int {
+	for i, t := range subs {
+		if t.Extra == "ocr" && t.Language == lang {
+			return i
+		}
+	}
+	return -1
+}
+
+// POST /api/admin/subtr/sources {paths | lib, show} → {files, tracks: [{index, lang, title, codec,
+// extra, text, in}]}: the subtitle tracks to choose from — every one of a single file; for
+// several, those of the first few (in: how many of them have it).
+func (s *Server) handleSubtrSources(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Paths     []string
+		Lib, Show string
+	}
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	files := s.subtrFiles(b.Paths, b.Lib, b.Show)
+	type track struct {
+		SubInfo
+		In int `json:"in"`
+	}
+	var out []*track
+	looked := 0
+	for _, key := range files {
+		if looked == 4 {
+			break
+		}
+		_, abs, _, err := s.libDir(key)
+		if err != nil {
+			continue
+		}
+		st, err := os.Stat(abs)
+		if err != nil {
+			continue
+		}
+		info, _, err := s.probeAll(r.Context(), key, abs, st)
+		if err != nil {
+			continue
+		}
+		looked++
+	next:
+		for _, t := range info.Subs {
+			if t.Extra == "translated" {
+				continue
+			}
+			for _, o := range out {
+				if o.Language == t.Language && o.Title == t.Title && o.Codec == t.Codec && o.Extra == t.Extra {
+					o.In++
+					continue next
+				}
+			}
+			out = append(out, &track{SubInfo: t, In: 1})
+		}
+	}
+	if out == nil {
+		out = []*track{}
+	}
+	writeJSON(w, 200, map[string]any{"files": len(files), "looked": looked, "tracks": out})
+}

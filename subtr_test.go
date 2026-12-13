@@ -250,3 +250,29 @@ func TestAboutFile(t *testing.T) {
 		t.Fatal("unknown file")
 	}
 }
+
+func TestSrcChoice(t *testing.T) {
+	subs := []SubInfo{
+		{Index: 0, Language: "tha", Codec: "subrip", Text: true},
+		{Index: 1, Language: "eng", Title: "SDH", Codec: "subrip", Text: true},
+		{Index: 2, Language: "eng", Codec: "hdmv_pgs_subtitle"},
+		{Index: 3, Language: "eng", Codec: "subrip", Extra: "file", Title: "en", Text: true},
+	}
+	c := &srcChoice{Index: 1, Lang: "eng", Title: "SDH", Codec: "subrip", single: true}
+	if c.find(subs) != 1 {
+		t.Fatal("single")
+	}
+	// another episode: the track like it, wherever it is
+	c = &srcChoice{Index: 5, Lang: "eng", Title: "SDH", Codec: "subrip"}
+	if c.find(subs) != 1 {
+		t.Fatal("like it")
+	}
+	// a .srt beside each episode is named after it
+	c = &srcChoice{Lang: "eng", Title: "S01E01.en", Codec: "subrip", Extra: "file"}
+	if c.find(subs) != 3 {
+		t.Fatal("file")
+	}
+	if (&srcChoice{Lang: "jpn", Codec: "subrip"}).find(subs) != -1 {
+		t.Fatal("none")
+	}
+}
