@@ -23,6 +23,10 @@ Press ▶ on a song, an album or an artist — or **🔀 Shuffle**. The **player
 
 ## Lyrics
 
+Songs an admin had translated also show **Original / Both / Translation** under the lyrics (in the apps: 🌐 at the top of the lyrics screen) — see [Song lyrics](../admin/subtitles.md#lyrics).
+
+Songs an admin had translated also show **Original / Both / Translation** under the lyrics (in the apps: 🌐 at the top of the lyrics screen) — see [Song lyrics](../admin/subtitles.md#lyrics).
+
 🎤 shows the words of the song. **Synced lyrics** highlight the current line and scroll along — click a line to jump there. Delos looks for a `.lrc` (or text) file next to the song, then lyrics inside the file's tags, then [LRCLIB](https://lrclib.net) online. *Search again* tries once more. (Admins can turn lyrics or the online lookup off.)
 
 When an admin had a song's lyrics translated, **Original / Both / Translation** under them switch how they show (in the apps: 🌐 at the top of the lyrics) — for as long as the song plays; each song opens the way the admin set it. See [Subtitle translation → Song lyrics](../admin/subtitles.md#lyrics).
