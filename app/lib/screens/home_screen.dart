@@ -206,6 +206,7 @@ class _HomeScreenState extends State<HomeScreen> {
       app.downloader = m['downloader'] == true || app.admin;
       app.offline = m['offline'] == true || app.admin;
       app.audio.canSave = app.offline;
+      app.audio.canFindLyrics = (path) => app.editor || app.myLibs.contains(path.split('/').first);
       app.playSave = app.offline && m['playSave'] == true;
       app.audio.canPlaySave = app.playSave;
       app.api.settings.playSaveAllowed = app.playSave;

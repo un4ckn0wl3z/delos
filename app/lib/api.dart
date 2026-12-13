@@ -178,6 +178,13 @@ class Api {
   /// Lyrics of a song: {synced, plain, source} (synced is LRC text).
   Future<Map> lyrics(String path, {bool refresh = false}) async =>
       await _req('GET', 'lyrics', q: {'path': path, if (refresh) 'refresh': '1'}) as Map;
+  /// Admins / editors: search LRCLIB by hand → [{track, artist, album, duration, instrumental, synced, plain}].
+  Future<List<Map>> lyricsSearch(String path, String title, String artist) async =>
+      List<Map>.from(((await _req('GET', 'lyrics/search', q: {'path': path, 'title': title, 'artist': artist}, timeout: const Duration(seconds: 30)) as Map)['results'] as List?) ?? const []);
+  /// Admins / editors: keep these lyrics for everyone ([pick]: "Artist – Track" from a search); "" goes back
+  /// to the automatic lookup.
+  Future<void> lyricsEdit(String path, String text, {String pick = ''}) async =>
+      await _req('POST', 'lyrics/edit', body: {'path': path, 'text': text, if (pick.isNotEmpty) 'pick': pick});
   Future<Map> ranking(String period) async => await _req('GET', 'ranking', q: {'period': period}) as Map;
 
   /// Someone's profile: totals, badges, watching / watched / watchlist cards (or {private: true}).

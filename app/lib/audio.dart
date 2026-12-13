@@ -63,6 +63,8 @@ class AudioController extends ChangeNotifier with WidgetsBindingObserver {
   final Api api;
   /// The user may save songs to this device ("offline" permission).
   bool canSave = false;
+  /// May look a song's lyrics up by hand (admins, editors, a library's owner) — set by the home screen.
+  bool Function(String path) canFindLyrics = (_) => false;
   /// May save songs while they play (offline permission + "save while playing" allowed).
   bool canPlaySave = false;
   /// This queue was started with "Play and save": every song in it is saved as it plays.

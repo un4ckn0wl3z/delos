@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'audio.dart';
 import 'library.dart';
 import 'offline/store.dart';
+import 'screens/find_lyrics.dart';
 
 /// One timed line of an LRC file.
 class LrcLine {
@@ -140,6 +141,18 @@ class _LyricsViewState extends State<LyricsView> {
     _follow();
   }
 
+  // a song of the server (or saved from it) whose lyrics this user may look up by hand
+  bool _canFind(Item? t) => t != null && !t.path.startsWith('file:') && audio.canFindLyrics(t.path);
+
+  Future<void> _find(Item t) async {
+    final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) => FindLyricsScreen(api: audio.api, item: t, seconds: audio.duration.inMilliseconds > 0 ? audio.duration.inMilliseconds / 1000 : t.duration, current: _lyr?.source ?? '')));
+    if (changed == true && mounted && audio.current?.path == t.path) {
+      _cache.remove(t.path);
+      _load(t, refresh: true);
+    }
+  }
+
   Future<void> _load(Item t, {bool refresh = false}) async {
     _path = t.path;
     setState(() {
@@ -203,6 +216,8 @@ class _LyricsViewState extends State<LyricsView> {
           ),
           if (t != null && (!t.path.startsWith('file:') || OfflineStore.instance.byFile(t.path.substring(5))?.isServer == true))
             TextButton(onPressed: () => _load(t, refresh: true), child: Text(l.source == 'offline' ? 'Try again' : 'Search again')),
+          if (_canFind(t) && l.source != 'offline')
+            TextButton.icon(onPressed: () => _find(t!), icon: const Icon(Icons.manage_search, size: 18), label: const Text('Find lyrics')),
         ]),
       );
     } else if (l.synced.isNotEmpty) {
@@ -268,6 +283,8 @@ class _LyricsViewState extends State<LyricsView> {
                 Text(t.artist, style: const TextStyle(fontSize: 12, color: Color(0xFF8B95A5))),
               ]),
         actions: [
+          if (_canFind(t) && l != null && !l.empty)
+            IconButton(icon: const Icon(Icons.manage_search), tooltip: 'Wrong lyrics? Find them', onPressed: () => _find(t!)),
           IconButton(icon: Icon(audio.playing ? Icons.pause : Icons.play_arrow), onPressed: audio.toggle),
           IconButton(icon: const Icon(Icons.skip_next), onPressed: audio.next),
         ],
