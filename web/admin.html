@@ -43,6 +43,7 @@
   .count{background:#252b35;color:var(--dim);border-radius:9px;padding:0 7px;font-size:12px;font-weight:normal}
   table{width:100%;border-collapse:collapse}
   th,td{text-align:left;padding:9px 16px;border-bottom:1px solid #1d222b;vertical-align:middle}
+  .fm-pager{display:flex;gap:4px;align-items:center;flex-wrap:wrap}.fm-pager button{min-width:34px;padding:4px 8px}.fm-pager .fm-rng{margin-left:6px;font-size:12px}
   .fm-row{padding:7px 12px;cursor:pointer;border-bottom:1px solid #1d222b}.fm-row:hover{background:#1a2030}
   #fm-crumbs a{color:var(--accent)}
   th{color:var(--dim);font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.4px}
@@ -140,6 +141,34 @@
 .dm-tbl table{font-size:12.5px}.dm-tbl td{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dm-tbl th{position:sticky;top:0;background:#151a22;z-index:1}
 @media (max-width:760px){.dm-wrap{grid-template-columns:1fr}.dm-files{border-right:none;max-height:none}}
+/* phones: nothing wider than the screen — the header shrinks to icons, tables become lists
+   (each row a block, its cells flowing), bars and forms wrap */
+@media (max-width:700px){
+  header{padding:10px 12px;gap:8px}
+  header .hm,#who,#ver{display:none}
+  header button{padding:6px 9px}
+  .tabs{top:47px}
+  .tabs button{padding:9px 10px;font-size:13px}
+  main{padding:10px}
+  section{overflow:visible}
+  section>h2{flex-wrap:wrap;row-gap:6px}
+  section>h2>span.dim{flex-basis:100%;margin-left:0!important;order:9}
+  table:not(.keep){display:block}
+  table:not(.keep)>tbody{display:block}
+  table:not(.keep) tr{display:block;padding:8px 6px;border-bottom:1px solid #1d222b}
+  table:not(.keep) tr:has(>th){display:none}
+  table:not(.keep) td{display:inline-block;vertical-align:middle;border:none;padding:3px 8px;max-width:100%;white-space:normal!important}
+  table:not(.keep) td:has(>input[type=checkbox]:only-child){padding-right:2px}
+  table:not(.keep) td>div[style*="display:flex"]{flex-wrap:wrap}
+  td button{margin:2px 0}
+  .add,form.add,.box .row{flex-wrap:wrap}
+  .add input:not([type=checkbox]):not([type=radio]),.add select{max-width:100%}
+  .dm-tbl{overflow-x:auto}
+  .box{width:calc(100vw - 24px)!important;max-width:none}
+  pre{white-space:pre-wrap;word-break:break-word}
+  [style*="display:grid"]>*,.tool>*{min-width:0}
+  section input:not([type=checkbox]):not([type=radio]),section textarea,section select{max-width:100%}
+}
 </style>
 </head>
 <body>
@@ -148,9 +177,9 @@
   <span class="ver" id="ver"></span>
   <span class="sp"></span>
   <span class="dim" id="who"></span>
-  <button id="btn-restart" hidden title="Start the server again (the same program and settings)">↻ Restart</button>
-  <button id="btn-pw">Change password</button>
-  <button id="btn-out">Log out</button>
+  <button id="btn-restart" hidden title="Start the server again (the same program and settings)">↻<span class="hm"> Restart</span></button>
+  <button id="btn-pw" title="Change password">🔑<span class="hm"> Change password</span></button>
+  <button id="btn-out" title="Log out">🚪<span class="hm"> Log out</span></button>
 </header>
 
 <main id="app" hidden>
@@ -198,6 +227,7 @@
         <button id="fm-mkdir">＋ New folder</button><button id="fm-ren" disabled>✎ Rename</button><button id="fm-move" disabled>➜ Move to…</button><button id="fm-del" class="danger" disabled>🗑 Delete</button>
       </div>
       <table id="fm-table"></table>
+      <div id="fm-pager" style="padding:8px 16px"></div>
     </div>
     <div class="dim" style="font-size:12px;margin:8px 16px 14px">Moving keeps what's tied to the files — watch positions, plays, playlists, skip-intro times, corrections, hand-written lyrics. A torrent seeding moved files goes on seeding from the new place; if only part of a torrent moves, it stops seeding (its files stay). Between disks, files are copied, then removed. 🌱 = seeding.</div>
   </section>
@@ -2927,7 +2957,7 @@
     const shown = rows.slice(0, DM.limit);
     pane.innerHTML = head + bar + `<div class="dm-bar"><select id="dm-coll" style="max-width:100%">${DM.colls.map((x) => `<option value="${esc(x.key)}"${x.key === DM.coll ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select>
         <input type="search" id="dm-rowq" placeholder="Filter rows…" value="${esc(DM.rowq)}" style="flex:1;min-width:140px"><button id="dm-add">+ Add</button></div>
-      <div class="dm-tbl"><table><tr>${keyHeads}${cols.map((k) => `<th>${esc(k)}</th>`).join('')}<th></th></tr>
+      <div class="dm-tbl"><table class="keep"><tr>${keyHeads}${cols.map((k) => `<th>${esc(k)}</th>`).join('')}<th></th></tr>
       ${shown.map((r, i) => `<tr data-i="${i}">${c.flat ? `<td title="${esc(r.keyLabel[0])}">${esc(r.keyLabel[0])}</td><td title="${esc(r.keyLabel[1])}">${esc(r.keyLabel[1])}</td>` : `<td title="${esc(r.keyLabel)}"><b>${esc(r.keyLabel)}</b></td>`}
         ${cols.map((k) => `<td title="${esc(r.v && typeof r.v === 'object' && r.v[k] !== undefined ? JSON.stringify(r.v[k]) + (typeof r.v[k] === 'number' && r.v[k] > 1e9 && r.v[k] < 4e9 ? ' = ' + new Date(r.v[k] * 1000).toLocaleString() : '') : '')}">${cell(r.v && typeof r.v === 'object' ? r.v[k] : (k === cols[0] ? r.v : undefined))}</td>`).join('')}
         <td style="white-space:nowrap;width:1%"><div style="display:flex;gap:4px"><button data-a="edit" title="Edit">✎</button><button class="danger" data-a="del" title="Delete">🗑</button></div></td></tr>`).join('') || `<tr><td colspan="${cols.length + 3}" class="empty">No rows.</td></tr>`}</table></div>
@@ -3010,7 +3040,22 @@
   }
 
   // ---------------------------------------------------------- files (filemgr.go)
-  const FM = { view: 'storage', lib: '', dir: '', sel: new Set(), entries: [], libs: [], ov: null, stale: 180, jobT: 0 };
+  const FM = { view: 'storage', lib: '', dir: '', sel: new Set(), entries: [], libs: [], ov: null, stale: 180, jobT: 0, bigPage: 0, stalePage: 0, page: 0 };
+  const FM_PER = 100;
+  // ‹ 1 2 3 … › — pages counted from 0
+  const fmPager = (page, total, per, key) => {
+    const pages = Math.ceil(total / per);
+    if (pages <= 1) return '';
+    const nums = [...new Set([0, page - 2, page - 1, page, page + 1, page + 2, pages - 1])].filter((n) => n >= 0 && n < pages).sort((a, b) => a - b);
+    let out = '', last = -1;
+    for (const n of nums) {
+      if (n - last > 1) out += '<span class="dim">…</span>';
+      out += `<button data-${key}="${n}"${n === page ? ' class="primary"' : ''}>${n + 1}</button>`;
+      last = n;
+    }
+    return `<div class="fm-pager"><button data-${key}="${page - 1}"${page ? '' : ' disabled'}>‹</button>${out}<button data-${key}="${page + 1}"${page < pages - 1 ? '' : ' disabled'}>›</button>
+      <span class="dim fm-rng">${page * per + 1}–${Math.min(total, (page + 1) * per)} of ${total}</span></div>`;
+  };
   const fmKey = (name) => FM.lib + '/' + (FM.dir ? FM.dir + '/' : '') + name;
   const fmBar = (used, total) => `<span style="display:inline-block;width:160px;height:8px;background:#232a35;border-radius:4px;vertical-align:middle;overflow:hidden"><i style="display:block;height:100%;width:${total ? Math.min(100, used / total * 100) : 0}%;background:${total && used / total > 0.9 ? '#e5534b' : 'var(--accent)'}"></i></span>`;
   async function fmLoad() {
@@ -3025,23 +3070,25 @@
   async function fmStorage() {
     const box = $('#fm-storage');
     box.innerHTML = '<div class="empty">Adding things up…</div>';
-    let d; try { d = FM.ov = await api('admin/files/overview?stale=' + FM.stale); } catch (x) { box.innerHTML = `<div class="empty">${esc(x.message)}</div>`; return; }
+    let d; try { d = FM.ov = await api(`admin/files/overview?stale=${FM.stale}&bigPage=${FM.bigPage}&stalePage=${FM.stalePage}`); } catch (x) { box.innerHTML = `<div class="empty">${esc(x.message)}</div>`; return; }
     FM.libs = d.libs;
     const libName = (id) => (d.libs.find((l) => l.ID === id) || {}).Name || id;
     const rows = (list) => list.map((f) => `<tr><td style="width:26px"><input type="checkbox" data-p="${esc(f.path)}"></td>
       <td><div>${esc(f.title || f.name)}${f.seeding ? ' <span title="Seeding">🌱</span>' : ''}</div><div class="dim" style="font-size:12px">${esc(f.path)}</div></td>
       <td class="dim">${esc(libName(f.lib))}</td><td style="white-space:nowrap">${size(f.size)}</td><td class="dim" style="white-space:nowrap">${f.last ? ago(f.last) : 'never'}</td></tr>`).join('');
-    const tbl = (id, list) => `<table id="${id}"><tr><th></th><th>File</th><th>Library</th><th>Size</th><th>Last watched / played</th></tr>${rows(list)}</table>
-      <div class="add" style="border-top:none;padding:8px 16px;gap:8px"><span class="dim" data-n></span><span class="sp" style="flex:1"></span><button data-act="move" disabled>➜ Move to…</button><button data-act="del" class="danger" disabled>🗑 Delete</button></div>`;
+    const tbl = (id, list, pager) => `<table id="${id}"><tr><th></th><th>File</th><th>Library</th><th>Size</th><th>Last watched / played</th></tr>${rows(list)}</table>
+      <div class="add" style="border-top:none;padding:8px 16px;gap:8px;display:flex;flex-direction:row;flex-wrap:wrap;align-items:center">${pager}<span class="dim" data-n></span><span class="sp" style="flex:1"></span><button data-act="move" disabled>➜ Move to…</button><button data-act="del" class="danger" disabled>🗑 Delete</button></div>`;
     box.innerHTML = `
       ${(d.disks || []).map((k) => `<div style="margin:10px 16px;font-size:13px">💽 Disk: ${fmBar(k.total - k.free, k.total)} <b>${size(k.total - k.free)}</b> used of ${size(k.total)} · <b>${size(k.free)}</b> free</div>`).join('')}
       <h3 style="margin:14px 16px 6px">Libraries</h3>
       <table><tr><th>Library</th><th>Type</th><th>Files</th><th>Size</th><th></th></tr>${d.libs.map((l) => `<tr><td>${esc(l.Name)}${l.owner ? ` <span class="dim">· ${esc(l.owner)}'s</span>` : ''}<div class="dim" style="font-size:12px">${esc(l.Path)}</div></td><td class="dim">${esc(l.Type)}</td><td>${l.files}</td><td style="white-space:nowrap">${size(l.size)}</td>
         <td><button data-open="${esc(l.ID)}">Browse</button></td></tr>`).join('')}</table>
-      <h3 style="margin:18px 16px 6px">Biggest files</h3>${tbl('fm-big', d.largest)}
-      <h3 style="margin:18px 16px 6px">Not watched or played for <select id="fm-stale">${[30, 90, 180, 365].map((n) => `<option value="${n}"${n === d.staleDays ? ' selected' : ''}>${n} days</option>`).join('')}</select> <span class="dim" style="font-weight:normal;font-size:13px">— ${size(d.staleSize)} in all${d.stale.length >= 120 ? ' (the first 120 shown)' : ''}</span></h3>${tbl('fm-old', d.stale)}`;
+      <h3 style="margin:18px 16px 6px">Biggest files</h3>${tbl('fm-big', d.largest, fmPager(d.bigPage, d.largestTotal, d.per, 'bp'))}
+      <h3 style="margin:18px 16px 6px">Not watched or played for <select id="fm-stale">${[30, 90, 180, 365].map((n) => `<option value="${n}"${n === d.staleDays ? ' selected' : ''}>${n} days</option>`).join('')}</select> <span class="dim" style="font-weight:normal;font-size:13px">— ${d.staleTotal} files, ${size(d.staleSize)}</span></h3>${tbl('fm-old', d.stale, fmPager(d.stalePage, d.staleTotal, d.per, 'sp'))}`;
+    box.querySelectorAll('[data-bp]').forEach((b) => b.onclick = () => { FM.bigPage = +b.dataset.bp; fmStorage(); });
+    box.querySelectorAll('[data-sp]').forEach((b) => b.onclick = () => { FM.stalePage = +b.dataset.sp; fmStorage(); });
     box.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => { FM.view = 'browse'; FM.lib = b.dataset.open; FM.dir = ''; fmLoad(); });
-    box.querySelector('#fm-stale').onchange = (e) => { FM.stale = +e.target.value; fmStorage(); };
+    box.querySelector('#fm-stale').onchange = (e) => { FM.stale = +e.target.value; FM.stalePage = 0; fmStorage(); };
     box.querySelectorAll('table[id^=fm-]').forEach((t) => {
       const bar = t.nextElementSibling;
       const picked = () => [...t.querySelectorAll('input[data-p]:checked')].map((c) => c.dataset.p);
@@ -3060,22 +3107,29 @@
     $('#fm-lib').innerHTML = FM.libs.map((l) => `<option value="${esc(l.ID)}"${l.ID === FM.lib ? ' selected' : ''}>${esc(l.Name)} (${esc(l.Type)})</option>`).join('');
     const parts = FM.dir ? FM.dir.split('/') : [];
     $('#fm-crumbs').innerHTML = [`<a href="#" data-d="">/</a>`, ...parts.map((p, i) => `<a href="#" data-d="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</a>`)].join(' / ');
-    $('#fm-crumbs').querySelectorAll('a').forEach((a) => a.onclick = (e) => { e.preventDefault(); FM.dir = a.dataset.d; FM.sel.clear(); fmBrowse(); });
+    $('#fm-crumbs').querySelectorAll('a').forEach((a) => a.onclick = (e) => { e.preventDefault(); FM.dir = a.dataset.d; FM.sel.clear(); FM.page = 0; fmBrowse(); });
     const t = $('#fm-table');
     t.innerHTML = '<tr><td class="empty">Loading…</td></tr>';
     let d; try { d = await api('admin/files/list?lib=' + encodeURIComponent(FM.lib) + '&dir=' + encodeURIComponent(FM.dir)); } catch (x) { t.innerHTML = `<tr><td class="empty">${esc(x.message)}</td></tr>`; return; }
     FM.entries = d.entries;
-    t.innerHTML = `<tr><th style="width:26px"><input type="checkbox" id="fm-all"></th><th>Name</th><th>Size</th><th>Media</th><th>Last watched / played</th><th>Changed</th></tr>
+    const pages = Math.max(1, Math.ceil(d.entries.length / FM_PER));
+    if (FM.page >= pages) FM.page = pages - 1;
+    const from = FM.page * FM_PER, shown = d.entries.slice(from, from + FM_PER);
+    $('#fm-pager').innerHTML = fmPager(FM.page, d.entries.length, FM_PER, 'bpg');
+    $('#fm-pager').querySelectorAll('[data-bpg]').forEach((b) => b.onclick = () => { FM.page = +b.dataset.bpg; fmBrowse(); scrollTo(0, 0); });
+    t.innerHTML = `<tr><th style="width:26px"><input type="checkbox" id="fm-all" title="Select this page"></th><th>Name</th><th>Size</th><th>Media</th><th>Last watched / played</th><th>Changed</th></tr>
       ${FM.dir ? '<tr><td></td><td colspan="5"><a href="#" data-up>⬑ ..</a></td></tr>' : ''}
-      ${d.entries.map((e, i) => `<tr><td><input type="checkbox" data-i="${i}"${FM.sel.has(e.name) ? ' checked' : ''}></td>
+      ${shown.map((e, j) => { const i = from + j; return `<tr><td><input type="checkbox" data-i="${i}"${FM.sel.has(e.name) ? ' checked' : ''}></td>
         <td>${e.dir ? `<a href="#" data-in="${i}">📁 ${esc(e.name)}</a>` : `📄 ${esc(e.name)}`}${e.seeding ? ' <span title="Seeding">🌱</span>' : ''}</td>
         <td style="white-space:nowrap">${e.dir && !e.media ? '—' : size(e.size)}</td><td class="dim">${e.media || ''}</td>
-        <td class="dim" style="white-space:nowrap">${e.last ? ago(e.last) : ''}</td><td class="dim" style="white-space:nowrap">${new Date(e.mod * 1000).toLocaleDateString()}</td></tr>`).join('') || ''}
+        <td class="dim" style="white-space:nowrap">${e.last ? ago(e.last) : ''}</td><td class="dim" style="white-space:nowrap">${new Date(e.mod * 1000).toLocaleDateString()}</td></tr>`; }).join('')}
       ${d.entries.length ? '' : '<tr><td></td><td colspan="5" class="empty">Empty folder</td></tr>'}`;
     if (d.diskTotal) $('#fm-sel').title = `${size(d.diskFree)} free on this disk`;
-    t.querySelectorAll('[data-in]').forEach((a) => a.onclick = (e) => { e.preventDefault(); FM.dir = (FM.dir ? FM.dir + '/' : '') + d.entries[+a.dataset.in].name; FM.sel.clear(); fmBrowse(); });
-    const up = t.querySelector('[data-up]'); if (up) up.onclick = (e) => { e.preventDefault(); FM.dir = FM.dir.split('/').slice(0, -1).join('/'); FM.sel.clear(); fmBrowse(); };
-    t.querySelector('#fm-all').onchange = (e) => { FM.sel = new Set(e.target.checked ? d.entries.map((x) => x.name) : []); fmBrowse(); };
+    t.querySelectorAll('[data-in]').forEach((a) => a.onclick = (e) => { e.preventDefault(); FM.dir = (FM.dir ? FM.dir + '/' : '') + d.entries[+a.dataset.in].name; FM.sel.clear(); FM.page = 0; fmBrowse(); });
+    const up = t.querySelector('[data-up]'); if (up) up.onclick = (e) => { e.preventDefault(); FM.dir = FM.dir.split('/').slice(0, -1).join('/'); FM.sel.clear(); FM.page = 0; fmBrowse(); };
+    const allOn = shown.length && shown.every((x) => FM.sel.has(x.name));
+    t.querySelector('#fm-all').checked = !!allOn;
+    t.querySelector('#fm-all').onchange = (e) => { shown.forEach((x) => (e.target.checked ? FM.sel.add(x.name) : FM.sel.delete(x.name))); fmBrowse(); };
     t.querySelectorAll('input[data-i]').forEach((c) => c.onchange = () => { const n = d.entries[+c.dataset.i].name; c.checked ? FM.sel.add(n) : FM.sel.delete(n); fmSelInfo(); });
     fmSelInfo();
   }
@@ -3084,7 +3138,7 @@
     $('#fm-sel').textContent = n ? `${n} selected · ${size(tot)}` : '';
     $('#fm-ren').disabled = n !== 1; $('#fm-move').disabled = !n; $('#fm-del').disabled = !n;
   }
-  $('#fm-lib').onchange = (e) => { FM.lib = e.target.value; FM.dir = ''; FM.sel.clear(); fmBrowse(); };
+  $('#fm-lib').onchange = (e) => { FM.lib = e.target.value; FM.dir = ''; FM.sel.clear(); FM.page = 0; fmBrowse(); };
   $('#fm-mkdir').onclick = () => modal(`<h3>New folder in ${esc(FM.dir || '/')}</h3><input id="nm" placeholder="Name"><div class="row"><button data-close>Cancel</button><button class="primary" id="ok">Create</button></div>`, (b, close) => {
     b.querySelector('#ok').onclick = async () => { try { await api('admin/files/mkdir', { method: 'POST', body: { dir: FM.lib + '/' + FM.dir, name: b.querySelector('#nm').value } }); close(); fmBrowse(); } catch (x) { toast(x.message); } };
   });

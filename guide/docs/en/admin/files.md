@@ -6,14 +6,14 @@
 
 - **Disk** — how full each disk the libraries are on is.
 - **Libraries** — how many files each holds and their size; **Browse** opens one.
-- **Biggest files** — the 60 largest, with when anyone last watched or played them.
-- **Not watched or played for** 30 / 90 / 180 / 365 days — what nobody has opened in that long (and how much room it takes): the first things to clear when the disk fills up.
+- **Biggest files** — every file, largest first, 50 to a page, with when anyone last watched or played them.
+- **Not watched or played for** 30 / 90 / 180 / 365 days — what nobody has opened in that long (and how much room it takes): the first things to clear when the disk fills up. Also 50 to a page.
 
 Tick files in these lists to **➜ Move to…** or **🗑 Delete** them.
 
 ## Browse {#browse}
 
-Pick a library, open folders (the path at the top goes back up). Folder sizes count the media in them; 🌱 marks what's seeding. Tick files or folders, then:
+Pick a library, open folders (the path at the top goes back up). Folder sizes count the media in them; 🌱 marks what's seeding. A big folder shows 100 to a page; the box at the top ticks the page you're on, and ticks stay when you change pages. Tick files or folders, then:
 
 - **➜ Move to…** — pick a library and a folder in it (or **＋ New folder here**), then **Move here**. It warns when songs go into a video library or the other way round (they wouldn't show there).
 - **✎ Rename** one file or folder (not while it's seeding — move it instead).

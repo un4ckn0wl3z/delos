@@ -173,17 +173,21 @@ func (s *Server) handleFilesOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(libs, func(i, j int) bool { return libs[i].Size > libs[j].Size })
 	sort.Slice(all, func(i, j int) bool { return all[i].Size > all[j].Size })
-	largest := all
-	if len(largest) > 60 {
-		largest = largest[:60]
+	const per = 50
+	page := func(list []fileRow, n int) []fileRow {
+		from := n * per
+		if from < 0 || from >= len(list) {
+			return []fileRow{}
+		}
+		return list[from:min(len(list), from+per)]
 	}
-	var stale []fileRow
+	bigPage, _ := strconv.Atoi(r.URL.Query().Get("bigPage"))
+	stalePage, _ := strconv.Atoi(r.URL.Query().Get("stalePage"))
+	var staleAll []fileRow
 	var staleSize int64
 	for _, f := range all {
 		if f.Last < staleBefore && !strings.HasPrefix(f.Path, "_") {
-			if len(stale) < 120 {
-				stale = append(stale, f)
-			}
+			staleAll = append(staleAll, f)
 			staleSize += f.Size
 		}
 	}
@@ -191,7 +195,9 @@ func (s *Server) handleFilesOverview(w http.ResponseWriter, r *http.Request) {
 	for _, d := range disks {
 		dl = append(dl, map[string]uint64{"total": d[0], "free": d[1]})
 	}
-	writeJSON(w, 200, map[string]any{"libs": libs, "largest": largest, "stale": stale, "staleSize": staleSize, "staleDays": staleDays, "disks": dl, "rtorrent": seed != nil})
+	writeJSON(w, 200, map[string]any{"libs": libs, "disks": dl, "rtorrent": seed != nil, "per": per,
+		"largest": page(all, bigPage), "largestTotal": len(all), "bigPage": bigPage,
+		"stale": page(staleAll, stalePage), "staleTotal": len(staleAll), "stalePage": stalePage, "staleSize": staleSize, "staleDays": staleDays})
 }
 
 // ---------------------------------------------------------------- browsing
