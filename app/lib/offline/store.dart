@@ -46,8 +46,10 @@ class OfflineItem {
   int watched = 0, added = 0;
   // ⏭ an episode's intro and end credits, as the server knew them when it was saved (0 = none)
   double introStart = 0, introEnd = 0, creditsStart = 0;
-  // a song's lyrics, kept for playing it with no server (LRC, or plain text)
+  // a song's lyrics, kept for playing it with no server (LRC, or plain text), and their
+  // translation if an admin had one made: {lang, mode, synced, plain}
   String lyricsSynced = '', lyricsPlain = '';
+  Map<String, String> lyricsTr = {};
   // a video's subtitles from outside its file (a .srt next to it on the server, a translation):
   // [{title, lang, file}] — WebVTT files kept in <store>/subs
   List<Map<String, String>> extraSubs = [];
@@ -71,6 +73,7 @@ class OfflineItem {
         if (creditsStart > 0 || introEnd > 0) ...{'introStart': introStart, 'introEnd': introEnd, 'creditsStart': creditsStart},
         if (lyricsSynced.isNotEmpty) 'lyricsSynced': lyricsSynced,
         if (lyricsPlain.isNotEmpty) 'lyricsPlain': lyricsPlain,
+        if (lyricsTr.isNotEmpty) 'lyricsTr': lyricsTr,
         if (extraSubs.isNotEmpty) 'extraSubs': extraSubs,
       };
 
@@ -127,6 +130,7 @@ class OfflineItem {
       ..creditsStart = d('creditsStart')
       ..lyricsSynced = s('lyricsSynced')
       ..lyricsPlain = s('lyricsPlain')
+      ..lyricsTr = j['lyricsTr'] is Map ? {for (final e in (j['lyricsTr'] as Map).entries) '${e.key}': '${e.value}'} : {}
       ..extraSubs = [
         for (final x in (j['extraSubs'] as List? ?? const []))
           if (x is Map) {for (final e in x.entries) '${e.key}': '${e.value}'}
@@ -465,6 +469,8 @@ class OfflineStore extends ChangeNotifier {
       final d = await api.lyrics(it.serverPath, refresh: refresh);
       it.lyricsSynced = '${d['synced'] ?? ''}';
       it.lyricsPlain = '${d['plain'] ?? ''}';
+      final tr = d['tr'];
+      it.lyricsTr = tr is Map ? {for (final e in tr.entries) '${e.key}': '${e.value ?? ''}'} : {};
       if (it.lyricsSynced.isNotEmpty || it.lyricsPlain.isNotEmpty) changed();
       return true;
     } catch (_) {

@@ -60,6 +60,22 @@ The box shows *reading pictures: 120 of 1400*, then the lines being translated.
 
 A file the translator gets wrong (lines merged or split) is retried in smaller parts until every line lines up, so the timing always stays the original's. Lines it can't translate keep their original words.
 
+## See what's sent {#preview}
+
+**👁 Preview** in the translate box builds the first request for the first file it would translate — the instructions (with the film's or song's details and your notes) and the lines — and shows it, **without sending anything**. While a translation runs, **What was sent last** under the log shows the latest request.
+
+## Song lyrics {#lyrics}
+
+Songs get their **lyrics** translated the same way — an admin starts it:
+
+- an **album** or a **playlist**: **🌐 Lyrics** at the top of its page;
+- **one song**: on **Now playing**, **🌐 Translate** under the lyrics;
+- songs or folders in **📁 Files** (music libraries) → **🌐 Subtitles…**.
+
+The whole song goes in one request, with its title, artist, album, year and genres, so the translator sees all of it. The translation keeps each line's timing, and is kept for everyone (it's offline too, on songs saved to a device). If the song's lyrics change later (picked or edited by hand), the old translation isn't shown until it's translated again.
+
+**Show the lyrics as** sets how the songs show by default: **the original** (the default), **original with the translation under each line**, or **only the translation**. **Set for these songs only** changes that for songs already translated, without translating. Listeners can switch with **Original / Both / Translation** under the lyrics (in the apps: the 🌐 button at the top of the lyrics) for as long as the song plays; the next song comes back to its own default. Admins also get **✓ default for this song** there.
+
 ## Remove one {#remove}
 
 In **📁 Files**, tick one video and click **🌐 Subtitles…**: its translations and the words read from its pictures are listed with **✕ remove**.

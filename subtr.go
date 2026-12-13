@@ -15,7 +15,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/sha1"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,7 +95,8 @@ type trTrack struct {
 	Lines  int    `json:"lines"`
 	At     int64  `json:"at"`
 	Srt    string `json:"srt,omitempty"`  // the .srt written next to the video (its name)
-	Kind   string `json:"kind,omitempty"` // "" = a translation, "ocr" = picture subtitles read as text
+	Kind   string `json:"kind,omitempty"` // "" = a translation, "ocr" = picture subtitles read as text, "lyrics" = a song's
+	Mode   string `json:"mode,omitempty"` // lyrics: how the song shows by default (orig | both | tr)
 }
 
 type trStore struct {
@@ -111,6 +114,14 @@ func openTrStore(dataDir string) *trStore {
 }
 
 func (st *trStore) file(id string) string { return filepath.Join(st.dir, id+".vtt") }
+
+// fileOf: where a track's text is — WebVTT, or for song lyrics JSON (trLyrics).
+func (st *trStore) fileOf(t trTrack) string {
+	if t.Kind == "lyrics" {
+		return filepath.Join(st.dir, t.ID+".json")
+	}
+	return st.file(t.ID)
+}
 
 func (st *trStore) saveLocked() {
 	os.MkdirAll(st.dir, 0o755)
@@ -132,7 +143,7 @@ func (st *trStore) put(key string, t trTrack, vtt []byte) (old *trTrack, err err
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	os.MkdirAll(st.dir, 0o755)
-	if err := os.WriteFile(st.file(t.ID), vtt, 0o644); err != nil {
+	if err := os.WriteFile(st.fileOf(t), vtt, 0o644); err != nil {
 		return nil, err
 	}
 	list := st.m[key][:0:0]
@@ -140,7 +151,7 @@ func (st *trStore) put(key string, t trTrack, vtt []byte) (old *trTrack, err err
 		if x.Lang == t.Lang && x.Kind == t.Kind {
 			x := x
 			old = &x
-			os.Remove(st.file(x.ID))
+			os.Remove(st.fileOf(x))
 			continue
 		}
 		list = append(list, x)
@@ -159,7 +170,7 @@ func (st *trStore) remove(key, id string) *trTrack {
 		if x.ID == id {
 			x := x
 			gone = &x
-			os.Remove(st.file(x.ID))
+			os.Remove(st.fileOf(x))
 			continue
 		}
 		list = append(list, x)
@@ -206,7 +217,7 @@ func (st *trStore) forget(key string) {
 	for k, v := range st.m {
 		if k == key || strings.HasPrefix(k, key+"/") {
 			for _, t := range v {
-				os.Remove(st.file(t.ID))
+				os.Remove(st.fileOf(t))
 			}
 			delete(st.m, k)
 			changed = true
@@ -239,6 +250,7 @@ type trJob struct {
 	Done       int      `json:"done"`
 	Current    string   `json:"current,omitempty"`
 	Phase      string   `json:"phase,omitempty"` // reading (picture subtitles) | translating
+	Sent       *trSent  `json:"sent,omitempty"`  // the last request to the translator
 	Lines      int      `json:"lines"`           // of the current file
 	LinesDone  int      `json:"linesDone"`       //
 	Translated int      `json:"translated"`
@@ -249,6 +261,33 @@ type trJob struct {
 	Started    int64    `json:"started"`
 	Log        []string `json:"log"`
 	cancel     context.CancelFunc
+}
+
+// trSent: what went to the translator (its instructions, the lines), as the box shows it.
+type trSent struct {
+	File   string `json:"file"`
+	System string `json:"system"`
+	User   string `json:"user"`
+}
+
+type (
+	ctxKeySent    struct{} // func(system, user string): told what's sent
+	ctxKeyPreview struct{} // set: build the request, send nothing (errPreview)
+	ctxKeyLyrics  struct{} // set: these are song lyrics
+)
+
+var errPreview = errors.New("preview")
+
+// sentTo tells the job (or a preview) what is about to go to the translator; errPreview when
+// this is only a preview.
+func sentTo(ctx context.Context, system, user string) error {
+	if h, ok := ctx.Value(ctxKeySent{}).(func(string, string)); ok {
+		h(system, user)
+	}
+	if ctx.Value(ctxKeyPreview{}) != nil {
+		return errPreview
+	}
+	return nil
 }
 
 type subTr struct {
@@ -295,6 +334,8 @@ func (s *Server) subtrRoutes(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("POST /api/admin/subtr/test", s.adminOnly(s.handleSubtrTest))
 	mux.HandleFunc("POST /api/admin/subtr/sources", s.adminOnly(s.handleSubtrSources))
+	mux.HandleFunc("POST /api/admin/subtr/preview", s.adminOnly(s.handleSubtrPreview))
+	mux.HandleFunc("POST /api/admin/lyrics/mode", s.adminOnly(s.handleLyricsMode))
 	mux.HandleFunc("GET /api/admin/subtr/tracks", s.adminOnly(s.handleSubtrTracks))
 	mux.HandleFunc("POST /api/admin/subtr/remove", s.adminOnly(s.handleSubtrRemove))
 	mux.HandleFunc("POST /api/admin/subtr/workertoken", s.adminOnly(s.handleWorkerToken))
@@ -410,41 +451,71 @@ func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.subtrAdmin())
 }
 
-// POST /api/admin/subtr/start {paths: [files or folders], lib, show, title, lang, engine, redo}
-func (s *Server) handleSubtrStart(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		Paths             []string
-		Lib, Show, Title  string
-		Lang, Engine, OCR string
-		Redo              bool
-		Source            *srcChoice // nil: the best one
-	}
-	if !decodeJSON(w, r, &b) {
-		return
-	}
+// trRun: what a translation job was asked for.
+type trRun struct {
+	lang, engine, model string
+	redo                bool
+	eng                 translateFunc
+	rd                  *picReader
+	choice              *srcChoice
+	c                   SubTrSettings
+	lyricsMode          string // songs: how they show by default (orig | both | tr); "" = keep / orig
+}
+
+type subtrReq struct {
+	Paths             []string
+	Lib, Show, Title  string
+	Lang, Engine, OCR string
+	Redo              bool
+	Source            *srcChoice // nil: the best one
+	LyricsMode        string
+}
+
+// subtrPrepare: the job a start (or a preview) asks for, and its files; code+message on a problem.
+func (s *Server) subtrPrepare(b subtrReq, preview bool) (*trRun, []string, int, error) {
 	c := s.settings.Get().SubTr
 	if c.Off {
-		httpErr(w, 403, "subtitle translation is turned off (Settings → Subtitle translation)")
-		return
+		return nil, nil, 403, errors.New("subtitle translation is turned off (Settings → Subtitle translation)")
 	}
-	lang := cmpOr(strings.ToLower(strings.TrimSpace(b.Lang)), c.lang())
-	eng, model, err := s.translator(b.Engine, c)
-	if err != nil {
-		httpErr(w, 400, err.Error())
-		return
+	run := &trRun{lang: cmpOr(strings.ToLower(strings.TrimSpace(b.Lang)), c.lang()), engine: b.Engine, redo: b.Redo, choice: b.Source, c: c}
+	switch b.LyricsMode {
+	case "", "orig", "both", "tr":
+		run.lyricsMode = b.LyricsMode
+	default:
+		return nil, nil, 400, errors.New("show lyrics as: orig, both or tr")
 	}
-	var rd *picReader
+	var err error
+	if run.eng, run.model, err = s.translator(b.Engine, c, !preview); err != nil {
+		return nil, nil, 400, err
+	}
 	if b.OCR != "" {
-		if rd, err = s.picReader(b.OCR, c); err != nil {
-			httpErr(w, 400, err.Error())
-			return
+		if run.rd, err = s.picReader(b.OCR, c, !preview); err != nil {
+			return nil, nil, 400, err
 		}
 	}
 	files := s.subtrFiles(b.Paths, b.Lib, b.Show)
 	if len(files) == 0 {
-		httpErr(w, 400, "no video files there")
+		return nil, nil, 400, errors.New("no videos or songs there")
+	}
+	if run.choice != nil {
+		run.choice.single = len(files) == 1
+	}
+	return run, files, 0, nil
+}
+
+// POST /api/admin/subtr/start {paths: [files or folders] | lib, show; title, lang, engine, ocr,
+// source, redo, lyricsMode} — videos get subtitles, songs (music libraries) their lyrics
+func (s *Server) handleSubtrStart(w http.ResponseWriter, r *http.Request) {
+	var b subtrReq
+	if !decodeJSON(w, r, &b) {
 		return
 	}
+	run, files, code, err := s.subtrPrepare(b, false)
+	if err != nil {
+		httpErr(w, code, err.Error())
+		return
+	}
+	lang := run.lang
 	ctx, cancel := context.WithCancel(context.Background())
 	s.subtr.mu.Lock()
 	if s.subtr.job != nil && !s.subtr.job.Finished {
@@ -461,10 +532,7 @@ func (s *Server) handleSubtrStart(w http.ResponseWriter, r *http.Request) {
 	s.subtr.job = &trJob{Title: title, Lib: b.Lib, Show: b.Show, Lang: lang, Engine: b.Engine, Files: len(files), Started: time.Now().Unix(), Log: []string{}, cancel: cancel}
 	s.subtr.mu.Unlock()
 	log.Printf("subtitles: %s started translating %s into %s (%s, %d files)", userOf(r), title, lang, b.Engine, len(files))
-	if b.Source != nil {
-		b.Source.single = len(files) == 1
-	}
-	go s.runSubtr(ctx, files, lang, b.Redo, b.Engine, model, eng, rd, b.Source, c)
+	go s.runSubtr(ctx, files, run)
 	writeJSON(w, 200, map[string]any{"files": len(files)})
 }
 
@@ -488,7 +556,7 @@ func (s *Server) subtrFiles(paths []string, libID, show string) []string {
 	}
 	for _, p := range paths {
 		lib, abs, rel, err := s.libDir(p)
-		if err != nil || lib.Type == LibMusic {
+		if err != nil {
 			continue
 		}
 		fi, err := os.Stat(abs)
@@ -514,7 +582,13 @@ func (s *Server) subtrFiles(paths []string, libID, show string) []string {
 	return files
 }
 
-func (s *Server) runSubtr(ctx context.Context, files []string, lang string, redo bool, engine, model string, eng translateFunc, rd *picReader, choice *srcChoice, c SubTrSettings) {
+func (s *Server) runSubtr(ctx context.Context, files []string, run *trRun) {
+	// what goes to the translator, for "What was sent" in the box
+	ctx = context.WithValue(ctx, ctxKeySent{}, func(system, user string) {
+		s.subtr.update(func(j *trJob) {
+			j.Sent = &trSent{File: j.Current, System: clip(system, 12000), User: clip(user, 12000)}
+		})
+	})
 	defer s.subtr.update(func(j *trJob) {
 		j.Finished, j.Current = true, ""
 		if j.cancel != nil {
@@ -527,7 +601,7 @@ func (s *Server) runSubtr(ctx context.Context, files []string, lang string, redo
 			return
 		}
 		s.subtr.update(func(j *trJob) { j.Current, j.Done, j.Lines, j.LinesDone = key, i, 0, 0 })
-		res, err := s.translateFile(ctx, key, lang, redo, engine, model, eng, rd, choice, c)
+		res, err := s.translateOne(ctx, key, run)
 		name := key
 		if k := strings.LastIndex(name, "/"); k >= 0 {
 			name = name[k+1:]
@@ -550,8 +624,17 @@ func (s *Server) runSubtr(ctx context.Context, files []string, lang string, redo
 	}
 }
 
+// translateOne: a video's subtitles or a song's lyrics; "" when translated, else why it was skipped.
+func (s *Server) translateOne(ctx context.Context, key string, run *trRun) (string, error) {
+	if lib, _, _, err := s.libDir(key); err == nil && lib.Type == LibMusic {
+		return s.translateLyrics(ctx, key, run)
+	}
+	return s.translateFile(ctx, key, run)
+}
+
 // translateFile: "" when translated, else why it was skipped.
-func (s *Server) translateFile(ctx context.Context, key, lang string, redo bool, engine, model string, eng translateFunc, rd *picReader, choice *srcChoice, c SubTrSettings) (string, error) {
+func (s *Server) translateFile(ctx context.Context, key string, run *trRun) (string, error) {
+	lang, redo, engine, model, eng, rd, choice, c := run.lang, run.redo, run.engine, run.model, run.eng, run.rd, run.choice, run.c
 	_, abs, _, err := s.libDir(key)
 	if err != nil {
 		return "", err
@@ -603,6 +686,11 @@ func (s *Server) translateFile(ctx context.Context, key, lang string, redo bool,
 		}
 		if rd == nil {
 			return "picture subtitles (PGS / VobSub) — choose how to read them", nil
+		}
+		if ctx.Value(ctxKeyPreview{}) != nil {
+			p := info.Subs[pi]
+			return "", previewNote(fmt.Sprintf("Its subtitles are pictures (%s, %s): they're read first with %s — each request asks to read the words in up to %d pictures, exactly as written — then the words are translated like any subtitles.",
+				strings.ToUpper(cmpOr(p.Language, "und")), p.Codec, rd.model, rd.batch))
 		}
 		if cues, err = s.readPictures(ctx, key, abs, info, info.Subs[pi], rd); err != nil {
 			return "", err
@@ -800,7 +888,7 @@ func (s *Server) handleSubtrTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := s.settings.Get().SubTr
-	eng, _, err := s.translator(b.Engine, c)
+	eng, _, err := s.translator(b.Engine, c, true)
 	if err != nil {
 		httpErr(w, 400, err.Error())
 		return
@@ -823,7 +911,7 @@ type translateFunc func(ctx context.Context, in, prev []string, lang, notes stri
 
 var errLineCount = errors.New("the answer didn't have one line per subtitle")
 
-func (s *Server) translator(engine string, c SubTrSettings) (translateFunc, string, error) {
+func (s *Server) translator(engine string, c SubTrSettings, online bool) (translateFunc, string, error) {
 	switch engine {
 	case "api":
 		if c.APIURL == "" || c.APIModel == "" {
@@ -845,7 +933,7 @@ func (s *Server) translator(engine string, c SubTrSettings) (translateFunc, stri
 		if c.PCModel == "" {
 			return nil, "", errors.New("choose the Ollama model for your PC first (Settings → Subtitle translation)")
 		}
-		if on, _, _ := s.subtr.pc.state(); !on {
+		if on, _, _ := s.subtr.pc.state(); !on && online {
 			return nil, "", errors.New("your PC isn't connected: Delos Bridge has to be running there (Settings → Subtitle translation → Connect this PC)")
 		}
 		return func(ctx context.Context, in, prev []string, lang, notes string) ([]string, error) {
@@ -866,6 +954,9 @@ func translateSplit(ctx context.Context, eng translateFunc, in, prev []string, l
 		res, err = eng(ctx, in, prev, lang, notes)
 		if err == nil && len(res) == len(in) {
 			return res, nil
+		}
+		if errors.Is(err, errPreview) {
+			return nil, err
 		}
 		if err == nil || errors.Is(err, errLineCount) {
 			break
@@ -928,6 +1019,12 @@ func chatTranslate(ctx context.Context, chat func(context.Context, []chatMsg) (s
 		"Reply with only a JSON array of strings with exactly the same number of items, each the translation of the item at the same position — " +
 		"never merge, split, drop or reorder items. Write natural, spoken, short subtitle language that fits who is talking; keep names as they are; " +
 		"keep a line break (\\n) inside an item where it is; for an item that is only a sound or music description, translate it briefly in the same brackets."
+	if ctx.Value(ctxKeyLyrics{}) != nil {
+		sys = "You translate song lyrics into " + langName(lang) + ", so a listener can follow what the song says. The user sends a JSON array of the song's lines in order. " +
+			"Reply with only a JSON array of strings with exactly the same number of items, each the translation of the item at the same position — " +
+			"never merge, split, drop or reorder items, even when lines repeat (a chorus). Keep the meaning, the images and the mood of the song, in natural " +
+			langName(lang) + " that reads well (it needn't rhyme or fit the melody); keep names and words that are sung as they are (\"oh\", \"yeah\") as they are."
+	}
 	if notes != "" {
 		sys += "\n\n" + notes
 	}
@@ -938,6 +1035,9 @@ func chatTranslate(ctx context.Context, chat func(context.Context, []chatMsg) (s
 		user = "The lines just before, for context only (don't translate them): " + string(p) + "\n\n"
 	}
 	user += fmt.Sprintf("Translate these %d lines:\n%s", len(in), arr)
+	if err := sentTo(ctx, sys, user); err != nil {
+		return nil, err
+	}
 	out, err := chat(ctx, []chatMsg{{Role: "system", Content: sys}, {Role: "user", Content: user}})
 	if err != nil {
 		return nil, err
@@ -1068,6 +1168,10 @@ func deeplTranslate(ctx context.Context, key string, in, prev []string, lang, no
 		o["context"] = ctxText
 	}
 	body, _ := json.Marshal(o)
+	shown, _ := json.MarshalIndent(o, "", "  ")
+	if err := sentTo(ctx, "DeepL "+base+"/v2/translate (it takes no instructions; the context below goes in \"context\")", string(shown)); err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, "POST", base+"/v2/translate", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -1413,7 +1517,8 @@ var tesseractLangs = map[string]string{"eng": "eng", "tha": "tha", "jpn": "jpn",
 	"ger": "deu", "deu": "deu", "spa": "spa", "ita": "ita", "por": "por", "rus": "rus", "vie": "vie", "ind": "ind", "may": "msa", "ara": "ara",
 	"hin": "hin", "dut": "nld", "nld": "nld", "pol": "pol", "tur": "tur", "swe": "swe"}
 
-func (s *Server) picReader(route string, c SubTrSettings) (*picReader, error) {
+// online: check that the PC / the browser is there now (not for a preview).
+func (s *Server) picReader(route string, c SubTrSettings, online bool) (*picReader, error) {
 	b64 := func(imgs [][]byte) []string {
 		out := make([]string, len(imgs))
 		for i, b := range imgs {
@@ -1442,7 +1547,7 @@ func (s *Server) picReader(route string, c SubTrSettings) (*picReader, error) {
 		if c.PCVisionModel == "" {
 			return nil, errors.New("choose the Ollama vision model for your PC first (Settings → Subtitle translation)")
 		}
-		if on, _, _ := s.subtr.pc.state(); !on {
+		if on, _, _ := s.subtr.pc.state(); !on && online {
 			return nil, errors.New("your PC isn't connected: Delos Bridge has to be running there")
 		}
 		return &picReader{route: route, model: c.PCVisionModel, batch: 6, read: func(ctx context.Context, imgs [][]byte, lang string) ([]string, error) {
@@ -1453,7 +1558,7 @@ func (s *Server) picReader(route string, c SubTrSettings) (*picReader, error) {
 			return countLines(readJSONLines(out))(len(imgs))
 		}}, nil
 	case "browser":
-		if on, _, _ := s.subtr.browser.state(); !on {
+		if on, _, _ := s.subtr.browser.state(); !on && online {
 			return nil, errors.New("keep the translate box open in this browser: it reads the pictures")
 		}
 		return &picReader{route: route, model: "Tesseract", batch: 20, read: func(ctx context.Context, imgs [][]byte, lang string) ([]string, error) {
@@ -1726,3 +1831,272 @@ func (s *Server) handleSubtrSources(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"files": len(files), "looked": looked, "tracks": out})
 }
+
+// ---------------------------------------------------------------- song lyrics
+
+// trLyrics: a song's translated lyrics as kept: the same LRC times as the original, and which
+// original it was made from (when that changes, the translation no longer fits and isn't shown).
+type trLyrics struct {
+	Synced string `json:"synced,omitempty"`
+	Plain  string `json:"plain,omitempty"`
+	Src    string `json:"src"`
+}
+
+func lyricsHash(l Lyrics) string {
+	sum := sha1.Sum([]byte(l.Synced + "\x00" + l.Plain))
+	return hex.EncodeToString(sum[:8])
+}
+
+// lyricsTranslation: the translation to show with these lyrics — the default language's, else the
+// newest — or nil (none, or the lyrics changed since).
+func (s *Server) lyricsTranslation(key string, l Lyrics) *lyricsTr {
+	if l.Synced == "" && l.Plain == "" {
+		return nil
+	}
+	var pick *trTrack
+	want := s.settings.Get().SubTr.lang()
+	for _, t := range s.subtr.store.list(key) {
+		if t.Kind != "lyrics" {
+			continue
+		}
+		if t := t; pick == nil || t.Lang == want || (pick.Lang != want && t.At > pick.At) {
+			pick = &t
+		}
+	}
+	if pick == nil {
+		return nil
+	}
+	b, err := os.ReadFile(s.subtr.store.fileOf(*pick))
+	if err != nil {
+		return nil
+	}
+	var tl trLyrics
+	if json.Unmarshal(b, &tl) != nil || tl.Src != lyricsHash(l) {
+		return nil
+	}
+	return &lyricsTr{Lang: pick.Lang, Mode: cmpOr(pick.Mode, "orig"), Synced: tl.Synced, Plain: tl.Plain}
+}
+
+var lrcStampRe = regexp.MustCompile(`^((?:\[\d+:\d+(?:[.:]\d+)?\])+)(.*)$`)
+
+// translateLyrics: a song's lyrics into run.lang, the whole song in one request (with its title,
+// artist, album) so the translator sees all of it. "" when translated, else why not.
+func (s *Server) translateLyrics(ctx context.Context, key string, run *trRun) (string, error) {
+	_, abs, _, err := s.libDir(key)
+	if err != nil {
+		return "", err
+	}
+	fi, err := os.Stat(abs)
+	if err != nil {
+		return "", err
+	}
+	l := s.songLyrics(ctx, key, abs, fi, false)
+	if l.Synced == "" && l.Plain == "" {
+		return "no lyrics", nil
+	}
+	var old *trTrack
+	for _, t := range s.subtr.store.list(key) {
+		if t.Kind == "lyrics" && t.Lang == run.lang {
+			t := t
+			old = &t
+		}
+	}
+	if old != nil && !run.redo {
+		if run.lyricsMode != "" && run.lyricsMode != old.Mode {
+			s.subtr.store.setMode(key, old.ID, run.lyricsMode)
+			return "already translated (now shown as " + run.lyricsMode + ")", nil
+		}
+		return "already translated", nil
+	}
+	// the lines: LRC keeps each line's times, so line i of the translation is line i of the song
+	src := l.Plain
+	if l.Synced != "" {
+		src = l.Synced
+	}
+	lines := strings.Split(strings.ReplaceAll(src, "\r", ""), "\n")
+	pre := make([]string, len(lines))
+	text := make([]string, len(lines))
+	var todo []int
+	for i, ln := range lines {
+		if l.Synced != "" {
+			if m := lrcStampRe.FindStringSubmatch(ln); m != nil {
+				pre[i], ln = m[1], m[2]
+			} else {
+				pre[i], ln = ln, "" // [ar: …] and other tags stay as they are
+			}
+		}
+		if text[i] = strings.TrimSpace(ln); text[i] != "" {
+			todo = append(todo, i)
+		}
+	}
+	if len(todo) == 0 {
+		return "no lyrics", nil
+	}
+	s.subtr.update(func(j *trJob) { j.Phase, j.Lines, j.LinesDone = "translating", len(todo), 0 })
+	var hint []string
+	if !run.c.NoAbout {
+		if a := s.aboutSong(key); a != "" {
+			hint = append(hint, "The song (for context):\n"+a)
+		}
+	}
+	if run.c.Notes != "" {
+		hint = append(hint, "Notes from the admin:\n"+run.c.Notes)
+	}
+	notes := strings.Join(hint, "\n\n")
+	ctx = context.WithValue(ctx, ctxKeyLyrics{}, true)
+	out := make([]string, len(lines))
+	const per = 150 // a whole song at once; very long ones in parts
+	for k := 0; k < len(todo); k += per {
+		idx := todo[k:min(len(todo), k+per)]
+		in := make([]string, len(idx))
+		for n, i := range idx {
+			in[n] = text[i]
+		}
+		var prev []string
+		for n := max(0, k-run.c.context()); n < k; n++ {
+			prev = append(prev, text[todo[n]])
+		}
+		res, err := translateSplit(ctx, run.eng, in, prev, run.lang, notes, 0)
+		if err != nil {
+			return "", err
+		}
+		for n, i := range idx {
+			out[i] = strings.TrimSpace(strings.ReplaceAll(res[n], "\n", " "))
+		}
+		s.subtr.update(func(j *trJob) { j.LinesDone = k + len(idx) })
+	}
+	tl := trLyrics{Src: lyricsHash(l)}
+	tr := make([]string, len(lines))
+	for i := range lines {
+		tr[i] = pre[i] + out[i]
+		if l.Synced != "" && out[i] != "" {
+			tr[i] = pre[i] + " " + out[i]
+		}
+	}
+	if l.Synced != "" {
+		tl.Synced = strings.Join(tr, "\n")
+		tl.Plain = lrcPlain(tl.Synced)
+	} else {
+		tl.Plain = strings.Join(tr, "\n")
+	}
+	b, _ := json.Marshal(tl)
+	mode := run.lyricsMode
+	if mode == "" && old != nil {
+		mode = old.Mode
+	}
+	t := trTrack{ID: fmt.Sprintf("%x%04x", time.Now().UnixNano(), rand.IntN(0x10000)), Kind: "lyrics", Lang: run.lang, Mode: cmpOr(mode, "orig"),
+		From: l.Source, Engine: run.engine, Model: run.model, Lines: len(todo), At: time.Now().Unix()}
+	if _, err := s.subtr.store.put(key, t, b); err != nil {
+		return "", err
+	}
+	return "", nil
+}
+
+// aboutSong: title, artist, album, year and genres from the song's tags.
+func (s *Server) aboutSong(key string) string {
+	it, ok := s.itemByPath(key)
+	if !ok {
+		return ""
+	}
+	var b []string
+	add := func(label, v string) {
+		if v = strings.TrimSpace(v); v != "" {
+			b = append(b, label+": "+v)
+		}
+	}
+	add("Title", cmpOr(it.Title, strings.TrimSuffix(it.Name, filepath.Ext(it.Name))))
+	add("Artist", cmpOr(it.Artist, it.AlbumArtist))
+	album := it.Album
+	if album != "" && it.Year > 0 {
+		album += fmt.Sprintf(" (%d)", it.Year)
+	}
+	add("Album", album)
+	add("Genres", strings.Join(it.Genres, ", "))
+	return strings.Join(b, "\n")
+}
+
+func (st *trStore) setMode(key, id, mode string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for i, t := range st.m[key] {
+		if t.ID == id {
+			st.m[key][i].Mode = mode
+			st.saveLocked()
+			return true
+		}
+	}
+	return false
+}
+
+// POST /api/admin/lyrics/mode {paths, mode}: how these songs' lyrics show by default
+// (orig | both | tr), for the translations they have.
+func (s *Server) handleLyricsMode(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Paths []string
+		Mode  string
+	}
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	if b.Mode != "orig" && b.Mode != "both" && b.Mode != "tr" {
+		httpErr(w, 400, "mode: orig, both or tr")
+		return
+	}
+	n := 0
+	for _, key := range s.subtrFiles(b.Paths, "", "") {
+		for _, t := range s.subtr.store.list(key) {
+			if t.Kind == "lyrics" && s.subtr.store.setMode(key, t.ID, b.Mode) {
+				n++
+			}
+		}
+	}
+	writeJSON(w, 200, map[string]any{"songs": n})
+}
+
+// ---------------------------------------------------------------- preview
+
+// POST /api/admin/subtr/preview (as start) → {file, system, user, note, skipped}: what would go to
+// the translator for the first file it would translate — built, not sent.
+func (s *Server) handleSubtrPreview(w http.ResponseWriter, r *http.Request) {
+	var b subtrReq
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	run, files, code, err := s.subtrPrepare(b, true)
+	if err != nil {
+		httpErr(w, code, err.Error())
+		return
+	}
+	run.redo = true // show it even for a file done before
+	var got *trSent
+	ctx := context.WithValue(r.Context(), ctxKeyPreview{}, true)
+	ctx = context.WithValue(ctx, ctxKeySent{}, func(system, user string) { got = &trSent{System: system, User: user} })
+	var skipped []string
+	for i, key := range files {
+		if i == 8 {
+			break
+		}
+		res, err := s.translateOne(ctx, key, run)
+		if got != nil {
+			got.File = key
+			writeJSON(w, 200, map[string]any{"file": got.File, "system": got.System, "user": got.User, "skipped": skipped})
+			return
+		}
+		var pe previewNote
+		if errors.As(err, &pe) {
+			writeJSON(w, 200, map[string]any{"file": key, "note": string(pe), "skipped": skipped})
+			return
+		}
+		if err != nil && !errors.Is(err, errPreview) {
+			skipped = append(skipped, path.Base(key)+": "+err.Error())
+		} else if res != "" {
+			skipped = append(skipped, path.Base(key)+": "+res)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"note": "nothing would be translated in the first files", "skipped": skipped})
+}
+
+// previewNote: a preview that stops before anything is sent (picture subtitles to read first).
+type previewNote string
+
+func (p previewNote) Error() string { return string(p) }

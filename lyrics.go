@@ -29,6 +29,17 @@ type Lyrics struct {
 	Checked int64  `json:"checked"`
 	// picked: chosen by hand from an LRCLIB search ("Artist – Track")
 	Pick string `json:"pick,omitempty"`
+	// a translation an admin had made (subtr.go), with how the song shows by default
+	Tr *lyricsTr `json:"tr,omitempty"`
+}
+
+// lyricsTr: the song's lyrics translated — the same LRC times as the original, so line i of
+// one is line i of the other. Mode: orig (only the original) | both | tr (only the translation).
+type lyricsTr struct {
+	Lang   string `json:"lang"`
+	Mode   string `json:"mode"`
+	Synced string `json:"synced,omitempty"`
+	Plain  string `json:"plain,omitempty"`
 }
 
 var lyricsMu sync.Mutex // one LRCLIB lookup at a time (be polite)
@@ -60,31 +71,37 @@ func (s *Server) handleLyrics(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 404, err.Error())
 		return
 	}
+	l := s.songLyrics(r.Context(), rel, abs, fi, r.URL.Query().Get("refresh") != "")
+	l.Tr = s.lyricsTranslation(rel, l)
+	writeJSON(w, 200, l)
+}
+
+// songLyrics: a song's lyrics — written in by hand, else (cached) a .lrc beside it, its tags or LRCLIB.
+func (s *Server) songLyrics(ctx context.Context, rel, abs string, fi os.FileInfo, refresh bool) Lyrics {
 	// written in by hand: before anything else
 	if l, ok := s.manualLyrics(rel); ok {
-		writeJSON(w, 200, l)
-		return
+		return l
 	}
 	// the lookup source is part of the key: switching it looks again
 	sum := sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d|%s", rel, fi.Size(), fi.ModTime().Unix(), s.lrclibBase())))
 	cache := filepath.Join(s.cfg.CacheDir, "lyrics", hex.EncodeToString(sum[:10])+".json")
-	if r.URL.Query().Get("refresh") == "" {
+	if !refresh {
 		if b, err := os.ReadFile(cache); err == nil {
 			var l Lyrics
 			// "not found" is retried after a week (LRCLIB grows)
 			if json.Unmarshal(b, &l) == nil && (l.Synced != "" || l.Plain != "" || time.Now().Unix()-l.Checked < 7*86400) {
-				writeJSON(w, 200, l)
-				return
+				l.Tr = nil
+				return l
 			}
 		}
 	}
-	l := s.findLyrics(r.Context(), rel, abs)
+	l := s.findLyrics(ctx, rel, abs)
 	l.Checked = time.Now().Unix()
 	if b, err := json.Marshal(l); err == nil {
 		os.MkdirAll(filepath.Dir(cache), 0o755)
 		os.WriteFile(cache, b, 0o644)
 	}
-	writeJSON(w, 200, l)
+	return l
 }
 
 func (s *Server) findLyrics(ctx context.Context, rel, abs string) Lyrics {

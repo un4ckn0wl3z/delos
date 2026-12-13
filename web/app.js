@@ -1414,7 +1414,8 @@
     // The Files tab in admin has the same for any files / folders.
     function subtrDialog(o) {
       let timer = null, closed = false;
-      detailModal(`<h2>🌐 Translate subtitles — ${esc(o.title)}</h2><div id="sd-body" class="smkv-dim2">Loading…</div>`, async (root) => {
+      const music = !!o.music; // songs: their lyrics
+      detailModal(`<h2>🌐 Translate ${music ? 'lyrics' : 'subtitles'} — ${esc(o.title)}</h2><div id="sd-body" class="smkv-dim2">Loading…</div>`, async (root) => {
         const body = root.querySelector('#sd-body');
         let d; try { d = await api('admin/subtr'); } catch (x) { body.textContent = x.message; return; }
         const gone = () => !body.isConnected || !$('#smkv-detail').classList.contains('show');
@@ -1422,25 +1423,47 @@
         const first = ['pc', 'api', 'deepl'].find((k) => d.engines[k]);
         body.className = '';
         if (!d.on) { body.innerHTML = '<p class="smkv-dim2">Subtitle translation is turned off — Admin → Settings → Subtitle translation.</p>'; return; }
-        body.innerHTML = `<p class="smkv-dim2">Each ${o.show ? 'episode' : 'file'}'s best text subtitles (English first; its own or a .srt beside it) are translated ahead of time, one file after the other, and show as a new subtitle track for everyone. A video with only picture subtitles (PGS / VobSub) has them read first, if you choose how below. ${first ? '' : 'Set a translator up first: Admin → Settings → Subtitle translation.'}</p>
+        const lyricsHelp = `<p class="smkv-dim2">Each song's lyrics are translated ahead of time — the whole song at once, with its title, artist and album — and kept with the same timing, for everyone. ${first ? '' : 'Set a translator up first: Admin → Settings → Subtitle translation.'}</p>`;
+        body.innerHTML = (music ? lyricsHelp : '') + `<p class="smkv-dim2"${music ? ' hidden' : ''}>Each ${o.show ? 'episode' : 'file'}'s best text subtitles (English first; its own or a .srt beside it) are translated ahead of time, one file after the other, and show as a new subtitle track for everyone. A video with only picture subtitles (PGS / VobSub) has them read first, if you choose how below. ${first ? '' : 'Set a translator up first: Admin → Settings → Subtitle translation.'}</p>
           <div style="margin:10px 0"><b>Who translates</b>
             ${eng('pc', 'Your PC', d.pc.online ? (d.pcModel ? '· ' + esc(d.pcModel) : '· choose its model in Admin → Settings') : '· not connected (Admin → Settings → Subtitle translation)')}
             ${eng('api', 'LLM API', d.apiModel ? '· ' + esc(d.apiModel) : '· not set up')}
             ${eng('deepl', 'DeepL', d.deeplKeySet ? '' : '· not set up')}</div>
-          <div style="margin:0 0 10px"><b>Translate from</b><br><select id="sd-src" style="margin-top:4px;max-width:100%"><option value="">The best one (English first)</option></select></div>
-          <div style="margin:0 0 10px"><b>Picture subtitles</b> <span class="smkv-dim2">(PGS / VobSub — when there are no text ones, or one is picked above)</span><br>
+          <div style="margin:0 0 10px"${music ? '' : ' hidden'}><b>Show the lyrics as</b> <span class="smkv-dim2">(the songs' default — listeners can switch while they listen)</span><br>
+            <select id="sd-mode" style="margin-top:4px;max-width:100%"><option value="orig">The original</option><option value="both">Original with the translation under each line</option><option value="tr">Only the translation</option></select>
+            <button class="smkv-btn2" id="sd-setmode" title="Only change how the songs translated before show — nothing is translated">Set for these songs only</button></div>
+          <div style="margin:0 0 10px"${music ? ' hidden' : ''}><b>Translate from</b><br><select id="sd-src" style="margin-top:4px;max-width:100%"><option value="">The best one (English first)</option></select></div>
+          <div style="margin:0 0 10px"${music ? ' hidden' : ''}><b>Picture subtitles</b> <span class="smkv-dim2">(PGS / VobSub — when there are no text ones, or one is picked above)</span><br>
             <select id="sd-ocr" style="margin-top:4px;max-width:100%"><option value="">Skip those videos</option>
               <option value="api"${d.ocr.api ? '' : ' disabled'}>Read with the LLM API${d.apiVisionModel || d.apiModel ? ' · ' + esc(d.apiVisionModel || d.apiModel) : ' (not set up)'}</option>
               <option value="pc"${d.ocr.pc ? '' : ' disabled'}>Read on your PC${d.pcVisionModel ? ' · ' + esc(d.pcVisionModel) : ' (choose its vision model in Admin → Settings)'}${d.pc.online ? '' : ' (not connected)'}</option>
               <option value="browser">Read in this browser (Tesseract, free — keep this box open)</option></select></div>
           <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>Into <input id="sd-lang" value="${esc(d.lang)}" style="width:70px" title="${esc(Object.entries(d.langs || {}).map(([c, n]) => c + ' ' + n).join(', '))}"></label>
             <label class="smkv-check" title="Also when it already has subtitles in that language (its own, a .srt beside it, or translated before — that translation is replaced)"><input type="checkbox" id="sd-redo"> translate anyway, even if it has them already</label>
-            <span style="flex:1"></span><button class="smkv-btn2" id="sd-stop" hidden>Cancel</button><button class="smkv-primary" id="sd-go"${first ? '' : ' disabled'}>Translate</button></div>
+            <span style="flex:1"></span><button class="smkv-btn2" id="sd-prev" title="See what would be sent to the translator for the first ${music ? 'song' : 'file'} — nothing is sent"${first ? '' : ' disabled'}>👁 Preview</button><button class="smkv-btn2" id="sd-stop" hidden>Cancel</button><button class="smkv-primary" id="sd-go"${first ? '' : ' disabled'}>Translate</button></div>
+          <div id="sd-pv"></div>
 
           <div id="sd-st" style="margin-top:12px"></div>`;
         if (first) body.querySelector(`input[value=${first}]`).checked = true;
+        if (music) body.querySelector('#sd-redo').parentElement.lastChild.textContent = ' translate again the ones done before';
+        // the request as it would go: built on the server, nothing sent
+        const req = () => { const e = body.querySelector('input[name=sd-eng]:checked'), src = body.querySelector('#sd-src').value;
+          return { lib: o.lib || '', show: o.show || '', paths: o.paths || [], title: o.title, engine: e && e.value, ocr: music ? '' : body.querySelector('#sd-ocr').value,
+            source: !music && src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked, lyricsMode: music ? body.querySelector('#sd-mode').value : '' }; };
+        const pv = body.querySelector('#sd-pv');
+        body.querySelector('#sd-prev').onclick = async () => {
+          pv.innerHTML = '<div class="smkv-dim2" style="margin-top:8px">Building…</div>';
+          let p; try { p = await apiPost('admin/subtr/preview', req()); } catch (x) { pv.innerHTML = `<div class="smkv-dim2" style="margin-top:8px">${esc(x.message)}</div>`; return; }
+          pv.innerHTML = `<div class="smkv-pv">${p.file ? `<div class="smkv-dim2">For <b>${esc(p.file.split('/').pop())}</b>${p.system ? ' — the first request:' : ''}</div>` : ''}
+            ${p.note ? `<div class="smkv-dim2">${esc(p.note)}</div>` : ''}
+            ${p.system ? `<div class="smkv-dim2">Instructions</div><pre>${esc(p.system)}</pre><div class="smkv-dim2">Lines</div><pre>${esc(p.user)}</pre>` : ''}
+            ${p.skipped && p.skipped.length ? `<details><summary class="smkv-dim2">Skipped before it (${p.skipped.length})</summary><pre>${esc(p.skipped.join('\n'))}</pre></details>` : ''}</div>`;
+        };
+        body.querySelector('#sd-setmode').onclick = async () => {
+          try { const r = await apiPost('admin/lyrics/mode', { paths: o.paths || [], mode: body.querySelector('#sd-mode').value }); toast(r.songs ? `${r.songs} songs changed` : 'No translated songs here yet'); LY.cache.clear(); if (LY.path) { LY.path = ''; drawLyrics(); } } catch (x) { toast(x.message); }
+        };
         // the tracks to translate from (one film: its own; a series: those of its first episodes)
-        apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.paths || [] }).then((s) => {
+        if (!music) apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.paths || [] }).then((s) => {
           const kind = (t) => t.extra === 'file' ? '.srt file' : t.extra === 'ocr' ? 'read from pictures' : t.text ? t.codec : /pgs/i.test(t.codec) ? 'picture (PGS)' : t.codec === 'dvd_subtitle' ? 'picture (VobSub)' : 'picture';
           const sel = body.querySelector('#sd-src');
           if (!sel) return;
@@ -1473,16 +1496,16 @@
             st.innerHTML = `<div class="smkv-dim2">${running ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · ${j.phase === 'reading' ? 'reading pictures: ' : ''}${j.linesDone} of ${j.lines}${j.phase === 'reading' ? '' : ' lines'}` : ''}${ocrState ? ' · 🔎 ' + esc(ocrState) : ''}`
               : `Done — ${j.translated} translated${j.skipped ? `, ${j.skipped} skipped` : ''}${j.failed ? `, ${j.failed} failed` : ''}${j.cancelled ? ' (cancelled)' : ''}. Pick the new track under 💬 in the player.`}</div>
               ${running ? `<div class="smkv-pbar" style="position:relative;height:6px;border-radius:3px;margin:6px 0"><i style="width:${pct}%"></i></div>` : ''}
-              ${j.log && j.log.length ? `<details${running ? '' : ' open'} style="margin:6px 0"><summary class="smkv-dim2" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:180px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}`;
+              ${j.log && j.log.length ? `<details${running ? '' : ' open'} style="margin:6px 0"><summary class="smkv-dim2" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:180px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}
+              ${j.sent ? `<details style="margin:6px 0"${st.querySelector('details.sent[open]') ? ' open' : ''} class="sent"><summary class="smkv-dim2" style="cursor:pointer">What was sent last (${esc((j.sent.file || '').split('/').pop())})</summary><div class="smkv-pv"><pre>${esc(j.sent.system)}</pre><pre>${esc(j.sent.user)}</pre></div></details>` : ''}`;
           }
           was = running && mine;
           timer = setTimeout(poll, running ? 1500 : 3000);
         }
         go.onclick = async () => {
-          const e = body.querySelector('input[name=sd-eng]:checked'), ocr = body.querySelector('#sd-ocr').value;
-          if (ocr === 'browser') await ocrStart();
-          const src = body.querySelector('#sd-src').value;
-          try { await apiPost('admin/subtr/start', { lib: o.lib || '', show: o.show || '', paths: o.paths || [], title: o.title, engine: e && e.value, ocr, source: src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked }); } catch (x) { return toast(x.message); }
+          const r = req();
+          if (r.ocr === 'browser') await ocrStart();
+          try { await apiPost('admin/subtr/start', r); } catch (x) { return toast(x.message); }
           clearTimeout(timer); poll();
         };
         stop.onclick = async () => { try { await apiPost('admin/subtr/cancel', {}); } catch (_) {} };
@@ -1748,7 +1771,7 @@
               ${fromTxt(a.owners) ? `<div class="smkv-dim2" style="margin:2px 0 6px">📦 ${esc(fromTxt(a.owners))}</div>` : ''}
               <div class="smkv-chips">${[...a.genres].map((g) => `<a href="${mbase(lib)}/genres/${encodeURIComponent(g)}">${esc(g)}</a>`).join('')}</div>
               <button class="smkv-primary" id="smkv-playall">▶ Play</button> <button id="smkv-shufall">🔀 Shuffle</button> <button id="smkv-pladd" title="Play next, add to queue, or add to a playlist">＋ Queue / playlist</button>${canSave() ? ' <button id="smkv-zip" title="Save the album to this computer (.zip)">⬇ Download</button>' : ''}
-              ${a.tracks.every((t) => canEditPath(t.path)) ? '<button id="smkv-aedit">✎ Edit album</button>' : ''}</div></div>
+              ${a.tracks.every((t) => canEditPath(t.path)) ? '<button id="smkv-aedit">✎ Edit album</button>' : ''}${BR.me && BR.me.admin ? ' <button id="smkv-atr" title="Translate the album\'s lyrics (admins)">🌐 Lyrics</button>' : ''}</div></div>
           ${trackTable(a.tracks.filter((t) => matchQ(t.title, t.artist)), false, lib)}`;
         const ae = $('#smkv-aedit');
         if (ae) ae.onclick = () => editDialog({ lib: lib !== '_all' ? lib : a.tracks[0].path.split('/')[0], title: a.album, keys: a.tracks.map((t) => t.path),
@@ -1758,6 +1781,7 @@
         $('#smkv-shufall').onclick = () => playQueue(shuffle([...a.tracks]), 0);
         $('#smkv-pladd').onclick = (e) => addToPlaylist(a.tracks, e.currentTarget);
         if ($('#smkv-zip')) $('#smkv-zip').onclick = () => downloadZip(a.tracks, `${a.artist} - ${a.album}`);
+        if ($('#smkv-atr')) $('#smkv-atr').onclick = () => subtrDialog({ music: true, paths: a.tracks.map((t) => t.path), title: a.album });
       }
       draw();
     }
@@ -1863,7 +1887,7 @@
             <div><div class="smkv-dim2">${theirs ? `PUBLIC PLAYLIST · BY <a href="#/u/${encodeURIComponent(pl.owner)}">${esc(pl.owner)}</a>` : pl.public ? 'PLAYLIST · 🌐 PUBLIC' : 'PLAYLIST · 🔒 PRIVATE'}</div><h2>${esc(pl.name)}</h2>
               <div class="smkv-facts">${tracks.length} songs · ${fmtTime(total)}${missing ? ` · <span title="Their files are gone, or you can't open their library any more">${missing} unavailable</span>` : ''}${theirs && pl.plays ? ` · played ${pl.plays}×` : ''}</div>
               <button class="smkv-primary" id="smkv-playall" ${tracks.length ? '' : 'disabled'}>▶ Play</button> <button id="smkv-shufall" ${tracks.length ? '' : 'disabled'}>🔀 Shuffle</button>
-              <button id="smkv-plq" ${tracks.length ? '' : 'disabled'} title="Play next or add to the queue">＋ Queue</button> ${theirs ? '<button id="smkv-plcopy" title="Keep your own copy of this playlist">＋ Save a copy</button>' : `${feat('publicPlaylists') && !guest() ? `<button id="smkv-plpub" title="${pl.public ? 'Others see it now (Listen now → Playlists from others). Make it private again' : 'Let others see it in Listen now → Playlists from others (they only get the songs they can open)'}">${pl.public ? '🌐 Public' : '🔒 Private'}</button> ` : ''}<button id="smkv-plren">✎ Rename</button> <button id="smkv-pldel">🗑 Delete</button>`}${canSave() && tracks.length ? ' <button id="smkv-zip" title="Save the playlist to this computer (.zip, in playlist order)">⬇ Download</button>' : ''}</div></div>
+              <button id="smkv-plq" ${tracks.length ? '' : 'disabled'} title="Play next or add to the queue">＋ Queue</button> ${theirs ? '<button id="smkv-plcopy" title="Keep your own copy of this playlist">＋ Save a copy</button>' : `${feat('publicPlaylists') && !guest() ? `<button id="smkv-plpub" title="${pl.public ? 'Others see it now (Listen now → Playlists from others). Make it private again' : 'Let others see it in Listen now → Playlists from others (they only get the songs they can open)'}">${pl.public ? '🌐 Public' : '🔒 Private'}</button> ` : ''}<button id="smkv-plren">✎ Rename</button> <button id="smkv-pldel">🗑 Delete</button>`}${canSave() && tracks.length ? ' <button id="smkv-zip" title="Save the playlist to this computer (.zip, in playlist order)">⬇ Download</button>' : ''}${BR.me && BR.me.admin && tracks.length ? ' <button id="smkv-pltr" title="Translate the lyrics of the playlist\'s songs (admins)">🌐 Lyrics</button>' : ''}</div></div>
           ${shown.length ? `<table class="smkv-tracks smkv-pltracks">${shown.map((t, i) => `<tr data-i="${i}" draggable="true" class="${A.cur && A.cur.path === t.path ? 'on' : ''}">
             <td class="n smkv-grip" title="Drag to reorder">⠿</td><td><b>${esc(t.title || t.name)}</b><div class="smkv-dim2">${esc(t.artist || '')}${t.album ? ' · ' + esc(t.album) : ''}${ownerOfPath(t.path) ? ` · <span class="smkv-from">👤 ${esc(ownerOfPath(t.path))}</span>` : ''}</div></td>
             <td class="d">${t.duration ? fmtTime(t.duration) : ''}</td>
@@ -1875,6 +1899,7 @@
           try { Object.assign(pl, await apiSend('PUT', 'playlists/' + encodeURIComponent(id), { public: !pl.public })); toast(pl.public ? '🌐 Public — others see it in Listen now' : '🔒 Private again'); draw(); } catch (x) { toast(x.message); }
         };
         if ($('#smkv-zip')) $('#smkv-zip').onclick = () => downloadZip(tracks, pl.name, true);
+        if ($('#smkv-pltr')) $('#smkv-pltr').onclick = () => subtrDialog({ music: true, paths: tracks.map((t) => t.path), title: pl.name });
         $('#smkv-plq').onclick = (e) => addToPlaylist(tracks, e.currentTarget);
         if (theirs) {
           $('#smkv-plcopy').onclick = async () => {
@@ -2029,7 +2054,7 @@
     }
 
     // ------------------------------------------------------------ lyrics (synced when we can get them)
-    const LY = { path: null, data: null, lines: [], idx: -1, cache: new Map(), userScroll: 0 };
+    const LY = { path: null, data: null, lines: [], tr: [], mode: 'orig', idx: -1, cache: new Map(), userScroll: 0 };
     function parseLrc(text) {
       let offset = 0; const out = [];
       for (const raw of String(text || '').replace(/\r/g, '').split('\n')) {
@@ -2062,18 +2087,32 @@
       }
       if (LY.path !== path) return; // the song changed meanwhile
       LY.data = d; LY.lines = d.synced ? parseLrc(d.synced) : [];
+      // a translation (subtr.go): its lines line up with the original's (same times); the song's
+      // own default mode, which a listener can switch for as long as it plays
+      LY.tr = d.tr && d.tr.synced ? parseLrc(d.tr.synced).map((l) => l.text) : [];
+      if (LY.tr.length !== LY.lines.length) LY.tr = [];
+      LY.mode = d.tr ? d.tr.mode || 'orig' : 'orig';
+      paintLyrics(box, path, d);
+    }
+    function paintLyrics(box, path, d) {
+      const trPlain = d.tr && d.tr.plain ? d.tr.plain.split('\n') : [];
+      const hasTr = !!(d.tr && (LY.tr.length || trPlain.length));
+      const line = (orig, tr) => LY.mode === 'tr' && tr ? esc(tr) : LY.mode === 'both' && tr ? `${esc(orig)}<span class="smkv-lyr-tr">${esc(tr)}</span>` : esc(orig);
+      const modes = hasTr ? `<div class="smkv-lyr-modes" title="How to show the lyrics now (the song's default comes back next time)">${[['orig', 'Original'], ['both', 'Both'], ['tr', 'Translation']].map(([k, n]) => `<button data-lm="${k}" class="${LY.mode === k ? 'on' : ''}">${n}</button>`).join('')}${BR.me && BR.me.admin && LY.mode !== (d.tr.mode || 'orig') ? ' <button class="smkv-link" data-lmset title="Make this how the song shows for everyone">✓ default for this song</button>' : ''}</div>` : '';
+      const admin = BR.me && BR.me.admin && A.cur ? ` · <button class="smkv-link" data-lyrtr title="Translate these lyrics (admins)">🌐 ${hasTr ? 'Translated (' + esc(d.tr.lang) + ')' : 'Translate'}</button>` : '';
       const edit = canEdit() ? ` · <button class="smkv-link" data-lyrfind title="Search LRCLIB yourself — for songs whose title or artist differ from the original">🔎 ${d.source ? 'Wrong lyrics? Find' : 'Find lyrics'}</button> · <button class="smkv-link" data-lyredit>✎ ${d.source ? 'Edit' : 'Add lyrics'}</button>` : '';
       const srcName = { lrclib: 'Lyrics from LRCLIB', file: 'Lyrics from a .lrc file', manual: 'Lyrics added by hand', picked: 'Lyrics from LRCLIB, chosen by hand' }[d.source] || 'Lyrics from the file';
-      const src = d.source ? `<div class="smkv-lyr-src">${srcName}${d.pick ? `: <i>${esc(d.pick)}</i>` : ''}${LY.lines.length ? ' · synced' : ''}${edit}</div>` : '';
+      const src = d.source ? `${modes}<div class="smkv-lyr-src">${srcName}${d.pick ? `: <i>${esc(d.pick)}</i>` : ''}${LY.lines.length ? ' · synced' : ''}${edit}${admin}</div>` : '';
       if (LY.lines.length) {
-        box.innerHTML = `<div class="smkv-lyr-lines">${LY.lines.map((l, i) => `<p data-i="${i}" class="${l.text ? '' : 'gap'}">${esc(l.text) || '♪'}</p>`).join('')}</div>${src}`;
+        box.innerHTML = `<div class="smkv-lyr-lines">${LY.lines.map((l, i) => `<p data-i="${i}" class="${l.text ? '' : 'gap'}">${l.text ? line(l.text, LY.tr[i]) : '♪'}</p>`).join('')}</div>${src}`;
         box.querySelectorAll('p[data-i]').forEach((p) => p.onclick = () => aSeek(LY.lines[+p.dataset.i].t + 0.05));
         const sc = box.querySelector('.smkv-lyr-lines');
         sc.addEventListener('wheel', () => { LY.userScroll = Date.now(); }, { passive: true });
         sc.addEventListener('touchmove', () => { LY.userScroll = Date.now(); }, { passive: true });
         lyrTick(true);
       } else if (d.plain) {
-        box.innerHTML = `<div class="smkv-lyr-lines plain">${esc(d.plain)}</div>${src}`;
+        const tl = trPlain.length === d.plain.split('\n').length ? trPlain : [];
+        box.innerHTML = `<div class="smkv-lyr-lines plain">${d.plain.split('\n').map((l, i) => line(l, tl[i])).join('\n')}</div>${src}`;
       } else {
         box.innerHTML = `<div class="smkv-dim2 smkv-lyr-msg">No lyrics found for this song.<br><button class="smkv-link" id="smkv-lyr-again">Search again</button>${canEdit() ? ' · <button class="smkv-link" data-lyrfind>🔎 Find lyrics</button> · <button class="smkv-link" data-lyredit>✎ Add lyrics</button>' : ''}</div>`;
         box.querySelector('#smkv-lyr-again').onclick = () => drawLyrics(true);
@@ -2082,6 +2121,13 @@
       if (eb) eb.onclick = () => lyricsEditor(box, path, d);
       const fb = box.querySelector('[data-lyrfind]');
       if (fb) fb.onclick = () => lyricsFinder(box, path, d);
+      box.querySelectorAll('[data-lm]').forEach((b) => b.onclick = () => { LY.mode = b.dataset.lm; LY.idx = -1; paintLyrics(box, path, d); });
+      const ms = box.querySelector('[data-lmset]');
+      if (ms) ms.onclick = async () => {
+        try { await apiPost('admin/lyrics/mode', { paths: [path], mode: LY.mode }); d.tr.mode = LY.mode; toast('Default changed'); paintLyrics(box, path, d); } catch (x) { toast(x.message); }
+      };
+      const tb = box.querySelector('[data-lyrtr]');
+      if (tb) tb.onclick = () => subtrDialog({ music: true, paths: [path], title: A.cur.title || A.cur.name, done: () => { LY.cache.delete(path); LY.path = ''; drawLyrics(); } });
     }
     // admins / editors: search LRCLIB by hand (a song tagged with a Thai title, "Track 01", a typo…)
     // and pick the right one — saved like lyrics written in by hand, for everyone (lyrics.go)
@@ -8006,6 +8052,11 @@ body.smkv-mpfx .smkv-seekfx>input{background:transparent!important}
 .smkv-lyr-edit .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .smkv-lyr-edit [data-a=now]{cursor:pointer;margin-left:auto}
 .smkv-lyr-find{display:flex;flex-direction:column;gap:8px;height:100%;overflow:auto}
+.smkv-lyr-tr{display:block;font-size:.72em;font-weight:500;opacity:.75;margin-top:2px}
+.smkv-lyr-modes{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin:6px 0 0}
+.smkv-lyr-modes [data-lm]{background:#1b212b;border:1px solid #2b3442;color:#aeb7c4;border-radius:14px;padding:3px 10px;font-size:12px;cursor:pointer}
+.smkv-lyr-modes [data-lm].on{background:#2c5ad8;border-color:#2c5ad8;color:#fff}
+.smkv-pv pre{white-space:pre-wrap;font-size:11.5px;max-height:220px;overflow:auto;background:#0d1117;border:1px solid #222a35;border-radius:6px;padding:8px;margin:4px 0 8px}
 .smkv-lyr-find .row{display:flex;gap:6px;flex-wrap:wrap}
 .smkv-lyr-find input{flex:1;min-width:120px;background:#0d1015;color:#e8ecf2;border:1px solid #2d3542;border-radius:6px;padding:6px 9px;font:inherit}
 .smkv-lyr-find .hit{border:1px solid #232a35;border-radius:8px;background:#11151c}

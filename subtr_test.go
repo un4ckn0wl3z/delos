@@ -125,7 +125,7 @@ func TestChatTranslate(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := &Server{subtr: &subTr{}}
-	eng, _, err := s.translator("api", SubTrSettings{APIURL: srv.URL + "/v1", APIKey: "k", APIModel: "m"})
+	eng, _, err := s.translator("api", SubTrSettings{APIURL: srv.URL + "/v1", APIKey: "k", APIModel: "m"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestChatTranslate(t *testing.T) {
 	if calls.Load() != 3 {
 		t.Fatal("calls", calls.Load())
 	}
-	eng, _, _ = s.translator("api", SubTrSettings{APIURL: srv.URL + "/v1", APIKey: "wrong", APIModel: "m"})
+	eng, _, _ = s.translator("api", SubTrSettings{APIURL: srv.URL + "/v1", APIKey: "wrong", APIModel: "m"}, true)
 	calls.Store(0)
 	if _, err := translateSplit(context.Background(), eng, in, nil, "th", "", 0); err == nil || !strings.Contains(err.Error(), "bad key") || calls.Load() != 1 {
 		t.Fatal(err, calls.Load())

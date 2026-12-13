@@ -42,24 +42,44 @@ List<LrcLine> parseLrc(String text) {
 }
 
 class Lyrics {
-  Lyrics(this.synced, this.plain, this.source);
+  Lyrics(this.synced, this.plain, this.source, {this.trSynced = const [], this.trPlain = '', this.mode = 'orig', this.trLang = ''});
   final List<LrcLine> synced;
   final String plain;
   final String source;
   bool get empty => synced.isEmpty && plain.trim().isEmpty;
+
+  /// A translation an admin had made (the server's subtr.go): the same times as [synced], so
+  /// line i of one is line i of the other. [mode]: how the song shows by default —
+  /// orig | both | tr; a listener can switch while it plays.
+  final List<LrcLine> trSynced;
+  final String trPlain;
+  final String mode, trLang;
+  bool get hasTr => (trSynced.isNotEmpty && trSynced.length == synced.length) || (synced.isEmpty && trPlain.trim().isNotEmpty);
+
+  /// From the server's /api/lyrics answer (or what a saved song kept of it).
+  factory Lyrics.fromServer(Map d, String source) {
+    final synced = '${d['synced'] ?? ''}';
+    final tr = d['tr'] is Map ? d['tr'] as Map : const {};
+    final trSynced = '${tr['synced'] ?? ''}';
+    return Lyrics(synced.isEmpty ? const [] : parseLrc(synced), '${d['plain'] ?? ''}', source,
+        trSynced: trSynced.isEmpty ? const [] : parseLrc(trSynced), trPlain: '${tr['plain'] ?? ''}', mode: '${tr['mode'] ?? 'orig'}', trLang: '${tr['lang'] ?? ''}');
+  }
 }
 
 final _cache = <String, Lyrics>{};
 
 /// A song saved on this device: its kept lyrics, or the server's (kept now) when there are none
 /// yet and the server can be asked — source 'offline' when it couldn't.
+final _askedOnce = <String>{}; // saved songs whose lyrics were asked for again this run (a translation since)
+
 Future<Lyrics> _savedLyrics(OfflineItem it, bool refresh) async {
-  if (refresh || (it.lyricsSynced.isEmpty && it.lyricsPlain.isEmpty)) {
+  final online = OfflineStore.instance.api?.settings.server == it.server;
+  if (refresh || (it.lyricsSynced.isEmpty && it.lyricsPlain.isEmpty) || (online && _askedOnce.add(it.id))) {
     final api = OfflineStore.instance.api;
     final asked = api != null && api.settings.server == it.server && await OfflineStore.instance.keepLyrics(api, it, refresh: refresh);
     if (!asked && it.lyricsSynced.isEmpty && it.lyricsPlain.isEmpty) return Lyrics(const [], '', 'offline');
   }
-  return Lyrics(it.lyricsSynced.isEmpty ? const [] : parseLrc(it.lyricsSynced), it.lyricsPlain, 'saved');
+  return Lyrics.fromServer({'synced': it.lyricsSynced, 'plain': it.lyricsPlain, if (it.lyricsTr.isNotEmpty) 'tr': it.lyricsTr}, 'saved');
 }
 
 /// Lyrics for [t]: the server looks in the .lrc next to the song, its tags and LRCLIB.
@@ -87,8 +107,7 @@ Future<Lyrics> loadLyrics(AudioController audio, Item t, {bool refresh = false})
   } else {
     try {
       final d = await audio.api.lyrics(t.path, refresh: refresh);
-      final synced = (d['synced'] as String?) ?? '';
-      l = Lyrics(synced.isEmpty ? const [] : parseLrc(synced), (d['plain'] as String?) ?? '', (d['source'] as String?) ?? '');
+      l = Lyrics.fromServer(d, (d['source'] as String?) ?? '');
     } catch (_) {
       l = Lyrics(const [], '', 'offline'); // couldn't ask: try again next time
     }
@@ -109,6 +128,7 @@ class LyricsView extends StatefulWidget {
 class _LyricsViewState extends State<LyricsView> {
   String? _path;
   Lyrics? _lyr;
+  String _mode = 'orig'; // the song's default (the admin's), switched here only while it plays
   bool _loading = false;
   int _idx = -1;
   final _scroll = ScrollController();
@@ -165,6 +185,7 @@ class _LyricsViewState extends State<LyricsView> {
     if (!mounted || _path != t.path) return;
     setState(() {
       _lyr = l;
+      _mode = l.hasTr ? l.mode : 'orig';
       _loading = false;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _follow(jump: true));
@@ -241,22 +262,31 @@ class _LyricsViewState extends State<LyricsView> {
             itemBuilder: (context, i) {
               final line = l.synced[i];
               final on = i == _idx;
+              final tr = l.hasTr && i < l.trSynced.length ? l.trSynced[i].text : '';
+              final main = _mode == 'tr' && tr.isNotEmpty ? tr : line.text;
               return InkWell(
                 key: _keys.putIfAbsent(i, () => GlobalKey()),
                 borderRadius: BorderRadius.circular(8),
                 onTap: () => audio.seek(Duration(milliseconds: (line.time * 1000).round() + 50)),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
-                  child: AnimatedDefaultTextStyle(
-                    duration: const Duration(milliseconds: 250),
-                    style: TextStyle(
-                      fontSize: line.text.isEmpty ? 16 : 24,
-                      height: 1.3,
-                      fontWeight: FontWeight.w700,
-                      color: on ? Colors.white : Colors.white30,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    AnimatedDefaultTextStyle(
+                      duration: const Duration(milliseconds: 250),
+                      style: TextStyle(
+                        fontSize: main.isEmpty ? 16 : 24,
+                        height: 1.3,
+                        fontWeight: FontWeight.w700,
+                        color: on ? Colors.white : Colors.white30,
+                      ),
+                      child: Text(main.isEmpty ? '♪' : main),
                     ),
-                    child: Text(line.text.isEmpty ? '♪' : line.text),
-                  ),
+                    if (_mode == 'both' && tr.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(tr, style: TextStyle(fontSize: 16, height: 1.3, fontWeight: FontWeight.w500, color: on ? Colors.white70 : Colors.white24)),
+                      ),
+                  ]),
                 ),
               );
             },
@@ -264,14 +294,27 @@ class _LyricsViewState extends State<LyricsView> {
         ),
       );
     } else {
+      final orig = l.plain.split('\n');
+      final tr = l.hasTr ? l.trPlain.split('\n') : const <String>[];
+      final paired = tr.length == orig.length;
       body = SingleChildScrollView(
         padding: const EdgeInsets.all(24),
-        child: Text(l.plain, style: const TextStyle(fontSize: 17, height: 1.7, color: Color(0xFFD6DBE3))),
+        child: _mode == 'orig' || !l.hasTr
+            ? Text(l.plain, style: const TextStyle(fontSize: 17, height: 1.7, color: Color(0xFFD6DBE3)))
+            : _mode == 'tr' || !paired
+                ? Text(l.trPlain, style: const TextStyle(fontSize: 17, height: 1.7, color: Color(0xFFD6DBE3)))
+                : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    for (var i = 0; i < orig.length; i++) ...[
+                      Text(orig[i], style: const TextStyle(fontSize: 17, height: 1.5, color: Color(0xFFD6DBE3))),
+                      if (tr[i].trim().isNotEmpty) Text(tr[i], style: const TextStyle(fontSize: 14, height: 1.4, color: Color(0xFF8B95A5))),
+                      const SizedBox(height: 6),
+                    ],
+                  ]),
       );
     }
     final src = l == null || l.empty
         ? ''
-        : '${switch (l.source) { 'lrclib' => 'Lyrics from LRCLIB', 'picked' => 'Lyrics from LRCLIB, chosen by hand', 'manual' => 'Lyrics added by hand', 'file' => 'Lyrics from a .lrc file', _ => 'Lyrics from the file' }}${l.synced.isNotEmpty ? ' · synced' : ''}';
+        : '${l.hasTr ? 'Translated (${l.trLang}) · ' : ''}${switch (l.source) { 'lrclib' => 'Lyrics from LRCLIB', 'picked' => 'Lyrics from LRCLIB, chosen by hand', 'manual' => 'Lyrics added by hand', 'file' => 'Lyrics from a .lrc file', _ => 'Lyrics from the file' }}${l.synced.isNotEmpty ? ' · synced' : ''}';
     return Scaffold(
       backgroundColor: const Color(0xFF0E1116),
       appBar: AppBar(
@@ -283,6 +326,21 @@ class _LyricsViewState extends State<LyricsView> {
                 Text(t.artist, style: const TextStyle(fontSize: 12, color: Color(0xFF8B95A5))),
               ]),
         actions: [
+          if (l != null && l.hasTr)
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.translate),
+              tooltip: 'Translation',
+              initialValue: _mode,
+              onSelected: (m) => setState(() {
+                _mode = m;
+                _idx = -1;
+                WidgetsBinding.instance.addPostFrameCallback((_) => _follow(jump: true));
+              }),
+              itemBuilder: (_) => [
+                for (final (k, n) in [('orig', 'Original'), ('both', 'Original + translation'), ('tr', 'Translation only')])
+                  CheckedPopupMenuItem(value: k, checked: _mode == k, child: Text(n)),
+              ],
+            ),
           if (_canFind(t) && l != null && !l.empty)
             IconButton(icon: const Icon(Icons.manage_search), tooltip: 'Wrong lyrics? Find them', onPressed: () => _find(t!)),
           IconButton(icon: Icon(audio.playing ? Icons.pause : Icons.play_arrow), onPressed: audio.toggle),

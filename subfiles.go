@@ -157,6 +157,9 @@ func (s *Server) extraSubs(key, abs string) []extraSub {
 		}
 	}
 	for _, t := range tracks {
+		if t.Kind == "lyrics" {
+			continue
+		}
 		kind, title := "translated", "Translated"
 		if t.Kind == "ocr" {
 			kind, title = "ocr", "Read from pictures"
