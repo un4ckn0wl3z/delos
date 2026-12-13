@@ -858,6 +858,10 @@
     // ---- series (TV libraries, and S01E02 files found in movie / plain-folder libraries)
     const epNums = (e) => { const out = []; for (let n = e.episode; n <= Math.max(e.episode, e.episodeEnd || 0); n++) out.push(n); return out; };
     const epLabel = (e) => e.episode ? (e.episodeEnd > e.episode ? `E${e.episode}–${e.episodeEnd}` : 'E' + e.episode) : '';
+    // job boxes redraw every second or two: the Log stays open or shut as the admin left it (null: not drawn yet),
+    // and before the lines are counted the box says which step it's on (listening, characters…), from the log
+    const logOpen = (box) => { const d = box && box.querySelector('details.log'); return d ? d.open : null; };
+    const stepOf = (j) => { const l = (j.log || []).slice(-1)[0] || ''; return /^\s/.test(l) ? ' · ' + esc(l.trim()) : ''; };
     const epName = (e) => e.episode ? (e.season ? 'S' + String(e.season).padStart(2, '0') : '') + epLabel(e).replace(/E(\d+)/g, (m, n) => 'E' + n.padStart(2, '0')) : (e.name || e.path.split('/').pop());
     // episodes not on the server: from TMDB's season list when matched, otherwise the gaps before the last one we have
     function missingEps(d, sh, eps, season) {
@@ -1395,7 +1399,7 @@
             const one = j.path ? ' (this episode and the ones around it)' : '';
             st.innerHTML = `<div class="smkv-dim2">${j.phase === 'reading' ? `Reading ${j.done} of ${j.total}${one}${j.current ? ' — ' + esc(j.current) : ''}` : j.phase === 'comparing' ? 'Comparing…' : j.phase === 'done' ? (j.path ? `Done — ${esc((j.log || []).slice(-1)[0] || '')}` : `Done — intro in ${j.found} of ${j.total}, credits in ${j.credits}${j.kept ? `, ${j.kept} set by hand kept` : ''}`) : esc(j.phase)}</div>
               ${running ? `<div class="smkv-pbar" style="position:relative;height:6px;border-radius:3px;margin:6px 0"><i style="width:${pct}%"></i></div>` : ''}
-              ${j.log && j.log.length ? `<details${running ? '' : ' open'} style="margin:6px 0"><summary class="smkv-dim2" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:160px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}`;
+              ${j.log && j.log.length ? `<details class="log"${(logOpen(st) ?? !running) ? ' open' : ''} style="margin:6px 0"><summary class="smkv-dim2" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:160px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}`;
             if (!running && poll.wasRunning) results();
           }
           poll.wasRunning = running && mine;
@@ -1540,10 +1544,10 @@
           else if (!mine) st.innerHTML = `<div class="smkv-dim2">Busy with ${esc(j.title)} — this one can start when it's done.</div>`;
           else {
             const pct = j.lines ? Math.round(j.linesDone / j.lines * 100) : 0;
-            st.innerHTML = `<div class="smkv-dim2">${running ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · ${j.phase === 'reading' ? 'reading pictures: ' : ''}${j.linesDone} of ${j.lines}${j.phase === 'reading' ? '' : ' lines'}` : ''}${ocrState ? ' · 🔎 ' + esc(ocrState) : ''}`
+            st.innerHTML = `<div class="smkv-dim2">${running ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · ${j.phase === 'reading' ? 'reading pictures: ' : ''}${j.linesDone} of ${j.lines}${j.phase === 'reading' ? '' : ' lines'}` : stepOf(j)}${ocrState ? ' · 🔎 ' + esc(ocrState) : ''}`
               : `Done — ${j.translated} translated${j.skipped ? `, ${j.skipped} skipped` : ''}${j.failed ? `, ${j.failed} failed` : ''}${j.cancelled ? ' (cancelled)' : ''}. Pick the new track under 💬 in the player.`}</div>
               ${running ? `<div class="smkv-pbar" style="position:relative;height:6px;border-radius:3px;margin:6px 0"><i style="width:${pct}%"></i></div>` : ''}
-              ${j.log && j.log.length ? `<details${running ? '' : ' open'} style="margin:6px 0"><summary class="smkv-dim2" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:180px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}
+              ${j.log && j.log.length ? `<details class="log"${(logOpen(st) ?? !running) ? ' open' : ''} style="margin:6px 0"><summary class="smkv-dim2" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:180px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}
               ${j.sent ? `<details style="margin:6px 0"${st.querySelector('details.sent[open]') ? ' open' : ''} class="sent"><summary class="smkv-dim2" style="cursor:pointer">What was sent last (${esc((j.sent.file || '').split('/').pop())})</summary><div class="smkv-pv"><pre>${esc(j.sent.system)}</pre><pre>${esc(j.sent.user)}</pre></div></details>` : ''}`;
           }
           was = running && mine;

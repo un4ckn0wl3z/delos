@@ -45,6 +45,8 @@ func (s *Server) voiceHints(ctx context.Context, key, abs string, cues []subCue,
 	hints := make([]string, len(cues))
 	switch route {
 	case "pitch":
+		s.subtr.update(func(j *trJob) { j.Phase = "listening" })
+		s.subtr.logf("  voices: listening on the server…")
 		f0, err := s.cuePitch(ctx, abs, cues)
 		if err != nil {
 			return nil, err
@@ -105,15 +107,21 @@ func genderOf(f0 float64) string {
 func (s *Server) cuePitch(ctx context.Context, abs string, cues []subCue) ([]float64, error) {
 	name, args := lowPriority(s.cfg.FFmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", abs,
 		"-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", fmt.Sprint(pitchRate), "-f", "s16le", "-")
-	cmd := exec.CommandContext(ctx, name, args...)
+	// stopped once the last line is heard: the rest of the sound (end credits…) isn't read, and
+	// ffmpeg would wait for it to be read forever
+	run, stop := context.WithCancel(ctx)
+	cmd := exec.CommandContext(run, name, args...)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
+		stop()
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
+		stop()
 		return nil, err
 	}
 	defer cmd.Wait()
+	defer stop() // before the Wait
 	order := make([]int, len(cues))
 	for i := range order {
 		order[i] = i

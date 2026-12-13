@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"math"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A voice-like sound (a fundamental with harmonics) at 120 Hz reads as a man's, 220 Hz a woman's.
@@ -53,5 +57,34 @@ func TestHints(t *testing.T) {
 	}{1.8, 5, "B"})
 	if v.speakerAt(1.5, 4) != "B" || v.speakerAt(0.2, 1.9) != "A" {
 		t.Fatal("overlap")
+	}
+}
+
+// A long film whose subtitles end early (end credits after the last line): reading stops at the
+// last line instead of waiting on ffmpeg for ever.
+func TestCuePitchStopsEarly(t *testing.T) {
+	ff, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("no ffmpeg")
+	}
+	dir := t.TempDir()
+	film := filepath.Join(dir, "long.mkv")
+	if out, err := exec.Command(ff, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=120:duration=1200",
+		"-c:a", "libopus", "-b:a", "24k", film).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	s := &Server{cfg: Config{FFmpeg: ff}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.cuePitch(context.Background(), film, []subCue{{Start: 1, End: 2}, {Start: 3, End: 4}})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("still waiting on ffmpeg")
 	}
 }
