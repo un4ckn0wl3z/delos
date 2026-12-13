@@ -60,7 +60,7 @@ Subtitles don't say who speaks, so a translator has to guess whether a line is a
 
 1. Install Python 3.10+ and, for an NVIDIA card, PyTorch with CUDA (pytorch.org).
 2. `pip install pyannote.audio librosa` (or `pip install whisperx librosa` for WhisperX).
-3. On huggingface.co: make an access token, and accept the terms of `pyannote/speaker-diarization-3.1` and `pyannote/segmentation-3.0`.
+3. On huggingface.co: make an access token (Read), and accept the terms on the page of `pyannote/speaker-diarization-community-1` (with pyannote.audio 3: `pyannote/speaker-diarization-3.1` and `pyannote/segmentation-3.0`).
 4. Download [`delos-voices.py`](https://github.com/un4ckn0wl3z/delos/blob/main/tools/delos-voices.py) and try it on any sound file: `python delos-voices.py --hf-token hf_… film.ogg` — it prints JSON.
 5. On **Delos Bridge's page** (`http://127.0.0.1:26481`), under **Who speaks**, set the program: `python C:\path\delos-voices.py --hf-token hf_…` (add `--engine whisperx` for WhisperX) → **Save**. The bridge gives it the sound file as the last argument.
 

@@ -11,8 +11,9 @@ Who speaks when comes from a speaker-diarization model; each voice's gender from
 (its median pitch over all its speech). Two engines:
 
     pyannote (default)   pip install pyannote.audio librosa
-                         needs a Hugging Face token that has accepted the terms of
-                         pyannote/speaker-diarization-3.1 and pyannote/segmentation-3.0
+                         needs a Hugging Face token that has accepted the terms of the model
+                         (pyannote.audio 4: pyannote/speaker-diarization-community-1;
+                          pyannote.audio 3: pyannote/speaker-diarization-3.1 — use --model)
     whisperx             pip install whisperx librosa   (uses pyannote for the same thing)
 
 Usage (set on Delos Bridge's page as the "voices program"):
@@ -41,30 +42,44 @@ def load_audio(path):
     return y, sr
 
 
-def diarize_pyannote(path, y, sr, token, device):
-    import torch
+def load_pipeline(model, token):
     from pyannote.audio import Pipeline
 
-    pipe = Pipeline.from_pretrained("pyannote/speaker-diarization-3.1", use_auth_token=token)
+    try:
+        return Pipeline.from_pretrained(model, token=token)  # pyannote.audio 4
+    except TypeError:
+        return Pipeline.from_pretrained(model, use_auth_token=token)  # pyannote.audio 3
+
+
+def diarize_pyannote(path, y, sr, token, device, model):
+    import torch
+
+    pipe = load_pipeline(model, token)
     if pipe is None:
-        raise SystemExit("couldn't load pyannote/speaker-diarization-3.1 — check the token and that its terms were accepted on Hugging Face")
+        raise SystemExit(f"couldn't load {model} — check the token, and that the model's terms were accepted on huggingface.co")
     if device:
         pipe.to(torch.device(device))
     wave = {"waveform": torch.from_numpy(y).unsqueeze(0), "sample_rate": sr}
     out = pipe(wave)
-    ann = getattr(out, "speaker_diarization", out)  # pyannote 4 wraps it
+    # pyannote 4: the turns without overlaps fit subtitle lines best; pyannote 3: the annotation itself
+    ann = getattr(out, "exclusive_speaker_diarization", None) or getattr(out, "speaker_diarization", out)
     return [{"start": round(t.start, 3), "end": round(t.end, 3), "speaker": str(s)} for t, _, s in ann.itertracks(yield_label=True)]
 
 
-def diarize_whisperx(path, y, sr, token, device):
+def diarize_whisperx(path, y, sr, token, device, model):
     import whisperx
 
     try:
         from whisperx.diarize import DiarizationPipeline
     except ImportError:
         DiarizationPipeline = whisperx.DiarizationPipeline
-    pipe = DiarizationPipeline(use_auth_token=token, device=device or "cpu")
+    try:
+        pipe = DiarizationPipeline(model_name=model, token=token, device=device or "cpu")
+    except TypeError:  # older WhisperX
+        pipe = DiarizationPipeline(model_name=model, use_auth_token=token, device=device or "cpu")
     df = pipe(y)
+    if isinstance(df, tuple):
+        df = df[0]
     return [{"start": round(float(r["start"]), 3), "end": round(float(r["end"]), 3), "speaker": str(r["speaker"])} for _, r in df.iterrows()]
 
 
@@ -105,6 +120,7 @@ def main():
     ap.add_argument("--engine", choices=["pyannote", "whisperx"], default="pyannote")
     ap.add_argument("--hf-token", default=os.environ.get("HF_TOKEN", ""), help="Hugging Face token (or HF_TOKEN)")
     ap.add_argument("--device", default="", help="cuda / cpu (default: cuda when there is one)")
+    ap.add_argument("--model", default="", help="the diarization model (default: pyannote/speaker-diarization-community-1, or -3.1 with pyannote.audio 3)")
     ap.add_argument("audio")
     a = ap.parse_args()
     if not a.device:
@@ -117,7 +133,14 @@ def main():
     log(f"delos-voices: {a.engine} on {a.device}: {a.audio}")
     y, sr = load_audio(a.audio)
     log(f"delos-voices: {len(y) / sr / 60:.1f} minutes of sound")
-    seg = (diarize_whisperx if a.engine == "whisperx" else diarize_pyannote)(a.audio, y, sr, a.hf_token, a.device)
+    if not a.model:
+        try:
+            from importlib.metadata import version
+
+            a.model = "pyannote/speaker-diarization-3.1" if version("pyannote.audio").startswith("3.") else "pyannote/speaker-diarization-community-1"
+        except Exception:
+            a.model = "pyannote/speaker-diarization-community-1"
+    seg = (diarize_whisperx if a.engine == "whisperx" else diarize_pyannote)(a.audio, y, sr, a.hf_token, a.device, a.model)
     log(f"delos-voices: {len(seg)} stretches of speech, {len({s['speaker'] for s in seg})} voices")
     json.dump({"segments": seg, "speakers": genders(y, sr, seg)}, sys.stdout)
 

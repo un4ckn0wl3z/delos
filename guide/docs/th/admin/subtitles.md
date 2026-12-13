@@ -60,7 +60,7 @@ subtitle ไม่ได้บอกว่าใครพูด ตัวแป�
 
 1. ลง Python 3.10 ขึ้นไป และถ้ามีการ์ด NVIDIA ให้ลง PyTorch แบบ CUDA (pytorch.org)
 2. `pip install pyannote.audio librosa` (หรือ `pip install whisperx librosa` สำหรับ WhisperX)
-3. ที่ huggingface.co: สร้าง access token และกดยอมรับเงื่อนไขของ `pyannote/speaker-diarization-3.1` กับ `pyannote/segmentation-3.0`
+3. ที่ huggingface.co: สร้าง access token (แบบ Read) และกดยอมรับเงื่อนไขในหน้าของ `pyannote/speaker-diarization-community-1` (ถ้าใช้ pyannote.audio 3: `pyannote/speaker-diarization-3.1` กับ `pyannote/segmentation-3.0`)
 4. โหลด [`delos-voices.py`](https://github.com/un4ckn0wl3z/delos/blob/main/tools/delos-voices.py) แล้วลองกับไฟล์เสียงใดก็ได้: `python delos-voices.py --hf-token hf_… film.ogg` — จะพิมพ์ JSON ออกมา
 5. ใน**หน้าของ Delos Bridge** (`http://127.0.0.1:26481`) หัวข้อ **Who speaks** ใส่คำสั่ง: `python C:\path\delos-voices.py --hf-token hf_…` (เติม `--engine whisperx` ถ้าใช้ WhisperX) → **Save** Bridge จะส่งไฟล์เสียงเป็น argument ตัวสุดท้าย
 
