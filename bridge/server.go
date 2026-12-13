@@ -92,7 +92,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.home(w, r)
 	case p == "/pair" && r.Method == "GET":
 		s.pairPage(w, r)
-	case r.Method == "POST" && (p == "/pair" || p == "/unpair" || p == "/autostart" || p == "/quit" || p == "/autoupdate" || p == "/update"):
+	case r.Method == "POST" && (p == "/pair" || p == "/unpair" || p == "/autostart" || p == "/quit" || p == "/autoupdate" || p == "/update" || p == "/voices"):
 		s.action(w, r)
 	default:
 		http.NotFound(w, r)
@@ -368,6 +368,11 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 500)
 			return
 		}
+	case "/voices":
+		if err := s.store.SetVoices(strings.TrimSpace(r.PostForm.Get("cmd"))); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
 	case "/update":
 		if s.upd != nil {
 			done := make(chan struct{})
@@ -405,7 +410,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	pageTpl.Execute(w, map[string]any{
 		"Home": true, "Version": version, "Token": s.pageToken, "Sites": s.store.List(), "Follows": followed(s.store.Follows()), "Workers": workerSet(s.store.Workers()),
 		"Discord": discordText(st, user), "AutoOK": autostartSupported(), "Auto": autostartEnabled(),
-		"Upd": upd, "AutoUpd": s.store.AutoUpdate(),
+		"Upd": upd, "AutoUpd": s.store.AutoUpdate(), "Voices": s.store.Voices(), "HasWorkers": len(s.store.Workers()) > 0,
 	})
 }
 
@@ -507,6 +512,11 @@ var pageTpl = template.Must(template.New("p").Funcs(template.FuncMap{"sprintf": 
   {{if .AutoOK}}<h2>Startup</h2>
   <form method="post" action="/autostart"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="on" value="{{if .Auto}}0{{else}}1{{end}}">
     <span class="dim">{{if .Auto}}Starts with the computer.{{else}}Doesn't start with the computer.{{end}}</span> <button class="small">{{if .Auto}}Turn off{{else}}Turn on{{end}}</button></form>{{end}}
+  {{if .HasWorkers}}<h2>Who speaks (subtitle translation)</h2>
+  <div class="dim">A program that works out who speaks when in a film's sound — pyannote or WhisperX through <code>delos-voices.py</code> (see Delos's guide). Delos gives it the sound file as its last argument and reads JSON from it.</div>
+  <form method="post" action="/voices" style="display:flex;gap:6px;margin-top:6px"><input type="hidden" name="token" value="{{.Token}}">
+    <input name="cmd" value="{{.Voices}}" placeholder="python delos-voices.py --hf-token hf_…" style="flex:1;padding:6px 8px;border-radius:7px;border:1px solid #2a313c;background:#0d0f13;color:#d7dce4;font:13px monospace">
+    <button class="small">Save</button></form>{{end}}
   <h2>Updates</h2>
   <div class="dim">{{.Upd}}</div>
   <form method="post" action="/autoupdate"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="on" value="{{if .AutoUpd}}0{{else}}1{{end}}">

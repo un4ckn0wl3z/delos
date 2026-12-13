@@ -3270,6 +3270,12 @@
           ${eng('deepl', 'DeepL', d.deeplKeySet ? '' : '· not set up')}</div>
         <div class="row" style="justify-content:flex-start;gap:10px;margin-top:8px"><label>Into <input id="sd-lang" list="st-langs" value="${esc(d.lang)}" style="width:70px"></label>
           <label title="Also when it already has subtitles in that language (its own, a .srt beside it, or translated before — that translation is replaced)"><input type="checkbox" id="sd-redo"> translate anyway, even if it has them already</label></div>
+        <div style="margin-top:10px"><b>Who is talking</b> <span class="dim">(videos — helps with ครับ/ค่ะ, ผม/ฉัน/กู, who's senior)</span><br>
+          <label><input type="checkbox" id="sd-chars"> work out the characters first</label> <label><input type="checkbox" id="sd-rebuild"> make the sheet again</label> <button type="button" id="sd-sheet">👥 Characters…</button><br>
+          <select id="sd-voices" style="margin-top:6px;max-width:100%"><option value="">Don't listen to the voices</option>
+            <option value="pitch">Listen on the server — a man's or a woman's voice, line by line</option>
+            <option value="pc"${d.pc.voices ? '' : ' disabled'}>Your PC — who speaks when (pyannote / WhisperX)${d.pc.voices ? '' : d.pc.online ? ' (set its voices program on Delos Bridge)' : ' (not connected)'}</option></select>
+          <div id="sd-sheetbox"></div></div>
         <div style="margin-top:10px"><b>Translate from</b> <span class="dim">(videos)</span><br><select id="sd-src" style="margin-top:4px;max-width:100%"><option value="">The best one (English first)</option></select></div>
         ${ocrSelect(d)}
         <div style="margin-top:10px"><b>Songs: show the lyrics as</b> <span class="dim">(their default — listeners can switch while they listen)</span><br>
@@ -3314,7 +3320,17 @@
       }
       const req = () => { const e = body.querySelector('input[name=eng]:checked'), src = body.querySelector('#sd-src').value;
         return { paths, title, engine: e && e.value, ocr: body.querySelector('#sd-ocr').value, source: src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value,
-          redo: body.querySelector('#sd-redo').checked, lyricsMode: body.querySelector('#sd-mode').value }; };
+          redo: body.querySelector('#sd-redo').checked, lyricsMode: body.querySelector('#sd-mode').value,
+          voices: body.querySelector('#sd-voices').value, characters: body.querySelector('#sd-chars').checked, rebuild: body.querySelector('#sd-rebuild').checked }; };
+      body.querySelector('#sd-sheet').onclick = async () => {
+        const sb = body.querySelector('#sd-sheetbox');
+        let c; try { c = await api('admin/subtr/characters', { method: 'POST', body: { paths } }); } catch (x) { return toast(x.message); }
+        sb.innerHTML = `<div class="dim" style="margin-top:8px">${c.text ? `Made ${c.at ? 'on ' + new Date(c.at * 1000).toLocaleDateString() : ''}${c.by ? ' by ' + esc(c.by) : ''} — used by every translation of this film / series with “work out the characters” ticked. Fix what's wrong and save.` : 'None yet: tick “work out the characters first” and translate, or write one yourself — one line per character: name — man / woman — role — how they talk to the others.'}</div>
+          <textarea id="sd-sheettx" rows="8" style="width:100%;margin-top:4px">${esc(c.text || '')}</textarea><button type="button" id="sd-sheetsave">Save the sheet</button>`;
+        sb.querySelector('#sd-sheetsave').onclick = async () => {
+          try { await api('admin/subtr/characters', { method: 'POST', body: { key: c.key, text: sb.querySelector('#sd-sheettx').value } }); toast('Saved'); } catch (x) { toast(x.message); }
+        };
+      };
       body.querySelector('#sd-prev').onclick = async () => {
         const pv = body.querySelector('#sd-pv');
         pv.innerHTML = '<div class="dim" style="margin-top:8px">Building…</div>';

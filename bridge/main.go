@@ -260,6 +260,7 @@ type Store struct {
 	noUpdate bool // auto-update turned off on the bridge's page
 	follows  map[string]Follow
 	workers  map[string]string // origin → where to ask for subtitle work (worker.go)
+	voices   string            // the program that works out who speaks when (worker.go), as typed on the page
 }
 
 // Follow: what the user plays on their other devices, read from their Delos server (follow.go).
@@ -282,11 +283,13 @@ func openStore(path string) (*Store, error) {
 		AutoUpdate *bool             `json:"autoUpdate"`
 		Follows    map[string]Follow `json:"follows"`
 		Workers    map[string]string `json:"workers"`
+		Voices     string            `json:"voices"`
 	}
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, err
 	}
 	s.noUpdate = c.AutoUpdate != nil && !*c.AutoUpdate
+	s.voices = c.Voices
 	for _, o := range c.Origins {
 		if n, ok := normOrigin(o); ok {
 			s.origins[n] = true
@@ -371,6 +374,20 @@ func (s *Store) SetWorker(o, u string) error {
 	return s.saveLocked()
 }
 
+// SetVoices: the voices program ("" = none).
+func (s *Store) SetVoices(cmd string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.voices = cmd
+	return s.saveLocked()
+}
+
+func (s *Store) Voices() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.voices
+}
+
 // Workers: a copy, origin → work address.
 func (s *Store) Workers() map[string]string {
 	s.mu.Lock()
@@ -397,7 +414,7 @@ func (s *Store) SetAutoUpdate(on bool) error {
 }
 
 func (s *Store) saveLocked() error {
-	b, _ := json.MarshalIndent(map[string]any{"origins": sortedOrigins(s.origins), "autoUpdate": !s.noUpdate, "follows": s.follows, "workers": s.workers}, "", "  ")
+	b, _ := json.MarshalIndent(map[string]any{"origins": sortedOrigins(s.origins), "autoUpdate": !s.noUpdate, "follows": s.follows, "workers": s.workers, "voices": s.voices}, "", "  ")
 	tmp := s.path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err

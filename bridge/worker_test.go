@@ -6,6 +6,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -106,5 +109,43 @@ func TestWorkerPairing(t *testing.T) {
 	}
 	if w := do(s, "POST", "/v1/worker", site, `{"url":""}`, nil); w.Code != 200 || len(s.store.Workers()) != 0 {
 		t.Fatal("stop")
+	}
+}
+
+func TestSplitArgs(t *testing.T) {
+	got := splitArgs(`python "C:\My Tools\delos-voices.py" --hf-token 'a b' -x`)
+	want := []string{"python", `C:\My Tools\delos-voices.py`, "--hf-token", "a b", "-x"}
+	if len(got) != len(want) {
+		t.Fatal(got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatal(got)
+		}
+	}
+}
+
+// A voices task: the bridge fetches the sound next to the work address and runs the program set on its page.
+func TestRunVoices(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/subtr/audio" || r.URL.Query().Get("wt") != "tok" || r.URL.Query().Get("id") != "a1" {
+			w.WriteHeader(404)
+			return
+		}
+		w.Write([]byte("OggS-sound"))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	prog := filepath.Join(dir, "voices.sh")
+	os.WriteFile(prog, []byte("#!/bin/sh\n[ \"$1\" = \"--x\" ] && grep -q OggS \"$2\" && echo '{\"segments\":[{\"start\":1,\"end\":2,\"speaker\":\"A\"}]}'\n"), 0o755)
+	out, err := runVoices(context.Background(), "sh "+prog+" --x", srv.URL+"/api/subtr/work?wt=tok", "a1")
+	if err != nil || !strings.Contains(out, `"speaker":"A"`) {
+		t.Fatal(out, err)
+	}
+	if _, err := runVoices(context.Background(), "", srv.URL+"/api/subtr/work?wt=tok", "a1"); err == nil {
+		t.Fatal("no program: an error")
 	}
 }

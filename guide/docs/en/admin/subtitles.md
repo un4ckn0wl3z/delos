@@ -43,6 +43,29 @@ Choose **who translates** (a translator that isn't set up, or a PC that isn't co
 
 It skips a video that already has subtitles in that language — its own, a `.srt` beside it, or translated before. Tick **translate anyway, even if it has them already** to translate it all the same (a translation made before is replaced).
 
+## Who is talking {#who-is-talking}
+
+Subtitles don't say who speaks, so a translator has to guess whether a line is a man's or a woman's (ครับ / ค่ะ), and who is senior to whom (ผม / กู, คุณ / แก). Two optional helps, under **Who is talking** in the translate box:
+
+**Work out the characters first** — before translating, the translator reads the whole script once (with the film's details from TMDB) and writes a short **sheet**: each character, man or woman, their role, who they are to the others and how they speak to each other in the target language. Every request then carries the sheet, so the pronouns stay the same all through. A series keeps **one sheet for all its episodes** (made from the first episode translated); **make the sheet again** writes it anew. **👥 Characters…** shows the sheet — fix what's wrong (or write one yourself) and **Save the sheet**. One more request per film or series; DeepL can't write one.
+
+**Listen to the voices** — each line gets a hint of who says it, sent as `«S1·m»` in front of the line (the translator is told to use it and leave it out):
+
+| | | |
+|---|---|---|
+| **Listen on the server** | how high the voice is in each line → *m* (a man's) / *f* (a woman's) / not sure | nothing to install; ffmpeg reads the whole film's sound once, at the lowest priority (a few minutes of CPU per film). Children, shouting, music under the voice can fool it — it's a hint, not an answer |
+| **Your PC — who speaks when** | a speaker-diarization model (**pyannote**, or **WhisperX**) tells the voices apart (S1, S2… the same person all through) and each voice's gender | much better; runs on your PC through Delos Bridge, which fetches the film's sound (~15 MB an hour) from the server. Done once per file and kept |
+
+### Set up pyannote / WhisperX on your PC {#voices-pc}
+
+1. Install Python 3.10+ and, for an NVIDIA card, PyTorch with CUDA (pytorch.org).
+2. `pip install pyannote.audio librosa` (or `pip install whisperx librosa` for WhisperX).
+3. On huggingface.co: make an access token, and accept the terms of `pyannote/speaker-diarization-3.1` and `pyannote/segmentation-3.0`.
+4. Download [`delos-voices.py`](https://github.com/un4ckn0wl3z/delos/blob/main/tools/delos-voices.py) and try it on any sound file: `python delos-voices.py --hf-token hf_… film.ogg` — it prints JSON.
+5. On **Delos Bridge's page** (`http://127.0.0.1:26481`), under **Who speaks**, set the program: `python C:\path\delos-voices.py --hf-token hf_…` (add `--engine whisperx` for WhisperX) → **Save**. The bridge gives it the sound file as the last argument.
+
+**Your PC — who speaks when** is then offered in the translate box (with the PC connected). Only the program set on the bridge's own page ever runs — the server can't choose what runs on your PC.
+
 ## Picture subtitles (PGS / VobSub) {#picture-subtitles}
 
 Blu-ray (PGS) and DVD (VobSub) subtitles are pictures of words. A video that has only those gets them **read first** — if you choose how under **Picture subtitles** in the translate box:

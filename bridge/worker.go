@@ -12,10 +12,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -89,8 +93,10 @@ func ollamaStatus() map[string]any {
 
 type workTask struct {
 	ID       string            `json:"id"`
+	Kind     string            `json:"kind"` // "" = chat, "voices" = who speaks when in a film's sound
 	Model    string            `json:"model"`
 	Messages []json.RawMessage `json:"messages"`
+	Audio    string            `json:"audio"` // voices: the sound's id on the server
 }
 
 // ollamaChat runs one task: Ollama's own chat API, thinking off (subtitles don't need it).
@@ -175,7 +181,7 @@ func work(ctx context.Context, st *Store, origin, u string) {
 	var result map[string]string
 	quiet := false
 	for ctx.Err() == nil {
-		o := map[string]any{}
+		o := map[string]any{"voices": st.Voices() != ""}
 		if m, err := ollamaTags(); err == nil {
 			o["models"] = m
 		} else {
@@ -220,9 +226,16 @@ func work(ctx context.Context, st *Store, origin, u string) {
 		if r.Task == nil || r.Task.ID == "" {
 			continue // nothing now: ask again (the server waits a while before answering)
 		}
-		tctx, cancel := context.WithTimeout(ctx, 9*time.Minute)
-		out, err := ollamaChat(tctx, *r.Task)
-		cancel()
+		var out string
+		if r.Task.Kind == "voices" {
+			tctx, cancel := context.WithTimeout(ctx, 3*time.Hour)
+			out, err = runVoices(tctx, st.Voices(), u, r.Task.Audio)
+			cancel()
+		} else {
+			tctx, cancel := context.WithTimeout(ctx, 9*time.Minute)
+			out, err = ollamaChat(tctx, *r.Task)
+			cancel()
+		}
 		result = map[string]string{"id": r.Task.ID, "content": out}
 		if err != nil {
 			result["error"] = err.Error()
@@ -235,4 +248,82 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 	case <-ctx.Done():
 	case <-time.After(d):
 	}
+}
+
+// runVoices fetches the film's sound from the server (next to the work address, with the same
+// worker token) into a temporary file and runs the voices program on it (its last argument);
+// what it prints is the answer. The program is only ever the one set on the bridge's own page.
+func runVoices(ctx context.Context, cmdline, workURL, id string) (string, error) {
+	args := splitArgs(cmdline)
+	if len(args) == 0 {
+		return "", errors.New("no voices program set on Delos Bridge's page")
+	}
+	x, err := url.Parse(workURL)
+	if err != nil {
+		return "", err
+	}
+	q := x.Query()
+	x.Path = strings.TrimSuffix(x.Path, "/work") + "/audio"
+	x.RawQuery = url.Values{"wt": {q.Get("wt")}, "id": {id}}.Encode()
+	req, _ := http.NewRequestWithContext(ctx, "GET", x.String(), nil)
+	req.Header.Set("User-Agent", "delos-bridge/"+version)
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return "", fmt.Errorf("the server answered %s for the sound", resp.Status)
+	}
+	f, err := os.CreateTemp("", "delos-voices-*.ogg")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(f.Name())
+	if _, err := io.Copy(f, resp.Body); err != nil {
+		f.Close()
+		return "", err
+	}
+	f.Close()
+	log.Printf("voices: %s on %s", args[0], filepath.Base(f.Name()))
+	cmd := exec.CommandContext(ctx, args[0], append(args[1:], f.Name())...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if i := strings.LastIndexByte(msg, '\n'); i >= 0 {
+			msg = msg[i+1:]
+		}
+		return "", fmt.Errorf("the voices program failed: %v %s", err, msg)
+	}
+	return string(out), nil
+}
+
+// splitArgs: a command line into its words — spaces between them, "quotes" around ones with spaces.
+func splitArgs(s string) []string {
+	var out []string
+	var cur strings.Builder
+	in, any := byte(0), false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case in != 0 && c == in:
+			in = 0
+		case in == 0 && (c == '"' || c == '\''):
+			in, any = c, true
+		case in == 0 && (c == ' ' || c == '\t'):
+			if cur.Len() > 0 || any {
+				out = append(out, cur.String())
+				cur.Reset()
+				any = false
+			}
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	if cur.Len() > 0 || any {
+		out = append(out, cur.String())
+	}
+	return out
 }

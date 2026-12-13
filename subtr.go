@@ -13,6 +13,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha1"
@@ -296,6 +297,8 @@ type subTr struct {
 	store   *trStore
 	pc      pcWorker // Delos Bridge on the admin's PC
 	browser pcWorker // an admin's open page (Tesseract)
+	sheets  sheetStore
+	audio   audioFiles
 }
 
 func newSubTr(dataDir string) *subTr {
@@ -339,7 +342,9 @@ func (s *Server) subtrRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/subtr/tracks", s.adminOnly(s.handleSubtrTracks))
 	mux.HandleFunc("POST /api/admin/subtr/remove", s.adminOnly(s.handleSubtrRemove))
 	mux.HandleFunc("POST /api/admin/subtr/workertoken", s.adminOnly(s.handleWorkerToken))
-	mux.HandleFunc("POST /api/subtr/work", s.handleSubtrWork) // Delos Bridge, with its worker token
+	mux.HandleFunc("POST /api/subtr/work", s.handleSubtrWork)  // Delos Bridge, with its worker token
+	mux.HandleFunc("GET /api/subtr/audio", s.handleSubtrAudio) // … and the sound for its voices program
+	mux.HandleFunc("POST /api/admin/subtr/characters", s.adminOnly(s.handleSubtrCharacters))
 	mux.HandleFunc("POST /api/admin/subtr/browserwork", s.adminOnly(func(w http.ResponseWriter, r *http.Request) {
 		serveWork(w, r, &s.subtr.browser) // an admin's page reading picture subtitles (web/ocr.js)
 	}))
@@ -364,7 +369,7 @@ func (s *Server) subtrAdmin() map[string]any {
 		"engines":        map[string]bool{"api": c.APIURL != "" && c.APIModel != "", "deepl": c.DeepLKey != "", "pc": pcOn && c.PCModel != ""},
 		"ocr":            map[string]bool{"api": c.APIURL != "" && cmpOr(c.APIVisionModel, c.APIModel) != "", "pc": pcOn && c.PCVisionModel != "", "browser": true},
 		"apiVisionModel": c.APIVisionModel, "pcVisionModel": c.PCVisionModel,
-		"pc":  map[string]any{"online": pcOn, "models": models, "seen": seen},
+		"pc":  map[string]any{"online": pcOn, "models": models, "seen": seen, "voices": pcOn && s.subtr.pc.hasVoices()},
 		"job": job, "kept": map[string]int{"files": files, "tracks": tracks},
 	}
 }
@@ -459,7 +464,10 @@ type trRun struct {
 	rd                  *picReader
 	choice              *srcChoice
 	c                   SubTrSettings
-	lyricsMode          string // songs: how they show by default (orig | both | tr); "" = keep / orig
+	lyricsMode          string                                           // songs: how they show by default (orig | both | tr); "" = keep / orig
+	voices              string                                           // "" | pitch | pc: hints of who says each line (voices.go)
+	sheet, rebuild      bool                                             // the characters sheet first (made again when rebuild)
+	chat                func(context.Context, []chatMsg) (string, error) // nil for DeepL
 }
 
 type subtrReq struct {
@@ -469,6 +477,9 @@ type subtrReq struct {
 	Redo              bool
 	Source            *srcChoice // nil: the best one
 	LyricsMode        string
+	Voices            string // "" | pitch | pc
+	Characters        bool   // write the characters sheet first (if there's none)
+	Rebuild           bool   // … even if there is one
 }
 
 // subtrPrepare: the job a start (or a preview) asks for, and its files; code+message on a problem.
@@ -477,7 +488,19 @@ func (s *Server) subtrPrepare(b subtrReq, preview bool) (*trRun, []string, int, 
 	if c.Off {
 		return nil, nil, 403, errors.New("subtitle translation is turned off (Settings → Subtitle translation)")
 	}
-	run := &trRun{lang: cmpOr(strings.ToLower(strings.TrimSpace(b.Lang)), c.lang()), engine: b.Engine, redo: b.Redo, choice: b.Source, c: c}
+	run := &trRun{lang: cmpOr(strings.ToLower(strings.TrimSpace(b.Lang)), c.lang()), engine: b.Engine, redo: b.Redo, choice: b.Source, c: c,
+		voices: b.Voices, sheet: b.Characters || b.Rebuild, rebuild: b.Rebuild}
+	switch b.Voices {
+	case "", "pitch":
+	case "pc":
+		if !preview {
+			if on, _, _ := s.subtr.pc.state(); !on || !s.subtr.pc.hasVoices() {
+				return nil, nil, 400, errors.New("hearing who speaks needs your PC: Delos Bridge running there, with its voices program set (on the bridge's page)")
+			}
+		}
+	default:
+		return nil, nil, 400, errors.New("voices: pitch or pc")
+	}
 	switch b.LyricsMode {
 	case "", "orig", "both", "tr":
 		run.lyricsMode = b.LyricsMode
@@ -487,6 +510,14 @@ func (s *Server) subtrPrepare(b subtrReq, preview bool) (*trRun, []string, int, 
 	var err error
 	if run.eng, run.model, err = s.translator(b.Engine, c, !preview); err != nil {
 		return nil, nil, 400, err
+	}
+	switch b.Engine {
+	case "api":
+		run.chat = func(ctx context.Context, m []chatMsg) (string, error) {
+			return openAIChat(ctx, c.APIURL, c.APIKey, c.APIModel, m)
+		}
+	case "pc":
+		run.chat = func(ctx context.Context, m []chatMsg) (string, error) { return s.subtr.pc.chat(ctx, c.PCModel, m) }
 	}
 	if b.OCR != "" {
 		if run.rd, err = s.picReader(b.OCR, c, !preview); err != nil {
@@ -730,37 +761,73 @@ func (s *Server) translateFile(ctx context.Context, key string, run *trRun) (str
 			todo = append(todo, i)
 		}
 	}
-	s.subtr.update(func(j *trJob) { j.Phase, j.Lines, j.LinesDone = "translating", len(todo), 0 })
-	// what the translator is told besides the lines: the film / series (who is who, the tone) and
-	// the admin's notes
+	// who says each line, from the sound (optional): «S1·m» in front of it
+	var hints []string
+	if run.voices != "" {
+		if ctx.Value(ctxKeyPreview{}) != nil {
+			hints = make([]string, len(cues))
+			for i := range hints {
+				hints[i] = map[bool]string{true: "S1·m", false: "S2·f"}[i%2 == 0] // what they look like
+			}
+		} else if hints, err = s.voiceHints(ctx, key, abs, cues, run.voices); err != nil {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			s.subtr.logf("  voices: %v — translating without them", err)
+			hints = nil
+		}
+	}
+	marked := withHints(text, hints)
+	// what the translator is told besides the lines: the film / series (who is who, the tone),
+	// the characters sheet and the admin's notes
 	var hint []string
 	if !c.NoAbout {
 		if a := s.index.aboutFile(key); a != "" {
 			hint = append(hint, "What is being translated (for context: who is who, how they talk to each other, names):\n"+a)
 		}
 	}
+	if run.sheet {
+		var lines []string
+		for _, i := range todo {
+			lines = append(lines, marked[i])
+		}
+		sheet, err := s.characters(ctx, key, lines, run)
+		if err != nil {
+			if errors.Is(err, errPreview) || ctx.Err() != nil {
+				return "", err
+			}
+			s.subtr.logf("  characters: %v — translating without them", err)
+		}
+		if sheet != "" {
+			hint = append(hint, "The characters (who is who, how they speak to each other):\n"+sheet)
+		}
+	}
+	if hints != nil {
+		hint = append(hint, hintNote)
+	}
 	if c.Notes != "" {
 		hint = append(hint, "Notes from the admin:\n"+c.Notes)
 	}
 	notes := strings.Join(hint, "\n\n")
+	s.subtr.update(func(j *trJob) { j.Phase, j.Lines, j.LinesDone = "translating", len(todo), 0 })
 	out := make([]string, len(cues))
 	batch, back := c.batch(), c.context()
 	for k := 0; k < len(todo); k += batch {
 		idx := todo[k:min(len(todo), k+batch)]
 		in := make([]string, len(idx))
 		for n, i := range idx {
-			in[n] = text[i]
+			in[n] = marked[i]
 		}
 		var ctxLines []string
 		for n := max(0, k-back); n < k; n++ {
-			ctxLines = append(ctxLines, text[todo[n]])
+			ctxLines = append(ctxLines, marked[todo[n]])
 		}
 		res, err := translateSplit(ctx, eng, in, ctxLines, lang, notes, 0)
 		if err != nil {
 			return "", err
 		}
 		for n, i := range idx {
-			out[i] = res[n]
+			out[i] = strings.TrimSpace(hintRe.ReplaceAllString(res[n], " "))
 		}
 		s.subtr.update(func(j *trJob) { j.LinesDone = k + len(idx) })
 	}
@@ -1214,7 +1281,9 @@ type pcTask struct {
 	Messages []chatMsg `json:"messages,omitempty"`
 	Lang     string    `json:"lang,omitempty"`   // ocr: Tesseract's language
 	Images   []string  `json:"images,omitempty"` // ocr: PNG, base64
+	Audio    string    `json:"audio,omitempty"`  // voices: the sound to fetch (GET /api/subtr/audio?id=)
 	done     chan pcResult
+	timeout  time.Duration // 0 = 10 minutes
 }
 
 type pcResult struct {
@@ -1224,6 +1293,7 @@ type pcResult struct {
 
 // pcWorker: the bridge asks for work (long poll); a translation waits for its answer.
 type pcWorker struct {
+	voices  bool   // Delos Bridge has a voices program set (voices.go)
 	who     string // in messages: "your PC", "the browser"
 	mu      sync.Mutex
 	seen    time.Time
@@ -1231,6 +1301,12 @@ type pcWorker struct {
 	queue   []*pcTask
 	pending map[string]*pcTask
 	wake    chan struct{}
+}
+
+func (p *pcWorker) hasVoices() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.voices
 }
 
 func (p *pcWorker) state() (bool, []string, int64) {
@@ -1274,7 +1350,7 @@ func (p *pcWorker) do(ctx context.Context, t *pcTask) (string, error) {
 	}
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
-	limit := time.After(10 * time.Minute)
+	limit := time.After(cmp.Or(t.timeout, 10*time.Minute))
 	for {
 		select {
 		case r := <-t.done:
@@ -1284,7 +1360,7 @@ func (p *pcWorker) do(ctx context.Context, t *pcTask) (string, error) {
 			return "", ctx.Err()
 		case <-limit:
 			drop()
-			return "", errors.New(p.who + " took more than 10 minutes over one part")
+			return "", errors.New(p.who + " took too long over one part")
 		case <-tick.C:
 			if on, _, _ := p.state(); !on {
 				drop()
@@ -1314,13 +1390,17 @@ func serveWork(w http.ResponseWriter, r *http.Request, p *pcWorker) {
 			ID, Content, Error string
 		}
 		Models []string
+		Voices *bool
 	}
-	if !decodeJSONMax(w, r, &b, 4<<20) {
+	if !decodeJSONMax(w, r, &b, 32<<20) {
 		return
 	}
 	p.mu.Lock()
 	p.init()
 	p.seen = time.Now()
+	if b.Voices != nil {
+		p.voices = *b.Voices
+	}
 	if b.Models != nil {
 		if len(b.Models) > 100 {
 			b.Models = b.Models[:100]

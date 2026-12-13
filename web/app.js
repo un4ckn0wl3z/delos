@@ -1432,6 +1432,12 @@
           <div style="margin:0 0 10px"${music ? '' : ' hidden'}><b>Show the lyrics as</b> <span class="smkv-dim2">(the songs' default — listeners can switch while they listen)</span><br>
             <select id="sd-mode" style="margin-top:4px;max-width:100%"><option value="orig">The original</option><option value="both">Original with the translation under each line</option><option value="tr">Only the translation</option></select>
             <button class="smkv-btn2" id="sd-setmode" title="Only change how the songs translated before show — nothing is translated">Set for these songs only</button></div>
+          <div style="margin:0 0 10px"${music ? ' hidden' : ''}><b>Who is talking</b> <span class="smkv-dim2">(helps with ครับ/ค่ะ, ผม/ฉัน/กู, who's senior)</span><br>
+            <label class="smkv-check"><input type="checkbox" id="sd-chars"> work out the characters first</label> <label class="smkv-check"><input type="checkbox" id="sd-rebuild"> make the sheet again</label> <button class="smkv-btn2" id="sd-sheet">👥 Characters…</button><br>
+            <select id="sd-voices" style="margin-top:6px;max-width:100%"><option value="">Don't listen to the voices</option>
+              <option value="pitch">Listen on the server — a man's or a woman's voice, line by line</option>
+              <option value="pc"${d.pc.voices ? '' : ' disabled'}>Your PC — who speaks when (pyannote / WhisperX)${d.pc.voices ? '' : d.pc.online ? ' (set its voices program on Delos Bridge)' : ' (not connected)'}</option></select>
+            <div id="sd-sheetbox"></div></div>
           <div style="margin:0 0 10px"${music ? ' hidden' : ''}><b>Translate from</b><br><select id="sd-src" style="margin-top:4px;max-width:100%"><option value="">The best one (English first)</option></select></div>
           <div style="margin:0 0 10px"${music ? ' hidden' : ''}><b>Picture subtitles</b> <span class="smkv-dim2">(PGS / VobSub — when there are no text ones, or one is picked above)</span><br>
             <select id="sd-ocr" style="margin-top:4px;max-width:100%"><option value="">Skip those videos</option>
@@ -1449,7 +1455,18 @@
         // the request as it would go: built on the server, nothing sent
         const req = () => { const e = body.querySelector('input[name=sd-eng]:checked'), src = body.querySelector('#sd-src').value;
           return { lib: o.lib || '', show: o.show || '', paths: o.paths || [], title: o.title, engine: e && e.value, ocr: music ? '' : body.querySelector('#sd-ocr').value,
-            source: !music && src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked, lyricsMode: music ? body.querySelector('#sd-mode').value : '' }; };
+            source: !music && src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked, lyricsMode: music ? body.querySelector('#sd-mode').value : '',
+            voices: music ? '' : body.querySelector('#sd-voices').value, characters: !music && body.querySelector('#sd-chars').checked, rebuild: !music && body.querySelector('#sd-rebuild').checked }; };
+        // the characters sheet of this film / series: read it, fix it
+        body.querySelector('#sd-sheet').onclick = async () => {
+          const sb = body.querySelector('#sd-sheetbox');
+          let c; try { c = await apiPost('admin/subtr/characters', { lib: o.lib || '', show: o.show || '', paths: o.paths || [] }); } catch (x) { return toast(x.message); }
+          sb.innerHTML = `<div class="smkv-dim2" style="margin-top:8px">${c.text ? `Made ${c.at ? 'on ' + new Date(c.at * 1000).toLocaleDateString() : ''}${c.by ? ' by ' + esc(c.by) : ''} — used by every translation of ${o.show ? 'the series' : 'it'} with “work out the characters” ticked. Fix what's wrong and save.` : 'None yet: tick “work out the characters first” and translate, or write one yourself — one line per character: name — man / woman — role — how they talk to the others.'}</div>
+            <textarea id="sd-sheettx" rows="8" style="width:100%;margin-top:4px;font-size:13px;line-height:1.5;font-family:inherit;background:#0d1117;color:#e8ecf2;border:1px solid #2d3542;border-radius:6px;padding:8px;box-sizing:border-box">${esc(c.text || '')}</textarea><button class="smkv-btn2" id="sd-sheetsave">Save the sheet</button>`;
+          sb.querySelector('#sd-sheetsave').onclick = async () => {
+            try { await apiPost('admin/subtr/characters', { key: c.key, text: sb.querySelector('#sd-sheettx').value }); toast('Saved'); } catch (x) { toast(x.message); }
+          };
+        };
         const pv = body.querySelector('#sd-pv');
         body.querySelector('#sd-prev').onclick = async () => {
           pv.innerHTML = '<div class="smkv-dim2" style="margin-top:8px">Building…</div>';
