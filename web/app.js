@@ -1978,8 +1978,9 @@
       }
       if (LY.path !== path) return; // the song changed meanwhile
       LY.data = d; LY.lines = d.synced ? parseLrc(d.synced) : [];
-      const edit = canEdit() ? ` · <button class="smkv-link" data-lyredit>✎ ${d.source ? 'Edit' : 'Add lyrics'}</button>` : '';
-      const src = d.source ? `<div class="smkv-lyr-src">${d.source === 'lrclib' ? 'Lyrics from LRCLIB' : d.source === 'file' ? 'Lyrics from a .lrc file' : d.source === 'manual' ? 'Lyrics added by hand' : 'Lyrics from the file'}${LY.lines.length ? ' · synced' : ''}${edit}</div>` : '';
+      const edit = canEdit() ? ` · <button class="smkv-link" data-lyrfind title="Search LRCLIB yourself — for songs whose title or artist differ from the original">🔎 ${d.source ? 'Wrong lyrics? Find' : 'Find lyrics'}</button> · <button class="smkv-link" data-lyredit>✎ ${d.source ? 'Edit' : 'Add lyrics'}</button>` : '';
+      const srcName = { lrclib: 'Lyrics from LRCLIB', file: 'Lyrics from a .lrc file', manual: 'Lyrics added by hand', picked: 'Lyrics from LRCLIB, chosen by hand' }[d.source] || 'Lyrics from the file';
+      const src = d.source ? `<div class="smkv-lyr-src">${srcName}${d.pick ? `: <i>${esc(d.pick)}</i>` : ''}${LY.lines.length ? ' · synced' : ''}${edit}</div>` : '';
       if (LY.lines.length) {
         box.innerHTML = `<div class="smkv-lyr-lines">${LY.lines.map((l, i) => `<p data-i="${i}" class="${l.text ? '' : 'gap'}">${esc(l.text) || '♪'}</p>`).join('')}</div>${src}`;
         box.querySelectorAll('p[data-i]').forEach((p) => p.onclick = () => aSeek(LY.lines[+p.dataset.i].t + 0.05));
@@ -1990,18 +1991,71 @@
       } else if (d.plain) {
         box.innerHTML = `<div class="smkv-lyr-lines plain">${esc(d.plain)}</div>${src}`;
       } else {
-        box.innerHTML = `<div class="smkv-dim2 smkv-lyr-msg">No lyrics found for this song.<br><button class="smkv-link" id="smkv-lyr-again">Search again</button>${canEdit() ? ' · <button class="smkv-link" data-lyredit>✎ Add lyrics</button>' : ''}</div>`;
+        box.innerHTML = `<div class="smkv-dim2 smkv-lyr-msg">No lyrics found for this song.<br><button class="smkv-link" id="smkv-lyr-again">Search again</button>${canEdit() ? ' · <button class="smkv-link" data-lyrfind>🔎 Find lyrics</button> · <button class="smkv-link" data-lyredit>✎ Add lyrics</button>' : ''}</div>`;
         box.querySelector('#smkv-lyr-again').onclick = () => drawLyrics(true);
       }
       const eb = box.querySelector('[data-lyredit]');
       if (eb) eb.onclick = () => lyricsEditor(box, path, d);
+      const fb = box.querySelector('[data-lyrfind]');
+      if (fb) fb.onclick = () => lyricsFinder(box, path, d);
     }
+    // admins / editors: search LRCLIB by hand (a song tagged with a Thai title, "Track 01", a typo…)
+    // and pick the right one — saved like lyrics written in by hand, for everyone (lyrics.go)
+    function lyricsFinder(box, path, d) {
+      const t = A.cur && A.cur.path === path ? A.cur : {};
+      const dur = t.duration || (A.el && isFinite(A.el.duration) ? A.el.duration : 0);
+      box.innerHTML = `<div class="smkv-lyr-find">
+        <div class="smkv-dim2">Search <a href="https://lrclib.net" target="_blank" rel="noopener">LRCLIB</a> with the song's original title and artist. What you pick is kept by the server, for everyone.</div>
+        <form class="row"><input name="title" placeholder="Title" value="${esc(t.title || '')}"><input name="artist" placeholder="Artist" value="${esc(t.artist || t.albumArtist || '')}">
+          <button class="smkv-primary">Search</button><button type="button" data-a="cancel">Cancel</button></form>
+        <div class="res"></div></div>`;
+      const form = box.querySelector('form'), res = box.querySelector('.res');
+      box.querySelector('[data-a=cancel]').onclick = () => { LY.path = ''; drawLyrics(); };
+      const pick = async (h) => {
+        try {
+          await apiPost('lyrics/edit', { path, text: h.synced || h.plain, pick: [h.artist, h.track].filter(Boolean).join(' – ') });
+          LY.cache.delete(path); drawLyrics(true); toast('Lyrics saved');
+        } catch (x) { toast(x.message); }
+      };
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const title = form.title.value.trim(), artist = form.artist.value.trim();
+        if (!title && !artist) return;
+        res.innerHTML = '<div class="smkv-dim2">Searching…</div>';
+        let list;
+        try { list = (await api('lyrics/search', { path, title, artist })).results; } catch (x) { res.innerHTML = `<div class="smkv-dim2">${esc(x.message)}</div>`; return; }
+        if (!box.contains(res)) return;
+        // the same length as this song first, then synced before plain
+        const off = (h) => (dur && h.duration ? Math.abs(h.duration - dur) : 999);
+        const near = (h) => off(h) <= 3;
+        list.sort((a, b) => a.instrumental - b.instrumental || near(b) - near(a) || !!b.synced - !!a.synced || off(a) - off(b));
+        res.innerHTML = list.length ? `<div class="smkv-dim2">${list.length} found — click one to see its words</div>` + list.map((h, i) => `<div class="hit" data-i="${i}">
+            <div class="hd"><div><b>${esc(h.track)}</b> <span class="smkv-dim2">${esc(h.artist)}${h.album ? ' · ' + esc(h.album) : ''}</span></div>
+              <span class="smkv-dim2">${h.duration ? fmtTime(h.duration) : ''}${off(h) <= 3 ? ' <span class="ok" title="The same length as this song">✓</span>' : ''} · ${h.instrumental ? 'instrumental' : h.synced ? 'synced' : 'plain'}</span></div>
+            <div class="pv" hidden></div></div>`).join('')
+          : '<div class="smkv-dim2">Nothing found. Try the original title alone, or fewer words.</div>';
+        res.querySelectorAll('.hit').forEach((el) => {
+          const h = list[+el.dataset.i], pv = el.querySelector('.pv');
+          el.querySelector('.hd').onclick = () => {
+            if (!pv.hidden) { pv.hidden = true; return; }
+            res.querySelectorAll('.pv').forEach((p) => { p.hidden = true; });
+            const words = h.plain || lrcPlainJs(h.synced);
+            pv.innerHTML = h.instrumental ? '<div class="smkv-dim2">Instrumental — no words to use.</div>'
+              : `<pre>${esc(words.split('\n').slice(0, 14).join('\n'))}${words.split('\n').length > 14 ? '\n…' : ''}</pre><button class="smkv-primary">Use these</button>`;
+            const b = pv.querySelector('button'); if (b) b.onclick = () => pick(h);
+            pv.hidden = false;
+          };
+        });
+      };
+      form.onsubmit(new Event('submit'));
+    }
+    const lrcPlainJs = (s) => String(s || '').split('\n').map((l) => l.replace(/^(\[[^\]]*\])+/, '').trim()).join('\n').trim();
     // admins / editors: write a song's lyrics in (lyrics.go) — LRC for synced lines, or plain text
     function lyricsEditor(box, path, d) {
       box.innerHTML = `<div class="smkv-lyr-edit">
         <div class="smkv-dim2">Paste LRC — <code>[01:02.30] a line</code> — for lyrics that follow the song, or plain text. Everyone sees them; nothing on the server's music folders changes.</div>
         <textarea spellcheck="false" placeholder="[00:12.00] First line…">${esc(d.synced || d.plain || '')}</textarea>
-        <div class="row"><button class="smkv-primary" data-a="save">Save</button><button data-a="cancel">Cancel</button>${d.source === 'manual' ? '<button data-a="del" title="Back to the .lrc file, the tags or LRCLIB">Remove mine</button>' : ''}
+        <div class="row"><button class="smkv-primary" data-a="save">Save</button><button data-a="cancel">Cancel</button>${d.source === 'manual' || d.source === 'picked' ? '<button data-a="del" title="Back to the .lrc file, the tags or LRCLIB">Remove mine</button>' : ''}
           <span class="smkv-dim2" data-a="now" title="Puts the song's time now in front of the line the cursor is on, then goes to the next line: play the song and click as each line starts">⏱ <span>${fmtLrc(aTime())}</span> — click: time this line</span></div></div>`;
       const ta = box.querySelector('textarea'), nowEl = box.querySelector('[data-a=now] span');
       const tick = setInterval(() => { if (!box.isConnected || !box.contains(ta)) return clearInterval(tick); nowEl.textContent = fmtLrc(aTime()); }, 250);
@@ -7867,6 +7921,15 @@ body.smkv-mpfx .smkv-seekfx>input{background:transparent!important}
 .smkv-lyr-edit textarea{flex:1;min-height:260px;background:#0d1015;color:#e8ecf2;border:1px solid #2d3542;border-radius:8px;padding:10px;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace;resize:vertical}
 .smkv-lyr-edit .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .smkv-lyr-edit [data-a=now]{cursor:pointer;margin-left:auto}
+.smkv-lyr-find{display:flex;flex-direction:column;gap:8px;height:100%;overflow:auto}
+.smkv-lyr-find .row{display:flex;gap:6px;flex-wrap:wrap}
+.smkv-lyr-find input{flex:1;min-width:120px;background:#0d1015;color:#e8ecf2;border:1px solid #2d3542;border-radius:6px;padding:6px 9px;font:inherit}
+.smkv-lyr-find .hit{border:1px solid #232a35;border-radius:8px;background:#11151c}
+.smkv-lyr-find .hd{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:8px 10px;cursor:pointer;flex-wrap:wrap}
+.smkv-lyr-find .hd:hover{background:#171d27}
+.smkv-lyr-find .ok{color:#6fd08c}
+.smkv-lyr-find .pv{padding:0 10px 10px}
+.smkv-lyr-find pre{white-space:pre-wrap;font-family:inherit;font-size:13px;line-height:1.55;color:#cfd6e0;margin:0 0 8px;max-height:260px;overflow:auto}
 #smkv-lookpop{position:fixed;z-index:60;width:min(430px,94vw);background:#161a21;border:1px solid #2a313c;border-radius:12px;padding:12px 14px;box-shadow:0 12px 40px rgba(0,0,0,.55);color:#d7dce4;font-size:13px}
 #smkv-lookpop label{display:block;margin:10px 0 5px;color:#8b95a5;font-size:11px;text-transform:uppercase;letter-spacing:.06em}
 #smkv-lookpop .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}

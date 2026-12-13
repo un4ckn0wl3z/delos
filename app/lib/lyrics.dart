@@ -256,7 +256,7 @@ class _LyricsViewState extends State<LyricsView> {
     }
     final src = l == null || l.empty
         ? ''
-        : '${l.source == 'lrclib' ? 'Lyrics from LRCLIB' : l.source == 'file' ? 'Lyrics from a .lrc file' : 'Lyrics from the file'}${l.synced.isNotEmpty ? ' · synced' : ''}';
+        : '${switch (l.source) { 'lrclib' => 'Lyrics from LRCLIB', 'picked' => 'Lyrics from LRCLIB, chosen by hand', 'manual' => 'Lyrics added by hand', 'file' => 'Lyrics from a .lrc file', _ => 'Lyrics from the file' }}${l.synced.isNotEmpty ? ' · synced' : ''}';
     return Scaffold(
       backgroundColor: const Color(0xFF0E1116),
       appBar: AppBar(

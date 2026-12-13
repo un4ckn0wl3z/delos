@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -24,8 +25,10 @@ import (
 type Lyrics struct {
 	Synced  string `json:"synced,omitempty"` // LRC: "[mm:ss.xx] line"
 	Plain   string `json:"plain,omitempty"`
-	Source  string `json:"source,omitempty"` // file | tags | lrclib
+	Source  string `json:"source,omitempty"` // file | tags | lrclib | manual | picked
 	Checked int64  `json:"checked"`
+	// picked: chosen by hand from an LRCLIB search ("Artist – Track")
+	Pick string `json:"pick,omitempty"`
 }
 
 var lyricsMu sync.Mutex // one LRCLIB lookup at a time (be polite)
@@ -271,6 +274,9 @@ func (s *Server) manualLyrics(rel string) (Lyrics, bool) {
 		return Lyrics{}, false
 	}
 	l.Source, l.Checked = "manual", time.Now().Unix()
+	if l.Pick != "" {
+		l.Source = "picked"
+	}
 	return l, true
 }
 
@@ -280,6 +286,7 @@ func (s *Server) handleLyricsEdit(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Path string `json:"path"`
 		Text string `json:"text"`
+		Pick string `json:"pick"` // from the Find lyrics search: "Artist – Track"
 	}
 	if !decodeJSONMax(w, r, &b, 256<<10) {
 		return
@@ -306,6 +313,10 @@ func (s *Server) handleLyricsEdit(w http.ResponseWriter, r *http.Request) {
 	if lrcHasTimes(t) {
 		out = Lyrics{Synced: t, Plain: lrcPlain(t)}
 	}
+	out.Pick = strings.TrimSpace(b.Pick)
+	if len(out.Pick) > 300 {
+		out.Pick = out.Pick[:300]
+	}
 	os.MkdirAll(filepath.Dir(f), 0o700)
 	data, _ := json.Marshal(struct {
 		Lyrics
@@ -316,7 +327,109 @@ func (s *Server) handleLyricsEdit(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 500, "couldn't save the lyrics")
 		return
 	}
-	log.Printf("lyrics: %s wrote the lyrics of %s", userOf(r), b.Path)
+	if out.Pick != "" {
+		log.Printf("lyrics: %s picked %q for %s", userOf(r), out.Pick, b.Path)
+	} else {
+		log.Printf("lyrics: %s wrote the lyrics of %s", userOf(r), b.Path)
+	}
 	out.Source, out.Checked = "manual", time.Now().Unix()
+	if out.Pick != "" {
+		out.Source = "picked"
+	}
 	writeJSON(w, 200, out)
+}
+
+// GET /api/lyrics/search?path=<song>&title=&artist= — admins / editors look LRCLIB up by hand,
+// for songs whose tags don't match (a Thai title, "Track 01", a typo…). One LRCLIB request per
+// click; the lyrics come back whole, so picking one is just POST /api/lyrics/edit with "pick".
+func (s *Server) handleLyricsSearch(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	rel := q.Get("path")
+	lib, _, _ := strings.Cut(rel, "/")
+	l, ok := s.libs.Get(lib)
+	if !ok || !s.canEditLib(r, l) {
+		httpErr(w, 403, "only admins and editors can look lyrics up")
+		return
+	}
+	if s.settings.Get().LyricsOff {
+		httpErr(w, 404, "lyrics are turned off on this server")
+		return
+	}
+	base := s.lrclibBase()
+	if base == "" {
+		httpErr(w, 404, "looking lyrics up online is turned off (Settings → Lyrics)")
+		return
+	}
+	title, artist := strings.TrimSpace(q.Get("title")), strings.TrimSpace(q.Get("artist"))
+	if title == "" && artist == "" {
+		httpErr(w, 400, "type a title or an artist")
+		return
+	}
+	res, err := lrclibSearch(r.Context(), base, title, artist)
+	if err != nil {
+		httpErr(w, 502, "LRCLIB: "+err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"results": res})
+}
+
+type lyricsHit struct {
+	ID           int64   `json:"id"`
+	Track        string  `json:"track"`
+	Artist       string  `json:"artist"`
+	Album        string  `json:"album"`
+	Duration     float64 `json:"duration"`
+	Instrumental bool    `json:"instrumental"`
+	Synced       string  `json:"synced,omitempty"`
+	Plain        string  `json:"plain,omitempty"`
+}
+
+func lrclibSearch(ctx context.Context, base, title, artist string) ([]lyricsHit, error) {
+	lyricsMu.Lock()
+	defer lyricsMu.Unlock()
+	v := url.Values{}
+	if title != "" {
+		v.Set("track_name", title)
+		if artist != "" {
+			v.Set("artist_name", artist)
+		}
+	} else {
+		v.Set("q", artist) // artist alone: free text
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", base+"/api/search?"+v.Encode(), nil)
+	req.Header.Set("User-Agent", "Delos/"+version+" (https://github.com/un4ckn0wl3z/delos)")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	var raw []struct {
+		ID           int64   `json:"id"`
+		Track        string  `json:"trackName"`
+		Artist       string  `json:"artistName"`
+		Album        string  `json:"albumName"`
+		Duration     float64 `json:"duration"`
+		Instrumental bool    `json:"instrumental"`
+		Synced       string  `json:"syncedLyrics"`
+		Plain        string  `json:"plainLyrics"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&raw); err != nil {
+		return nil, err
+	}
+	out := []lyricsHit{}
+	for _, x := range raw {
+		if x.Synced == "" && x.Plain == "" && !x.Instrumental {
+			continue
+		}
+		out = append(out, lyricsHit(x))
+		if len(out) == 25 {
+			break
+		}
+	}
+	return out, nil
 }

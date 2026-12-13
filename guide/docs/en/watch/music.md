@@ -67,6 +67,10 @@ It's drawn in the browser from the song as it plays (nothing on the server), abo
 
 On one of your playlists, **🔒 Private** / **🌐 Public** switches who sees it. Public ones show up for everyone else in **Listen now → Playlists from others** — with only the songs from libraries they can open — where they can play it, queue it or **＋ Save a copy**. Nobody else can change yours. An admin can turn public playlists off (**Settings → Features**).
 
+## Finding the right lyrics {#lyrics-find}
+
+When a song's title or artist in the file differs from the original (a Thai or translated title, "Track 01", a typo), the automatic lookup misses — or finds the wrong song. Admins and editors click **🔎 Find lyrics** (or **🔎 Wrong lyrics? Find**) under the lyrics on **Now playing**, type the original title and artist and **Search** LRCLIB. Results with the same length as the song (✓) and synced lyrics come first; click one to see its words, then **Use these**. The choice is kept by the server for everyone (shown as *Lyrics from LRCLIB, chosen by hand*) and works offline in the apps like any lyrics; **✎ Edit → Remove mine** goes back to the automatic lookup. It's off when the admin turns lyrics or the online lookup off.
+
 ## Adding lyrics by hand {#lyrics-edit}
 
 When a song has no lyrics (or wrong ones), admins and editors can click **✎ Add lyrics** / **✎ Edit** under the lyrics on **Now playing**: paste LRC (`[01:02.30] a line`) for lyrics that follow the song, or plain text. To time them yourself, play the song and click **⏱ … — click: time this line** as each line starts. They're kept by the server (not in the music folders) and come before the .lrc file, the tags and LRCLIB, for everyone; **Remove mine** goes back to those.

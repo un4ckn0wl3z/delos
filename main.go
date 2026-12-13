@@ -281,6 +281,7 @@ func main() {
 	mux.HandleFunc("GET /api/ass", s.auth(s.handleASS))
 	mux.HandleFunc("GET /api/lyrics", s.auth(s.handleLyrics))
 	mux.HandleFunc("POST /api/lyrics/edit", s.auth(s.handleLyricsEdit))
+	mux.HandleFunc("GET /api/lyrics/search", s.auth(s.handleLyricsSearch))
 	go s.cleanOldTrickplay()
 	mux.HandleFunc("GET /api/trickplay", s.auth(s.handleTrickplay))
 	mux.HandleFunc("GET /api/trailers", s.auth(s.handleTrailers))

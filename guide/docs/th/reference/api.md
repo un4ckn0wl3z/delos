@@ -34,7 +34,9 @@ GET  /api/subtitle  ?path=&sub=N       → WebVTT
 GET  /api/ass       ?path=&sub=N       → the ASS/SSA track as written
 GET  /api/pgs       ?path=&sub=N&from=S&dur=D  → PGS (.sup) for that stretch
 GET  /api/vobsub    ?path=&sub=N&from=S&dur=D  → {width, height, palette, packets}
-GET  /api/lyrics    ?path=[&refresh=1] → {synced, plain, source}
+GET  /api/lyrics    ?path=[&refresh=1] → {synced, plain, source, pick}
+GET  /api/lyrics/search ?path=&title=&artist= → {results:[{id, track, artist, album, duration, instrumental, synced, plain}]}   (admins / editors)
+POST /api/lyrics/edit {path, text, pick?}   (admins / editors; text "" removes)
 GET  /api/trickplay ?path=             → seek-bar preview sheets (202 while being made)
 GET  /api/trailers  ?lib=&movie=<id>|&show=<key> → YouTube trailers from TMDB
 ```
