@@ -58,7 +58,8 @@ class SubInfo {
   final int width, height;
 
   /// Not in the video file (the server's subfiles.go): 'file' = a .srt next to it,
-  /// 'translated' = translated by Delos. Played as WebVTT from /api/subtitle.
+  /// 'translated' = translated by Delos, 'ocr' = picture subtitles read as text by Delos.
+  /// Played as WebVTT from /api/subtitle.
   final String extra;
   factory SubInfo.fromJson(Map j) => SubInfo(_i(j['index']), _s(j['codec']), _s(j['language']), _s(j['title']),
       j['default'] == true, j['forced'] == true, j['text'] == true, _i(j['width']), _i(j['height']), _s(j['extra']));
@@ -70,7 +71,7 @@ class SubInfo {
   }
 
   String get detail => [
-        if (extra == 'translated') 'translated' else if (extra == 'file') '.srt file' else codec,
+        if (extra == 'translated') 'translated' else if (extra == 'ocr') 'read from picture subtitles' else if (extra == 'file') '.srt file' else codec,
         if (forced) 'forced',
         if (!text) 'image'
       ].join(' · ');

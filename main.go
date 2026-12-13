@@ -26,7 +26,7 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/admin.html web/app.js web/player-wasm.mjs web/enhance.mjs web/streammkv.user.js web/manifest.webmanifest web/tls.html web/emoji.json web/*.png web/vendor/*.mjs
+//go:embed web/index.html web/admin.html web/app.js web/player-wasm.mjs web/enhance.mjs web/streammkv.user.js web/manifest.webmanifest web/tls.html web/emoji.json web/ocr.js web/*.png web/vendor/*.mjs
 var webFS embed.FS
 
 var tlsMode string
@@ -237,7 +237,7 @@ func main() {
 	s.clients = NewClients(cfg.DataDir)
 	s.avatars = NewAvatars(cfg.DataDir)
 	s.looks = NewPlayerLooks(cfg.DataDir)
-	s.subtr = &subTr{store: openTrStore(cfg.DataDir)}
+	s.subtr = newSubTr(cfg.DataDir)
 	s.ann = NewAnnouncements(s)
 	s.crashes = NewCrashes(cfg.DataDir)
 	s.guestLive = NewGuestLive()

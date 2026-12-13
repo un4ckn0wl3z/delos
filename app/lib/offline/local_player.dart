@@ -606,7 +606,7 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
             ListTile(
               leading: Icon(_extraOn == i ? Icons.radio_button_checked : Icons.radio_button_off),
               title: Text(_trackName(it.extraSubs[i]['title'], it.extraSubs[i]['lang'], '')),
-              subtitle: Text(it.extraSubs[i]['kind'] == 'translated' ? 'translated' : '.srt file'),
+              subtitle: Text(switch (it.extraSubs[i]['kind']) { 'translated' => 'translated', 'ocr' => 'read from picture subtitles', _ => '.srt file' }),
               onTap: () {
                 Navigator.pop(context);
                 _selectExtra(i);

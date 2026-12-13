@@ -58,9 +58,9 @@ POST /api/admin/intro/detect {"lib","show","redoManual"[,"path"]}   find a serie
 GET  /api/admin/intro/status   {"job": {lib,show,title,total,done,phase,current,found,credits,kept,log,started,finished}|null} · POST /api/admin/intro/cancel
 POST /api/admin/intro {"path","introStart","introEnd","creditsStart"}   set one episode by hand (all 0: clear). Items in /api/lib carry introStart/introEnd/creditsStart/introSource
 GET  /api/admin/subtr   settings (keys as apiKeySet / deeplKeySet), engines {api,deepl,pc}, pc {online,models,seen}, job, kept · POST /api/admin/subtr/settings
-POST /api/admin/subtr/start {"paths":[files/folders] | "lib","show", "title","lang","engine":"api|deepl|pc","redo"}   translate subtitles (one job at a time; 409 while one runs) · POST /api/admin/subtr/cancel
+POST /api/admin/subtr/start {"paths":[files/folders] | "lib","show", "title","lang","engine":"api|deepl|pc","ocr":""|"api"|"pc"|"browser","redo"}   translate subtitles (one job at a time; 409 while one runs) · POST /api/admin/subtr/cancel
 POST /api/admin/subtr/test {"engine"} → {text} · GET /api/admin/subtr/tracks?path= → {translated[], subs[]} · POST /api/admin/subtr/remove {"path","id"}
-POST /api/admin/subtr/workertoken → {token}   for Delos Bridge: POST /api/subtr/work?wt=<token> {result?:{id,content,error}, models[]} → {task?:{id,model,messages}} (long poll)
+POST /api/admin/subtr/workertoken → {token}   for Delos Bridge: POST /api/subtr/work?wt=<token> {result?:{id,content,error}, models[]} → {task?:{id,model,messages}} (long poll; a task with "images": read them) · POST /api/admin/subtr/browserwork — the same for an admin's open page (web/ocr.js, Tesseract): tasks {id,kind:"ocr",lang,images[]}
 GET  /api/admin/crashes  · GET/DELETE /api/admin/crashes/{id} (?download=1: the text) · DELETE /api/admin/crashes   admin; each group has "who": [{user,device,os,version,count,last}]
 # GET /api/lib/{id} items carry "done": when they were marked ✓ (unix time)
 ```

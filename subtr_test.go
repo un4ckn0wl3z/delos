@@ -109,7 +109,7 @@ func TestChatTranslate(t *testing.T) {
 		}
 		var b struct{ Messages []chatMsg }
 		json.NewDecoder(r.Body).Decode(&b)
-		u := b.Messages[len(b.Messages)-1].Content
+		u := b.Messages[len(b.Messages)-1].Content.(string)
 		arr := u[strings.LastIndex(u, "\n")+1:]
 		var in []string
 		json.Unmarshal([]byte(arr), &in)
@@ -208,7 +208,7 @@ func TestPCWorker(t *testing.T) {
 	}
 	done := make(chan string)
 	go func() {
-		out, err := s.subtr.pc.chat(context.Background(), "qwen3:8b", []chatMsg{{"user", "hi"}})
+		out, err := s.subtr.pc.chat(context.Background(), "qwen3:8b", []chatMsg{{Role: "user", Content: "hi"}})
 		if err != nil {
 			out = "ERR " + err.Error()
 		}
@@ -233,4 +233,20 @@ func TestPCWorker(t *testing.T) {
 	}
 	_ = errors.New
 	_ = io.EOF
+}
+
+func TestAboutFile(t *testing.T) {
+	ix := &Indexer{libs: map[string]*LibIndex{"tv": {
+		Items: map[string]*Item{"Show/S01E02.mkv": {Path: "tv/Show/S01E02.mkv", Show: "show", Season: 1, Episode: 2, EpisodeTitle: "The Box", EpisodeOverview: "They open it."}},
+		Shows: map[string]*ShowMeta{"show": {Title: "Show", Year: 2020, Genres: []string{"Drama"}, Overview: "Two friends.", Cast: []Person{{Name: "Ann Lee", Role: "May"}}}},
+	}}}
+	a := ix.aboutFile("tv/Show/S01E02.mkv")
+	for _, want := range []string{"TV series: Show (2020)", "Genres: Drama", "Ann Lee as May", "S01E02 “The Box”", "They open it."} {
+		if !strings.Contains(a, want) {
+			t.Fatalf("missing %q in:\n%s", want, a)
+		}
+	}
+	if ix.aboutFile("tv/nope.mkv") != "" {
+		t.Fatal("unknown file")
+	}
 }

@@ -14,7 +14,10 @@ Delos can translate a film's or a series' subtitles into another language **ahea
 
 - **Into** — the language to translate into (`th` Thai by default; `en`, `ja`, `zh`, `vi`…).
 - **Lines per request** — how many subtitle lines go in one request (40). More is faster; fewer is steadier with small models.
+- **Earlier lines for context** — the lines just before each part go along (15), so the translator follows the conversation. 0 sends none.
+- **Send the film's / series' details** — the translator is told which film or episode it is, from TMDB: title, genres, what it's about, the episode's title and story, and the main cast with who they play. That's how it knows who is talking to whom — which matters a lot for Thai (ครับ/ค่ะ, ฉัน/กู, คุณ/แก). On by default.
 - **Notes for the translator** — anything that helps: *keep names in English*, *casual Thai*, how a show's names are written. LLMs and your PC use them; DeepL gets them as context.
+- **Vision model** (LLM API and your PC) — the model that reads [picture subtitles](#picture-subtitles); it has to take images. For the API, empty means the translating model.
 - **Test** next to each one translates two lines, to check the address, key and model.
 - **Also write a .srt next to the video** — saves each translation as `Film.th.srt` beside the video too, for other players (Plex, Jellyfin, a TV's own player). Off by default.
 - **Show .srt files next to videos** — see [below](#srt-files). On by default.
@@ -25,7 +28,7 @@ Keys are kept on the server and never shown again; type a new one to change it, 
 
 1. Install and start **Delos Bridge** and **Ollama** on the computer, and pull a model.
 2. Open **Admin → Settings → Subtitle translation** in a browser **on that computer** and click **Connect this PC**. The first time, Delos Bridge asks whether this site may use it — allow it, then click **Connect this PC** again.
-3. Type the model's name in **Ollama model** (the box suggests the models the PC has) and **Save**. The line next to it says *🟢 your PC is connected*.
+3. Type the model's name in **Ollama model** (the box suggests the models the PC has) and **Save**. The line next to it says *🟢 your PC is connected*. For picture subtitles, also a **vision model** — one that reads images (Gemma 4 does both: `gemma4:26b` in both boxes).
 
 The server never connects to your PC: Delos Bridge asks the server for work, runs it on Ollama and sends the answer back — through any router or firewall, with nothing to open. It uses a key that can only do that, for this admin, until the password changes. Ollama's address is always this computer's (`OLLAMA_HOST`, else `127.0.0.1:11434`). To stop, remove the site on Delos Bridge's own page.
 
@@ -34,18 +37,30 @@ The server never connects to your PC: Delos Bridge asks the server for work, run
 - **A film or a series** — on its page, admins see **🌐 Subtitles · Translate…** (a series: every episode).
 - **Any files or folders** — **📁 Files → Browse**, tick them, **🌐 Subtitles…** (a folder: every video inside).
 
-Choose **who translates** (a translator that isn't set up, or a PC that isn't connected, is greyed out) and the language, then **Translate**. The box shows *File 2 of 10 — … · 120 of 800 lines*, a log, and **Cancel**. You can close it; open it again to see where it got to. One translation runs at a time.
+Choose **who translates** (a translator that isn't set up, or a PC that isn't connected, is greyed out), the language and how to read [picture subtitles](#picture-subtitles), then **Translate**. The box shows *File 2 of 10 — … · 120 of 800 lines*, a log, and **Cancel**. You can close it; open it again to see where it got to. One translation runs at a time.
 
 What it translates from, for each video: its best **text** subtitles — the file's own or a `.srt` beside it — **English first**, a plain one before *SDH* / hearing-impaired, never *forced*. It skips a video that already has subtitles in that language, and one it translated before (tick **translate again the ones done before** to redo those).
 
-!!! note "Picture subtitles"
-    PGS (Blu-ray) and VobSub (DVD) subtitles are pictures, so they'd have to be read (OCR) first. That comes in a later update; for now those videos are skipped with a note in the log.
+## Picture subtitles (PGS / VobSub) {#picture-subtitles}
+
+Blu-ray (PGS) and DVD (VobSub) subtitles are pictures of words. A video that has only those gets them **read first** — if you choose how under **Picture subtitles** in the translate box:
+
+| | | |
+|---|---|---|
+| **Read with the LLM API** | its **vision model** reads the pictures, 10 at a time | the page can be closed; costs more tokens than translating |
+| **Read on your PC** | Ollama's **vision model** on your PC, through Delos Bridge | free; the PC must be on |
+| **Read in this browser** | **Tesseract**, right in the page you started it from | free; **keep the translate box open** until it's done (Tesseract itself is fetched from jsDelivr the first time) |
+| **Skip those videos** | (the default) | |
+
+The server only copies the subtitle track out of the file and turns each subtitle into a small picture — cropped to the words, dark on white — nothing is installed on it. The words are kept as their own track, ***ENG · Read from pictures***, so players that can't draw picture subtitles get text too, and the translation (and any later one, into another language) starts from it without reading the pictures again. To read them again, remove that track (see [below](#remove)).
+
+The box shows *reading pictures: 120 of 1400*, then the lines being translated.
 
 A file the translator gets wrong (lines merged or split) is retried in smaller parts until every line lines up, so the timing always stays the original's. Lines it can't translate keep their original words.
 
 ## Remove one {#remove}
 
-In **📁 Files**, tick one video and click **🌐 Subtitles…**: its translations are listed with **✕ remove**.
+In **📁 Files**, tick one video and click **🌐 Subtitles…**: its translations and the words read from its pictures are listed with **✕ remove**.
 
 Moving or renaming a video in **📁 Files** keeps its translations; deleting it removes them.
 
@@ -57,4 +72,4 @@ Turn **Show .srt files next to videos** off to hide them.
 
 ## Offline {#offline}
 
-Films and episodes saved on a phone or computer keep these tracks — translations and `.srt` files. Ones saved before a translation was made get it the next time they play while the server is reachable.
+Films and episodes saved on a phone or computer keep these tracks — translations, words read from pictures and `.srt` files. Ones saved before a translation was made get it the next time they play while the server is reachable.

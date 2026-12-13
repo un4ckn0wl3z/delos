@@ -470,12 +470,15 @@
       <div class="add st-row" style="border-top:none;flex-wrap:wrap;gap:10px 18px">
         <label>Into <input name="lang" list="st-langs" style="width:70px" placeholder="th"></label><datalist id="st-langs"></datalist>
         <label title="Subtitle lines sent in one request: more is faster and cheaper, fewer is steadier with small models">Lines per request <input type="number" name="batch" min="5" max="200" style="width:64px"></label>
+        <label title="Lines just before each part, sent along so the translator follows the conversation (0: none)">Earlier lines for context <input type="number" name="context" min="0" max="60" style="width:58px"></label>
+        <label title="Tell the translator which film or series it is: title, genres, what it's about, the main cast and who they play (from TMDB) — so it knows who's talking and how they'd say it"><input type="checkbox" name="about"> Send the film's / series' details</label>
       </div>
       <div style="margin:4px 16px 0;font-weight:600">LLM API <span class="dim" style="font-weight:normal">— any OpenAI-compatible one</span></div>
       <div class="add st-row" style="border-top:none;flex-wrap:wrap;gap:8px 12px">
         <input name="apiUrl" placeholder="https://api.openai.com/v1" style="flex:2;min-width:220px" title="OpenAI: https://api.openai.com/v1 · Gemini: https://generativelanguage.googleapis.com/v1beta/openai · OpenRouter: https://openrouter.ai/api/v1 · DeepSeek: https://api.deepseek.com/v1">
         <input name="apiKey" type="password" autocomplete="new-password" placeholder="API key" style="flex:1;min-width:150px">
         <input name="apiModel" placeholder="Model (e.g. gpt-4o-mini)" style="flex:1;min-width:150px">
+        <input name="apiVisionModel" placeholder="Vision model for picture subs (empty: the same)" title="Reads PGS / VobSub picture subtitles (it has to take images). Empty: the model on the left" style="flex:1;min-width:150px">
         <button type="button" data-test="api">Test</button>
       </div>
       <div style="margin:4px 16px 0;font-weight:600">DeepL</div>
@@ -485,7 +488,8 @@
       </div>
       <div style="margin:4px 16px 0;font-weight:600">Your PC <span class="dim" style="font-weight:normal">— Ollama on your own computer, through Delos Bridge (free; the PC has to be on while it works)</span></div>
       <div class="add st-row" style="border-top:none;flex-wrap:wrap;gap:8px 12px;align-items:center">
-        <input name="pcModel" list="st-models" placeholder="Ollama model (e.g. qwen3:8b)" style="width:220px"><datalist id="st-models"></datalist>
+        <input name="pcModel" list="st-models" placeholder="Ollama model (e.g. gemma4:26b)" style="width:200px"><datalist id="st-models"></datalist>
+        <input name="pcVisionModel" list="st-models" placeholder="Vision model for picture subs" title="An Ollama model that reads images, for PGS / VobSub picture subtitles (e.g. gemma4:26b, qwen2.5vl:7b)" style="width:200px">
         <span id="st-pc" class="dim"></span><span class="sp" style="flex:1"></span>
         <button type="button" id="st-connect">Connect this PC</button>
         <button type="button" data-test="pc">Test</button>
@@ -3203,7 +3207,8 @@
     let d; try { d = await api('admin/subtr'); } catch { return; }
     const f = $('#st-form');
     f.on.checked = d.on; f.side.checked = !d.noSidecars; f.srt.checked = d.writeSrt;
-    f.lang.value = d.lang; f.batch.value = d.batch; f.apiUrl.value = d.apiUrl || ''; f.apiModel.value = d.apiModel || ''; f.pcModel.value = d.pcModel || ''; f.notes.value = d.notes || '';
+    f.lang.value = d.lang; f.batch.value = d.batch; f.context.value = d.context; f.about.checked = d.about; f.apiUrl.value = d.apiUrl || ''; f.apiModel.value = d.apiModel || ''; f.pcModel.value = d.pcModel || ''; f.notes.value = d.notes || '';
+    f.apiVisionModel.value = d.apiVisionModel || ''; f.pcVisionModel.value = d.pcVisionModel || '';
     f.apiKey.value = ''; f.deeplKey.value = '';
     f.apiKey.placeholder = d.apiKeySet ? 'API key — saved (type to change)' : 'API key';
     f.deeplKey.placeholder = d.deeplKeySet ? 'DeepL key — saved (type to change, - to remove)' : 'DeepL API key (Free keys end in :fx)';
@@ -3215,7 +3220,8 @@
   $('#st-form').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target, body = { on: f.on.checked, noSidecars: !f.side.checked, writeSrt: f.srt.checked, lang: f.lang.value, batch: +f.batch.value || 40,
-      apiUrl: f.apiUrl.value, apiModel: f.apiModel.value, pcModel: f.pcModel.value, notes: f.notes.value };
+      context: +f.context.value || 0, about: f.about.checked,
+      apiUrl: f.apiUrl.value, apiModel: f.apiModel.value, pcModel: f.pcModel.value, notes: f.notes.value, apiVisionModel: f.apiVisionModel.value, pcVisionModel: f.pcVisionModel.value };
     if (f.apiKey.value) body.apiKey = f.apiKey.value === '-' ? '' : f.apiKey.value;
     if (f.deeplKey.value) body.deeplKey = f.deeplKey.value === '-' ? '' : f.deeplKey.value;
     try { await api('admin/subtr/settings', { method: 'POST', body }); toast('Saved'); stLoad(); } catch (x) { toast(x.message); }
@@ -3256,13 +3262,14 @@
       const first = ['pc', 'api', 'deepl'].find((k) => d.engines[k]);
       body.className = '';
       body.innerHTML = !d.on ? '<p>Subtitle translation is turned off — Settings → Subtitle translation.</p>' : `
-        <p class="dim" style="margin:0 0 8px">Each video's best text subtitles (English first; its own or a .srt beside it) are translated, one file after the other. Picture subtitles (PGS / VobSub) are skipped for now.</p>
+        <p class="dim" style="margin:0 0 8px">Each video's best text subtitles (English first; its own or a .srt beside it) are translated, one file after the other. A video with only picture subtitles (PGS / VobSub) has them read first, if you choose how below.</p>
         <div><b>Who translates</b>
           ${eng('pc', 'Your PC', d.pc.online ? (d.pcModel ? '· ' + esc(d.pcModel) : '· choose its model in Settings') : '· not connected (Settings → Subtitle translation)')}
           ${eng('api', 'LLM API', d.apiModel ? '· ' + esc(d.apiModel) : '· not set up')}
           ${eng('deepl', 'DeepL', d.deeplKeySet ? '' : '· not set up')}</div>
         <div class="row" style="justify-content:flex-start;gap:10px;margin-top:8px"><label>Into <input id="sd-lang" list="st-langs" value="${esc(d.lang)}" style="width:70px"></label>
           <label><input type="checkbox" id="sd-redo"> translate again the ones done before</label></div>
+        ${ocrSelect(d)}
         <div id="sd-tracks"></div>
         <div id="sd-st" style="margin-top:10px"></div>
         <div class="row"><button data-close>Close</button><button id="sd-stop" hidden>Cancel</button><button class="primary" id="sd-go"${first ? '' : ' disabled'}>Translate</button></div>`;
@@ -3274,7 +3281,7 @@
         if (paths.length !== 1) return;
         let t; try { t = await api('admin/subtr/tracks?path=' + encodeURIComponent(paths[0]), { noLogin: true }); } catch { return; }
         const box = body.querySelector('#sd-tracks');
-        box.innerHTML = t.translated.length ? `<div style="margin-top:10px"><b>Translated</b>${t.translated.map((x) => `<div class="fm-row" style="padding:4px 0">${esc(langNameOf(x.lang, d))} · from ${esc(x.from)} · ${esc(x.model || x.engine)} · ${x.lines} lines · ${ago(x.at)}${x.srt ? ' · ' + esc(x.srt) : ''} <a href="#" data-rm="${esc(x.id)}" style="margin-left:8px">✕ remove</a></div>`).join('')}</div>` : '';
+        box.innerHTML = t.translated.length ? `<div style="margin-top:10px"><b>Made by Delos</b>${t.translated.map((x) => `<div class="fm-row" style="padding:4px 0">${x.kind === 'ocr' ? 'Read from pictures: ' + esc(x.lang.toUpperCase()) : esc(langNameOf(x.lang, d))} · from ${esc(x.from)} · ${esc(x.model || x.engine)} · ${x.lines} lines · ${ago(x.at)}${x.srt ? ' · ' + esc(x.srt) : ''} <a href="#" data-rm="${esc(x.id)}" style="margin-left:8px">✕ remove</a></div>`).join('')}</div>` : '';
         box.querySelectorAll('[data-rm]').forEach((a) => a.onclick = async (e) => {
           e.preventDefault();
           try { await api('admin/subtr/remove', { method: 'POST', body: { path: paths[0], id: a.dataset.rm } }); tracks(); } catch (x) { toast(x.message); }
@@ -3284,13 +3291,13 @@
       const st = body.querySelector('#sd-st'), go = body.querySelector('#sd-go'), stop = body.querySelector('#sd-stop');
       let mine = false;
       async function poll() {
-        if (closed || !st.isConnected || !$('#modal').classList.contains('show')) return;
+        if (closed || !st.isConnected || !$('#modal').classList.contains('show')) { ocrBrowserStop(); return; }
         let j = null; try { j = (await api('admin/subtr')).job; } catch {}
         const running = j && !j.finished;
         go.disabled = !!running || !first; stop.hidden = !(running && mine);
         if (j && (mine || running)) {
           const pct = j.lines ? Math.round(j.linesDone / j.lines * 100) : 0;
-          st.innerHTML = `<div class="dim">${running ? (mine ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · ${j.linesDone} of ${j.lines} lines` : ''}` : `Busy with ${esc(j.title)} — this can start when it's done.`)
+          st.innerHTML = `<div class="dim">${running ? (mine ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · ${j.phase === 'reading' ? 'reading pictures: ' : ''}${j.linesDone} of ${j.lines}${j.phase === 'reading' ? '' : ' lines'}` : ''}${ocrNote()}` : `Busy with ${esc(j.title)} — this can start when it's done.`)
             : `Done — ${j.translated} translated${j.skipped ? `, ${j.skipped} skipped` : ''}${j.failed ? `, ${j.failed} failed` : ''}${j.cancelled ? ' (cancelled)' : ''}`}</div>
             ${running && mine ? `<div style="height:6px;background:#1d2430;border-radius:3px;margin:6px 0;overflow:hidden"><i style="display:block;height:100%;width:${pct}%;background:#4f8cff"></i></div>` : ''}
             ${(mine && j.log.length) ? `<details${running ? '' : ' open'}><summary class="dim" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:180px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}`;
@@ -3299,8 +3306,9 @@
         timer = setTimeout(poll, running ? 1500 : 4000);
       }
       go.onclick = async () => {
-        const e = body.querySelector('input[name=eng]:checked');
-        try { await api('admin/subtr/start', { method: 'POST', body: { paths, title, engine: e && e.value, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked } }); mine = true; } catch (x) { return toast(x.message); }
+        const e = body.querySelector('input[name=eng]:checked'), ocr = body.querySelector('#sd-ocr').value;
+        if (ocr === 'browser') await ocrBrowserStart();
+        try { await api('admin/subtr/start', { method: 'POST', body: { paths, title, engine: e && e.value, ocr, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked } }); mine = true; } catch (x) { return toast(x.message); }
         clearTimeout(timer); poll();
       };
       stop.onclick = async () => { try { await api('admin/subtr/cancel', { method: 'POST' }); } catch {} };
@@ -3310,6 +3318,25 @@
     });
   }
   const langNameOf = (c, d) => (d.langs || {})[c] || c;
+  // picture subtitles: how to read them (subtr.go picReader); "This browser" runs web/ocr.js while the box is open
+  function ocrSelect(d) {
+    const o = d.ocr || {};
+    return `<div style="margin-top:10px"><b>Picture subtitles</b> <span class="dim">(PGS / VobSub — only for videos without text ones)</span><br>
+      <select id="sd-ocr" style="margin-top:4px;max-width:100%"><option value="">Skip those videos</option>
+        <option value="api"${o.api ? '' : ' disabled'}>Read with the LLM API${d.apiVisionModel || d.apiModel ? ' · ' + esc(d.apiVisionModel || d.apiModel) : ' (not set up)'}</option>
+        <option value="pc"${o.pc ? '' : ' disabled'}>Read on your PC${d.pcVisionModel ? ' · ' + esc(d.pcVisionModel) : ' (choose its vision model in Settings)'}${d.pc.online ? '' : ' (not connected)'}</option>
+        <option value="browser">Read in this browser (Tesseract, free — keep this box open)</option></select></div>`;
+  }
+  let ocrState = '';
+  const ocrNote = () => ocrState ? ` · <span title="Tesseract in this browser">🔎 ${esc(ocrState)}</span>` : '';
+  async function ocrBrowserStart() {
+    if (!window.DelosOCR) await new Promise((ok, bad) => { const s = document.createElement('script'); s.src = BASE + 'ocr.js'; s.onload = ok; s.onerror = () => bad(new Error('ocr.js')); document.head.appendChild(s); }).catch(() => {});
+    if (!window.DelosOCR) return toast("Couldn't load the reader");
+    window.DelosOCR.start((result) => api('admin/subtr/browserwork', { method: 'POST', body: result ? { result } : {} }),
+      (s, n) => { ocrState = s === 'reading' ? `reading ${n} pictures here` : s === 'error' ? 'reader: ' + n : ''; });
+    await new Promise((r) => setTimeout(r, 400)); // its first ask tells the server it's here
+  }
+  function ocrBrowserStop() { if (window.DelosOCR) window.DelosOCR.stop(); ocrState = ''; }
   function fmDelete(paths) {
     if (!paths.length) return;
     confirmBox(`Delete ${paths.length === 1 ? '“' + paths[0].split('/').pop() + '”' : paths.length + ' items'} from the disk? Folders go with everything in them; torrents seeding them are removed. This can't be undone.`, 'Delete', async () => {

@@ -157,8 +157,15 @@ func (s *Server) extraSubs(key, abs string) []extraSub {
 		}
 	}
 	for _, t := range tracks {
-		out = append(out, extraSub{SubInfo: SubInfo{Codec: "webvtt", Language: iso3(t.Lang), Title: "Translated" + map[bool]string{true: " · " + t.Model, false: ""}[t.Model != ""],
-			Text: true, Extra: "translated", Ref: t.ID}, vtt: s.subtr.store.file(t.ID)})
+		kind, title := "translated", "Translated"
+		if t.Kind == "ocr" {
+			kind, title = "ocr", "Read from pictures"
+		}
+		if t.Model != "" {
+			title += " · " + t.Model
+		}
+		out = append(out, extraSub{SubInfo: SubInfo{Codec: "webvtt", Language: iso3(t.Lang), Title: title,
+			Text: true, Extra: kind, Ref: t.ID}, vtt: s.subtr.store.file(t.ID)})
 	}
 	return out
 }

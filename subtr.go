@@ -27,6 +27,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,11 +46,29 @@ type SubTrSettings struct {
 	DeepLKey   string `json:"deeplKey,omitempty"`
 	PCModel    string `json:"pcModel,omitempty"` // Ollama model on the admin's PC
 	Batch      int    `json:"batch,omitempty"`   // lines per request, 0 = 40
+	Context    int    `json:"context,omitempty"` // earlier lines sent along, 0 = 15, -1 = none
+	NoAbout    bool   `json:"noAbout,omitempty"` // don't send the film's / series' TMDB info
 	Notes      string `json:"notes,omitempty"`   // style, names to keep…
 	WriteSrt   bool   `json:"writeSrt,omitempty"`
+	// picture subtitles (PGS / VobSub) are read first: the model that reads them ("" = the
+	// translating one), for the API and for the PC
+	APIVisionModel string `json:"apiVisionModel,omitempty"`
+	PCVisionModel  string `json:"pcVisionModel,omitempty"`
 }
 
 func (c SubTrSettings) lang() string { return cmpOr(strings.ToLower(strings.TrimSpace(c.Lang)), "th") }
+func (c SubTrSettings) context() int {
+	switch {
+	case c.Context < 0:
+		return 0
+	case c.Context == 0:
+		return 15
+	case c.Context > 60:
+		return 60
+	}
+	return c.Context
+}
+
 func (c SubTrSettings) batch() int {
 	if c.Batch < 5 || c.Batch > 200 {
 		return 40
@@ -73,7 +92,8 @@ type trTrack struct {
 	Model  string `json:"model,omitempty"`
 	Lines  int    `json:"lines"`
 	At     int64  `json:"at"`
-	Srt    string `json:"srt,omitempty"` // the .srt written next to the video (its name)
+	Srt    string `json:"srt,omitempty"`  // the .srt written next to the video (its name)
+	Kind   string `json:"kind,omitempty"` // "" = a translation, "ocr" = picture subtitles read as text
 }
 
 type trStore struct {
@@ -117,7 +137,7 @@ func (st *trStore) put(key string, t trTrack, vtt []byte) (old *trTrack, err err
 	}
 	list := st.m[key][:0:0]
 	for _, x := range st.m[key] {
-		if x.Lang == t.Lang {
+		if x.Lang == t.Lang && x.Kind == t.Kind {
 			x := x
 			old = &x
 			os.Remove(st.file(x.ID))
@@ -218,8 +238,9 @@ type trJob struct {
 	Files      int      `json:"files"`
 	Done       int      `json:"done"`
 	Current    string   `json:"current,omitempty"`
-	Lines      int      `json:"lines"`     // of the current file
-	LinesDone  int      `json:"linesDone"` //
+	Phase      string   `json:"phase,omitempty"` // reading (picture subtitles) | translating
+	Lines      int      `json:"lines"`           // of the current file
+	LinesDone  int      `json:"linesDone"`       //
 	Translated int      `json:"translated"`
 	Skipped    int      `json:"skipped"`
 	Failed     int      `json:"failed"`
@@ -231,10 +252,15 @@ type trJob struct {
 }
 
 type subTr struct {
-	mu    sync.Mutex
-	job   *trJob
-	store *trStore
-	pc    pcWorker
+	mu      sync.Mutex
+	job     *trJob
+	store   *trStore
+	pc      pcWorker // Delos Bridge on the admin's PC
+	browser pcWorker // an admin's open page (Tesseract)
+}
+
+func newSubTr(dataDir string) *subTr {
+	return &subTr{store: openTrStore(dataDir), pc: pcWorker{who: "your PC"}, browser: pcWorker{who: "the browser"}}
 }
 
 func (t *subTr) update(f func(j *trJob)) {
@@ -272,6 +298,9 @@ func (s *Server) subtrRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/subtr/remove", s.adminOnly(s.handleSubtrRemove))
 	mux.HandleFunc("POST /api/admin/subtr/workertoken", s.adminOnly(s.handleWorkerToken))
 	mux.HandleFunc("POST /api/subtr/work", s.handleSubtrWork) // Delos Bridge, with its worker token
+	mux.HandleFunc("POST /api/admin/subtr/browserwork", s.adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		serveWork(w, r, &s.subtr.browser) // an admin's page reading picture subtitles (web/ocr.js)
+	}))
 }
 
 // subtrAdmin: settings (keys only as "set"), which translators can run, the PC, the job.
@@ -281,7 +310,7 @@ func (s *Server) subtrAdmin() map[string]any {
 	var job *trJob
 	if s.subtr.job != nil {
 		j := *s.subtr.job
-		j.Log = append([]string(nil), j.Log...)
+		j.Log = append([]string{}, j.Log...)
 		job = &j
 	}
 	s.subtr.mu.Unlock()
@@ -289,18 +318,21 @@ func (s *Server) subtrAdmin() map[string]any {
 	files, tracks := s.subtr.store.count()
 	return map[string]any{
 		"on": !c.Off, "noSidecars": c.NoSidecars, "lang": c.lang(), "langs": langNames, "apiUrl": c.APIURL, "apiKeySet": c.APIKey != "", "apiModel": c.APIModel,
-		"deeplKeySet": c.DeepLKey != "", "pcModel": c.PCModel, "batch": c.batch(), "notes": c.Notes, "writeSrt": c.WriteSrt,
-		"engines": map[string]bool{"api": c.APIURL != "" && c.APIModel != "", "deepl": c.DeepLKey != "", "pc": pcOn && c.PCModel != ""},
-		"pc":      map[string]any{"online": pcOn, "models": models, "seen": seen},
-		"job":     job, "kept": map[string]int{"files": files, "tracks": tracks},
+		"deeplKeySet": c.DeepLKey != "", "pcModel": c.PCModel, "batch": c.batch(), "context": c.context(), "about": !c.NoAbout, "notes": c.Notes, "writeSrt": c.WriteSrt,
+		"engines":        map[string]bool{"api": c.APIURL != "" && c.APIModel != "", "deepl": c.DeepLKey != "", "pc": pcOn && c.PCModel != ""},
+		"ocr":            map[string]bool{"api": c.APIURL != "" && cmpOr(c.APIVisionModel, c.APIModel) != "", "pc": pcOn && c.PCVisionModel != "", "browser": true},
+		"apiVisionModel": c.APIVisionModel, "pcVisionModel": c.PCVisionModel,
+		"pc":  map[string]any{"online": pcOn, "models": models, "seen": seen},
+		"job": job, "kept": map[string]int{"files": files, "tracks": tracks},
 	}
 }
 
 func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		On, NoSidecars, WriteSrt                                 *bool
+		On, NoSidecars, WriteSrt, About                          *bool
 		Lang, APIURL, APIKey, APIModel, DeepLKey, PCModel, Notes *string
-		Batch                                                    *int
+		APIVisionModel, PCVisionModel                            *string
+		Batch, Context                                           *int
 	}
 	if !decodeJSON(w, r, &b) {
 		return
@@ -355,6 +387,21 @@ func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 	if b.Batch != nil {
 		c.Batch = *b.Batch
 	}
+	if b.Context != nil {
+		c.Context = *b.Context
+		if c.Context == 0 {
+			c.Context = -1
+		}
+	}
+	if b.About != nil {
+		c.NoAbout = !*b.About
+	}
+	if b.APIVisionModel != nil {
+		c.APIVisionModel = strings.TrimSpace(*b.APIVisionModel)
+	}
+	if b.PCVisionModel != nil {
+		c.PCVisionModel = strings.TrimSpace(*b.PCVisionModel)
+	}
 	if err := s.settings.Set(st); err != nil {
 		httpErr(w, 500, err.Error())
 		return
@@ -365,10 +412,10 @@ func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 // POST /api/admin/subtr/start {paths: [files or folders], lib, show, title, lang, engine, redo}
 func (s *Server) handleSubtrStart(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Paths            []string
-		Lib, Show, Title string
-		Lang, Engine     string
-		Redo             bool
+		Paths             []string
+		Lib, Show, Title  string
+		Lang, Engine, OCR string
+		Redo              bool
 	}
 	if !decodeJSON(w, r, &b) {
 		return
@@ -383,6 +430,13 @@ func (s *Server) handleSubtrStart(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpErr(w, 400, err.Error())
 		return
+	}
+	var rd *picReader
+	if b.OCR != "" {
+		if rd, err = s.picReader(b.OCR, c); err != nil {
+			httpErr(w, 400, err.Error())
+			return
+		}
 	}
 	// the video files: a series' episodes, or what was picked (folders: every video inside)
 	var files []string
@@ -445,11 +499,11 @@ func (s *Server) handleSubtrStart(w http.ResponseWriter, r *http.Request) {
 	s.subtr.job = &trJob{Title: title, Lib: b.Lib, Show: b.Show, Lang: lang, Engine: b.Engine, Files: len(files), Started: time.Now().Unix(), Log: []string{}, cancel: cancel}
 	s.subtr.mu.Unlock()
 	log.Printf("subtitles: %s started translating %s into %s (%s, %d files)", userOf(r), title, lang, b.Engine, len(files))
-	go s.runSubtr(ctx, files, lang, b.Redo, b.Engine, model, eng, c)
+	go s.runSubtr(ctx, files, lang, b.Redo, b.Engine, model, eng, rd, c)
 	writeJSON(w, 200, map[string]any{"files": len(files)})
 }
 
-func (s *Server) runSubtr(ctx context.Context, files []string, lang string, redo bool, engine, model string, eng translateFunc, c SubTrSettings) {
+func (s *Server) runSubtr(ctx context.Context, files []string, lang string, redo bool, engine, model string, eng translateFunc, rd *picReader, c SubTrSettings) {
 	defer s.subtr.update(func(j *trJob) {
 		j.Finished, j.Current = true, ""
 		if j.cancel != nil {
@@ -462,7 +516,7 @@ func (s *Server) runSubtr(ctx context.Context, files []string, lang string, redo
 			return
 		}
 		s.subtr.update(func(j *trJob) { j.Current, j.Done, j.Lines, j.LinesDone = key, i, 0, 0 })
-		res, err := s.translateFile(ctx, key, lang, redo, engine, model, eng, c)
+		res, err := s.translateFile(ctx, key, lang, redo, engine, model, eng, rd, c)
 		name := key
 		if k := strings.LastIndex(name, "/"); k >= 0 {
 			name = name[k+1:]
@@ -486,7 +540,7 @@ func (s *Server) runSubtr(ctx context.Context, files []string, lang string, redo
 }
 
 // translateFile: "" when translated, else why it was skipped.
-func (s *Server) translateFile(ctx context.Context, key, lang string, redo bool, engine, model string, eng translateFunc, c SubTrSettings) (string, error) {
+func (s *Server) translateFile(ctx context.Context, key, lang string, redo bool, engine, model string, eng translateFunc, rd *picReader, c SubTrSettings) (string, error) {
 	_, abs, _, err := s.libDir(key)
 	if err != nil {
 		return "", err
@@ -513,34 +567,45 @@ func (s *Server) translateFile(ctx context.Context, key, lang string, redo bool,
 		}
 	}
 	src := pickSource(info.Subs, want)
+	var cues []subCue
+	var label string
 	if src < 0 {
-		for _, t := range info.Subs {
-			if !t.Text {
-				return "only picture subtitles (PGS / VobSub) — reading them comes in the next update", nil
+		// only picture subtitles: read them first (kept as their own track, so that's done once)
+		pi := pickPicture(info.Subs, want)
+		if pi < 0 {
+			return "no subtitles to translate from", nil
+		}
+		if rd == nil {
+			return "only picture subtitles (PGS / VobSub) — choose how to read them", nil
+		}
+		if cues, err = s.readPictures(ctx, key, abs, info, info.Subs[pi], rd); err != nil {
+			return "", err
+		}
+		if len(cues) == 0 {
+			return "no words found in the picture subtitles", nil
+		}
+		label = strings.ToUpper(cmpOr(info.Subs[pi].Language, "und")) + " · read from pictures"
+	} else {
+		from := info.Subs[src]
+		var vtt []byte
+		if from.Extra != "" {
+			vtt, err = extraVTT(ex[src-(len(info.Subs)-len(ex))])
+		} else {
+			var f string
+			if f, err = s.embeddedVTT(abs, st, src); err == nil {
+				vtt, err = os.ReadFile(f)
 			}
 		}
-		return "no subtitles to translate from", nil
-	}
-	from := info.Subs[src]
-	var vtt []byte
-	if from.Extra != "" {
-		vtt, err = extraVTT(ex[src-(len(info.Subs)-len(ex))])
-	} else {
-		var f string
-		if f, err = s.embeddedVTT(abs, st, src); err == nil {
-			vtt, err = os.ReadFile(f)
+		if err != nil {
+			return "", err
 		}
-	}
-	if err != nil {
-		return "", err
-	}
-	cues := parseSubs(string(vtt))
-	if len(cues) == 0 {
-		return "the subtitles are empty", nil
-	}
-	label := strings.ToUpper(cmpOr(from.Language, "und"))
-	if from.Title != "" {
-		label += " · " + from.Title
+		if cues = parseSubs(string(vtt)); len(cues) == 0 {
+			return "the subtitles are empty", nil
+		}
+		label = strings.ToUpper(cmpOr(from.Language, "und"))
+		if from.Title != "" {
+			label += " · " + from.Title
+		}
 	}
 	s.subtr.logf("%s — from %s, %d lines", filepath.Base(abs), label, len(cues))
 	// the words of each cue; empty ones (just styling) stay as they are
@@ -551,9 +616,21 @@ func (s *Server) translateFile(ctx context.Context, key, lang string, redo bool,
 			todo = append(todo, i)
 		}
 	}
-	s.subtr.update(func(j *trJob) { j.Lines, j.LinesDone = len(todo), 0 })
+	s.subtr.update(func(j *trJob) { j.Phase, j.Lines, j.LinesDone = "translating", len(todo), 0 })
+	// what the translator is told besides the lines: the film / series (who is who, the tone) and
+	// the admin's notes
+	var hint []string
+	if !c.NoAbout {
+		if a := s.index.aboutFile(key); a != "" {
+			hint = append(hint, "What is being translated (for context: who is who, how they talk to each other, names):\n"+a)
+		}
+	}
+	if c.Notes != "" {
+		hint = append(hint, "Notes from the admin:\n"+c.Notes)
+	}
+	notes := strings.Join(hint, "\n\n")
 	out := make([]string, len(cues))
-	batch := c.batch()
+	batch, back := c.batch(), c.context()
 	for k := 0; k < len(todo); k += batch {
 		idx := todo[k:min(len(todo), k+batch)]
 		in := make([]string, len(idx))
@@ -561,10 +638,10 @@ func (s *Server) translateFile(ctx context.Context, key, lang string, redo bool,
 			in[n] = text[i]
 		}
 		var ctxLines []string
-		for n := max(0, k-4); n < k; n++ {
+		for n := max(0, k-back); n < k; n++ {
 			ctxLines = append(ctxLines, text[todo[n]])
 		}
-		res, err := translateSplit(ctx, eng, in, ctxLines, lang, c.Notes, 0)
+		res, err := translateSplit(ctx, eng, in, ctxLines, lang, notes, 0)
 		if err != nil {
 			return "", err
 		}
@@ -814,8 +891,9 @@ type httpStatusErr struct {
 func (e httpStatusErr) Error() string { return fmt.Sprintf("HTTP %d: %s", e.code, e.msg) }
 
 type chatMsg struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string   `json:"role"`
+	Content any      `json:"content"`          // text, or OpenAI's parts (text and image_url)
+	Images  []string `json:"images,omitempty"` // Ollama: base64 pictures
 }
 
 // chatTranslate: the subtitle lines as a JSON array to an LLM, its answer read back.
@@ -825,7 +903,7 @@ func chatTranslate(ctx context.Context, chat func(context.Context, []chatMsg) (s
 		"never merge, split, drop or reorder items. Write natural, spoken, short subtitle language that fits who is talking; keep names as they are; " +
 		"keep a line break (\\n) inside an item where it is; for an item that is only a sound or music description, translate it briefly in the same brackets."
 	if notes != "" {
-		sys += "\n\nNotes from the admin:\n" + notes
+		sys += "\n\n" + notes
 	}
 	arr, _ := json.Marshal(in)
 	user := ""
@@ -834,7 +912,7 @@ func chatTranslate(ctx context.Context, chat func(context.Context, []chatMsg) (s
 		user = "The lines just before, for context only (don't translate them): " + string(p) + "\n\n"
 	}
 	user += fmt.Sprintf("Translate these %d lines:\n%s", len(in), arr)
-	out, err := chat(ctx, []chatMsg{{"system", sys}, {"user", user}})
+	out, err := chat(ctx, []chatMsg{{Role: "system", Content: sys}, {Role: "user", Content: user}})
 	if err != nil {
 		return nil, err
 	}
@@ -1001,8 +1079,11 @@ func deeplTranslate(ctx context.Context, key string, in, prev []string, lang, no
 
 type pcTask struct {
 	ID       string    `json:"id"`
-	Model    string    `json:"model"`
-	Messages []chatMsg `json:"messages"`
+	Kind     string    `json:"kind,omitempty"` // "" = chat (Ollama), "ocr" = read these images (the browser: Tesseract)
+	Model    string    `json:"model,omitempty"`
+	Messages []chatMsg `json:"messages,omitempty"`
+	Lang     string    `json:"lang,omitempty"`   // ocr: Tesseract's language
+	Images   []string  `json:"images,omitempty"` // ocr: PNG, base64
 	done     chan pcResult
 }
 
@@ -1013,6 +1094,7 @@ type pcResult struct {
 
 // pcWorker: the bridge asks for work (long poll); a translation waits for its answer.
 type pcWorker struct {
+	who     string // in messages: "your PC", "the browser"
 	mu      sync.Mutex
 	seen    time.Time
 	models  []string
@@ -1024,7 +1106,7 @@ type pcWorker struct {
 func (p *pcWorker) state() (bool, []string, int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return time.Since(p.seen) < 75*time.Second, append([]string(nil), p.models...), p.seen.Unix()
+	return time.Since(p.seen) < 75*time.Second, append([]string{}, p.models...), p.seen.Unix()
 }
 
 func (p *pcWorker) init() {
@@ -1035,7 +1117,12 @@ func (p *pcWorker) init() {
 }
 
 func (p *pcWorker) chat(ctx context.Context, model string, msgs []chatMsg) (string, error) {
-	t := &pcTask{ID: fmt.Sprintf("%x", rand.Uint64()), Model: model, Messages: msgs, done: make(chan pcResult, 1)}
+	return p.do(ctx, &pcTask{Model: model, Messages: msgs})
+}
+
+// do hands t to the worker and waits for its answer.
+func (p *pcWorker) do(ctx context.Context, t *pcTask) (string, error) {
+	t.ID, t.done = fmt.Sprintf("%x", rand.Uint64()), make(chan pcResult, 1)
 	p.mu.Lock()
 	p.init()
 	p.queue = append(p.queue, t)
@@ -1067,11 +1154,11 @@ func (p *pcWorker) chat(ctx context.Context, model string, msgs []chatMsg) (stri
 			return "", ctx.Err()
 		case <-limit:
 			drop()
-			return "", errors.New("your PC took more than 10 minutes over one part — is Ollama running there?")
+			return "", errors.New(p.who + " took more than 10 minutes over one part")
 		case <-tick.C:
 			if on, _, _ := p.state(); !on {
 				drop()
-				return "", errors.New("your PC went offline (Delos Bridge stopped asking for work)")
+				return "", errors.New(p.who + " went away (stopped asking for work)")
 			}
 		}
 	}
@@ -1086,6 +1173,12 @@ func (s *Server) handleSubtrWork(w http.ResponseWriter, r *http.Request) {
 	} else {
 		r = r.WithContext(context.WithValue(r.Context(), ctxUser, user))
 	}
+	serveWork(w, r, &s.subtr.pc)
+}
+
+// serveWork: one ask for work from a worker (Delos Bridge, or an admin's open page that reads
+// picture subtitles with Tesseract): the answer to its last task, then its next task.
+func serveWork(w http.ResponseWriter, r *http.Request, p *pcWorker) {
 	var b struct {
 		Result *struct {
 			ID, Content, Error string
@@ -1095,7 +1188,6 @@ func (s *Server) handleSubtrWork(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONMax(w, r, &b, 4<<20) {
 		return
 	}
-	p := &s.subtr.pc
 	p.mu.Lock()
 	p.init()
 	p.seen = time.Now()
@@ -1110,7 +1202,7 @@ func (s *Server) handleSubtrWork(w http.ResponseWriter, r *http.Request) {
 			delete(p.pending, t.ID)
 			var err error
 			if b.Result.Error != "" {
-				err = errors.New("your PC: " + b.Result.Error)
+				err = errors.New(p.who + ": " + b.Result.Error)
 			}
 			t.done <- pcResult{b.Result.Content, err}
 		}
@@ -1191,3 +1283,314 @@ func (s *Server) workerTokenUser(tok string) (string, bool) {
 	admin, valid := s.users.Valid(parts[3], gen)
 	return parts[3], valid && admin
 }
+
+// aboutFile: the film or episode a file is, from its TMDB details — title, genres, what it's about,
+// the main cast and who they play — so the translator knows who is talking. "" when unknown.
+func (ix *Indexer) aboutFile(key string) string {
+	lib, rel, _ := strings.Cut(key, "/")
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+	li := ix.libs[lib]
+	if li == nil {
+		return ""
+	}
+	it := li.Items[rel]
+	if it == nil {
+		return ""
+	}
+	cut := func(s string, n int) string {
+		if r := []rune(strings.TrimSpace(s)); len(r) > n {
+			return string(r[:n]) + "…"
+		}
+		return strings.TrimSpace(s)
+	}
+	cast := func(ps []Person) string {
+		var out []string
+		for _, p := range ps {
+			if len(out) == 10 {
+				break
+			}
+			if p.Role != "" {
+				out = append(out, p.Name+" as "+p.Role)
+			} else {
+				out = append(out, p.Name)
+			}
+		}
+		return strings.Join(out, "; ")
+	}
+	var b []string
+	add := func(label, v string) {
+		if v = strings.TrimSpace(v); v != "" {
+			b = append(b, label+": "+v)
+		}
+	}
+	other := func(orig, title string) string {
+		if orig != title {
+			return orig
+		}
+		return ""
+	}
+	if sh := li.Shows[it.Show]; it.Show != "" && sh != nil {
+		t := sh.Title
+		if sh.Year > 0 {
+			t += fmt.Sprintf(" (%d)", sh.Year)
+		}
+		add("TV series", t)
+		add("Original title", other(sh.OriginalTitle, sh.Title))
+		add("Genres", strings.Join(sh.Genres, ", "))
+		add("About the series", cut(sh.Overview, 700))
+		add("Main cast (actor as character)", cast(sh.Cast))
+		if it.Season > 0 || it.Episode > 0 {
+			ep := fmt.Sprintf("S%02dE%02d", it.Season, it.Episode)
+			if it.EpisodeTitle != "" {
+				ep += " “" + it.EpisodeTitle + "”"
+			}
+			add("This episode", ep)
+		}
+		add("About this episode", cut(it.EpisodeOverview, 600))
+	} else if m := li.Movies[it.MovieID]; it.MovieID != 0 && m != nil {
+		t := m.Title
+		if m.Year > 0 {
+			t += fmt.Sprintf(" (%d)", m.Year)
+		}
+		add("Film", t)
+		add("Original title", other(m.OriginalTitle, m.Title))
+		add("Genres", strings.Join(m.Genres, ", "))
+		add("Tagline", m.Tagline)
+		add("What it's about", cut(m.Overview, 900))
+		add("Main cast (actor as character)", cast(m.Cast))
+	} else if it.Title != "" {
+		t := it.Title
+		if it.Year > 0 {
+			t += fmt.Sprintf(" (%d)", it.Year)
+		}
+		add("Title", t)
+	}
+	return strings.Join(b, "\n")
+}
+
+// ---------------------------------------------------------------- reading picture subtitles
+
+// ocrFunc reads the words in subtitle pictures (PNG) of a track in lang (ISO 639-2): one string
+// per picture, or an error.
+type ocrFunc func(ctx context.Context, imgs [][]byte, lang string) ([]string, error)
+
+type picReader struct {
+	read  ocrFunc
+	route string // api | pc | browser
+	model string
+	batch int // pictures per request
+}
+
+// tesseractLangs: ISO 639-2 → Tesseract's trained data
+var tesseractLangs = map[string]string{"eng": "eng", "tha": "tha", "jpn": "jpn", "chi": "chi_sim", "zho": "chi_sim", "kor": "kor", "fre": "fra", "fra": "fra",
+	"ger": "deu", "deu": "deu", "spa": "spa", "ita": "ita", "por": "por", "rus": "rus", "vie": "vie", "ind": "ind", "may": "msa", "ara": "ara",
+	"hin": "hin", "dut": "nld", "nld": "nld", "pol": "pol", "tur": "tur", "swe": "swe"}
+
+func (s *Server) picReader(route string, c SubTrSettings) (*picReader, error) {
+	b64 := func(imgs [][]byte) []string {
+		out := make([]string, len(imgs))
+		for i, b := range imgs {
+			out[i] = base64.StdEncoding.EncodeToString(b)
+		}
+		return out
+	}
+	switch route {
+	case "api":
+		model := cmpOr(c.APIVisionModel, c.APIModel)
+		if c.APIURL == "" || model == "" {
+			return nil, errors.New("set up the LLM API first (Settings → Subtitle translation)")
+		}
+		return &picReader{route: route, model: model, batch: 10, read: func(ctx context.Context, imgs [][]byte, lang string) ([]string, error) {
+			parts := []map[string]any{{"type": "text", "text": ocrPrompt(len(imgs), lang)}}
+			for _, u := range b64(imgs) {
+				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + u}})
+			}
+			out, err := openAIChat(ctx, c.APIURL, c.APIKey, model, []chatMsg{{Role: "user", Content: parts}})
+			if err != nil {
+				return nil, err
+			}
+			return countLines(readJSONLines(out))(len(imgs))
+		}}, nil
+	case "pc":
+		if c.PCVisionModel == "" {
+			return nil, errors.New("choose the Ollama vision model for your PC first (Settings → Subtitle translation)")
+		}
+		if on, _, _ := s.subtr.pc.state(); !on {
+			return nil, errors.New("your PC isn't connected: Delos Bridge has to be running there")
+		}
+		return &picReader{route: route, model: c.PCVisionModel, batch: 6, read: func(ctx context.Context, imgs [][]byte, lang string) ([]string, error) {
+			out, err := s.subtr.pc.chat(ctx, c.PCVisionModel, []chatMsg{{Role: "user", Content: ocrPrompt(len(imgs), lang), Images: b64(imgs)}})
+			if err != nil {
+				return nil, err
+			}
+			return countLines(readJSONLines(out))(len(imgs))
+		}}, nil
+	case "browser":
+		if on, _, _ := s.subtr.browser.state(); !on {
+			return nil, errors.New("keep the translate box open in this browser: it reads the pictures")
+		}
+		return &picReader{route: route, model: "Tesseract", batch: 20, read: func(ctx context.Context, imgs [][]byte, lang string) ([]string, error) {
+			out, err := s.subtr.browser.do(ctx, &pcTask{Kind: "ocr", Lang: cmpOr(tesseractLangs[lang], "eng"), Images: b64(imgs)})
+			if err != nil {
+				return nil, err
+			}
+			return countLines(readJSONLines(out))(len(imgs))
+		}}, nil
+	}
+	return nil, errors.New("read picture subtitles with: api, pc or browser")
+}
+
+func countLines(res []string, err error) func(int) ([]string, error) {
+	return func(n int) ([]string, error) {
+		if err != nil {
+			return nil, err
+		}
+		if len(res) != n {
+			return res, errLineCount
+		}
+		return res, nil
+	}
+}
+
+func ocrPrompt(n int, lang string) string {
+	l := langName(lang)
+	if l == lang {
+		for k, v := range subLangWords {
+			if v == lang && len(k) == 2 {
+				l = langName(k)
+			}
+		}
+	}
+	return fmt.Sprintf("These %d images are subtitles from a film, in order (language: %s). Read the words in each one exactly as written: "+
+		"keep line breaks as \\n and the punctuation; don't translate, correct, explain or describe. "+
+		"Reply with only a JSON array of %d strings, one per image in the same order; \"\" for an image with no words.", n, l, n)
+}
+
+// pickPicture: the picture subtitle track to read — not forced, not already the target, a
+// format we can read; English first.
+func pickPicture(subs []SubInfo, want string) int {
+	best, bestScore := -1, -1
+	for i, t := range subs {
+		c := strings.ToLower(t.Codec)
+		if t.Text || t.Extra != "" || t.Language == want || (c != "hdmv_pgs_subtitle" && c != "pgssub" && c != "dvd_subtitle") {
+			continue
+		}
+		score := 10
+		if t.Forced || strings.Contains(strings.ToLower(t.Title), "forced") {
+			score = 1
+		}
+		if t.Language == "eng" {
+			score += 20
+		}
+		if score > bestScore {
+			best, bestScore = i, score
+		}
+	}
+	return best
+}
+
+// readPictures: a picture subtitle track read as text, kept as its own track ("Read from
+// pictures") — a translation made later starts from it without reading again.
+func (s *Server) readPictures(ctx context.Context, key, abs string, info *ProbeInfo, sub SubInfo, rd *picReader) ([]subCue, error) {
+	s.subtr.update(func(j *trJob) { j.Phase, j.Lines, j.LinesDone = "reading", 0, 0 })
+	pics, err := s.picCues(ctx, abs, sub, info.Duration)
+	if err != nil {
+		return nil, err
+	}
+	s.subtr.logf("%s — reading %d picture subtitles (%s) with %s", filepath.Base(abs), len(pics), strings.ToUpper(cmpOr(sub.Language, "und")), rd.model)
+	s.subtr.update(func(j *trJob) { j.Lines = len(pics) })
+	lang := cmpOr(sub.Language, "eng")
+	var cues []subCue
+	for k := 0; k < len(pics); k += rd.batch {
+		part := pics[k:min(len(pics), k+rd.batch)]
+		imgs := make([][]byte, len(part))
+		for i, p := range part {
+			imgs[i] = p.png()
+		}
+		words, err := ocrSplit(ctx, rd.read, imgs, lang)
+		if err != nil {
+			return nil, err
+		}
+		for i, p := range part {
+			if t := cleanOCR(words[i]); t != "" {
+				cues = append(cues, subCue{Start: p.Start, End: p.End, Text: t})
+			}
+		}
+		s.subtr.update(func(j *trJob) { j.LinesDone = k + len(part) })
+	}
+	if len(cues) > 0 {
+		t := trTrack{ID: fmt.Sprintf("%x%04x", time.Now().UnixNano(), rand.IntN(0x10000)), Kind: "ocr", Lang: lang, From: strings.ToUpper(lang) + " · " + sub.Codec,
+			Engine: rd.route, Model: rd.model, Lines: len(cues), At: time.Now().Unix()}
+		if _, err := s.subtr.store.put(key, t, writeVTT(cues)); err != nil {
+			return nil, err
+		}
+	}
+	return cues, nil
+}
+
+// ocrSplit: like translateSplit, for reading pictures.
+func ocrSplit(ctx context.Context, read ocrFunc, imgs [][]byte, lang string) ([]string, error) {
+	var res []string
+	var err error
+	for try := 0; try < 4; try++ {
+		res, err = read(ctx, imgs, lang)
+		if err == nil && len(res) == len(imgs) {
+			return res, nil
+		}
+		if err == nil || errors.Is(err, errLineCount) || ctx.Err() != nil {
+			break
+		}
+		var hs httpStatusErr
+		if errors.As(err, &hs) && hs.code >= 400 && hs.code < 500 && hs.code != 429 && hs.code != 408 {
+			return nil, err
+		}
+		wait := time.Duration(3<<try) * time.Second
+		if errors.As(err, &hs) && hs.retry > 0 {
+			wait = hs.retry
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil && !errors.Is(err, errLineCount) {
+		return nil, err
+	}
+	if len(imgs) == 1 {
+		if len(res) > 1 {
+			return []string{strings.Join(res, "\n")}, nil
+		}
+		return []string{""}, nil // unreadable: left out
+	}
+	h := len(imgs) / 2
+	a, err := ocrSplit(ctx, read, imgs[:h], lang)
+	if err != nil {
+		return nil, err
+	}
+	b, err := ocrSplit(ctx, read, imgs[h:], lang)
+	if err != nil {
+		return nil, err
+	}
+	return append(a, b...), nil
+}
+
+// cleanOCR: what OCR commonly gets wrong in subtitles — stray "|" for I, empty lines, spaces.
+func cleanOCR(s string) string {
+	var out []string
+	for _, l := range strings.Split(strings.ReplaceAll(s, "\r", ""), "\n") {
+		l = strings.TrimSpace(subWsRe.ReplaceAllString(l, " "))
+		if l == "" {
+			continue
+		}
+		l = ocrPipeRe.ReplaceAllString(l, "${1}I${2}")
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
+}
+
+var ocrPipeRe = regexp.MustCompile(`(^|[\s"'(\[-])\|([\s'.,!?]|$)`)

@@ -27,6 +27,7 @@ var staticFiles = map[string]string{ // URL path → embedded file
 	"/streammkv.user.js":     "web/streammkv.user.js",
 	"/tls":                   "web/tls.html",
 	"/emoji.json":            "web/emoji.json",
+	"/ocr.js":                "web/ocr.js",
 }
 
 type staticEntry struct {

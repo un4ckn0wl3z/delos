@@ -1422,7 +1422,7 @@
         const first = ['pc', 'api', 'deepl'].find((k) => d.engines[k]);
         body.className = '';
         if (!d.on) { body.innerHTML = '<p class="smkv-dim2">Subtitle translation is turned off — Admin → Settings → Subtitle translation.</p>'; return; }
-        body.innerHTML = `<p class="smkv-dim2">Each ${o.show ? 'episode' : 'file'}'s best text subtitles (English first; its own or a .srt beside it) are translated ahead of time, one file after the other, and show as a new subtitle track for everyone. Picture subtitles (PGS / VobSub) are skipped for now. ${first ? '' : 'Set a translator up first: Admin → Settings → Subtitle translation.'}</p>
+        body.innerHTML = `<p class="smkv-dim2">Each ${o.show ? 'episode' : 'file'}'s best text subtitles (English first; its own or a .srt beside it) are translated ahead of time, one file after the other, and show as a new subtitle track for everyone. A video with only picture subtitles (PGS / VobSub) has them read first, if you choose how below. ${first ? '' : 'Set a translator up first: Admin → Settings → Subtitle translation.'}</p>
           <div style="margin:10px 0"><b>Who translates</b>
             ${eng('pc', 'Your PC', d.pc.online ? (d.pcModel ? '· ' + esc(d.pcModel) : '· choose its model in Admin → Settings') : '· not connected (Admin → Settings → Subtitle translation)')}
             ${eng('api', 'LLM API', d.apiModel ? '· ' + esc(d.apiModel) : '· not set up')}
@@ -1430,14 +1430,29 @@
           <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>Into <input id="sd-lang" value="${esc(d.lang)}" style="width:70px" title="${esc(Object.entries(d.langs || {}).map(([c, n]) => c + ' ' + n).join(', '))}"></label>
             <label class="smkv-check"><input type="checkbox" id="sd-redo"> translate again the ones done before</label>
             <span style="flex:1"></span><button class="smkv-btn2" id="sd-stop" hidden>Cancel</button><button class="smkv-primary" id="sd-go"${first ? '' : ' disabled'}>Translate</button></div>
+          <div style="margin-top:10px"><b>Picture subtitles</b> <span class="smkv-dim2">(PGS / VobSub — only for videos without text ones)</span><br>
+            <select id="sd-ocr" style="margin-top:4px;max-width:100%"><option value="">Skip those videos</option>
+              <option value="api"${d.ocr.api ? '' : ' disabled'}>Read with the LLM API${d.apiVisionModel || d.apiModel ? ' · ' + esc(d.apiVisionModel || d.apiModel) : ' (not set up)'}</option>
+              <option value="pc"${d.ocr.pc ? '' : ' disabled'}>Read on your PC${d.pcVisionModel ? ' · ' + esc(d.pcVisionModel) : ' (choose its vision model in Admin → Settings)'}${d.pc.online ? '' : ' (not connected)'}</option>
+              <option value="browser">Read in this browser (Tesseract, free — keep this box open)</option></select></div>
           <div id="sd-st" style="margin-top:12px"></div>`;
         if (first) body.querySelector(`input[value=${first}]`).checked = true;
         const st = body.querySelector('#sd-st'), go = body.querySelector('#sd-go'), stop = body.querySelector('#sd-stop');
         const isMine = (j) => j && (o.show ? j.lib === o.lib && j.show === o.show : j.title === o.title);
+        // "This browser": web/ocr.js reads the pictures here while the box is open
+        let ocrState = '';
+        const ocrStop = () => { if (window.DelosOCR) window.DelosOCR.stop(); };
+        async function ocrStart() {
+          if (!window.DelosOCR) await new Promise((ok) => { const s = document.createElement('script'); s.src = new URL('ocr.js', BASE).href; s.onload = ok; s.onerror = ok; document.head.appendChild(s); });
+          if (!window.DelosOCR) return toast("Couldn't load the reader");
+          window.DelosOCR.start((result) => apiPost('admin/subtr/browserwork', result ? { result } : {}),
+            (s, n) => { ocrState = s === 'reading' ? `reading ${n} pictures here` : s === 'error' ? 'reader: ' + n : ''; });
+          await new Promise((r) => setTimeout(r, 400));
+        }
         let was = false;
         async function poll() {
           if (closed) return;
-          if (gone()) { closed = true; if (o.done) o.done(); return; }
+          if (gone()) { closed = true; ocrStop(); if (o.done) o.done(); return; }
           let j = null; try { j = (await api('admin/subtr')).job; } catch (_) {}
           const mine = isMine(j), running = j && !j.finished;
           go.disabled = !!running || !first; stop.hidden = !(running && mine);
@@ -1445,7 +1460,7 @@
           else if (!mine) st.innerHTML = `<div class="smkv-dim2">Busy with ${esc(j.title)} — this one can start when it's done.</div>`;
           else {
             const pct = j.lines ? Math.round(j.linesDone / j.lines * 100) : 0;
-            st.innerHTML = `<div class="smkv-dim2">${running ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · ${j.linesDone} of ${j.lines} lines` : ''}`
+            st.innerHTML = `<div class="smkv-dim2">${running ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · ${j.phase === 'reading' ? 'reading pictures: ' : ''}${j.linesDone} of ${j.lines}${j.phase === 'reading' ? '' : ' lines'}` : ''}${ocrState ? ' · 🔎 ' + esc(ocrState) : ''}`
               : `Done — ${j.translated} translated${j.skipped ? `, ${j.skipped} skipped` : ''}${j.failed ? `, ${j.failed} failed` : ''}${j.cancelled ? ' (cancelled)' : ''}. Pick the new track under 💬 in the player.`}</div>
               ${running ? `<div class="smkv-pbar" style="position:relative;height:6px;border-radius:3px;margin:6px 0"><i style="width:${pct}%"></i></div>` : ''}
               ${j.log && j.log.length ? `<details${running ? '' : ' open'} style="margin:6px 0"><summary class="smkv-dim2" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:180px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}`;
@@ -1454,8 +1469,9 @@
           timer = setTimeout(poll, running ? 1500 : 3000);
         }
         go.onclick = async () => {
-          const e = body.querySelector('input[name=sd-eng]:checked');
-          try { await apiPost('admin/subtr/start', { lib: o.lib || '', show: o.show || '', paths: o.paths || [], title: o.title, engine: e && e.value, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked }); } catch (x) { return toast(x.message); }
+          const e = body.querySelector('input[name=sd-eng]:checked'), ocr = body.querySelector('#sd-ocr').value;
+          if (ocr === 'browser') await ocrStart();
+          try { await apiPost('admin/subtr/start', { lib: o.lib || '', show: o.show || '', paths: o.paths || [], title: o.title, engine: e && e.value, ocr, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked }); } catch (x) { return toast(x.message); }
           clearTimeout(timer); poll();
         };
         stop.onclick = async () => { try { await apiPost('admin/subtr/cancel', {}); } catch (_) {} };
