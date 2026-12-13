@@ -35,6 +35,7 @@ In-browser playback needs **https** and a recent browser with WebCodecs. HEVC ne
     - **ASS / SSA** — drawn with their styles: fonts, colours, outlines, signs placed on the picture, fades and rotation.
     - **PGS** (Blu-ray) and **VobSub** (DVD) picture subtitles — drawn by the player in every mode; nothing is re-encoded.
     - **DVB** (TV recordings) — burned into the picture by the server (forces *transcode*).
+    - **.srt files** next to the video (*· .srt file*) and **translations** an admin made (*THA · Translated*) — after the file's own tracks. See [Subtitle translation](../admin/subtitles.md).
 - **Sub delay** — **−** / **+** in 0.1 s steps (keys ++z++ / ++x++).
 - **Sub size** — **−** / **+** (keys ++bracket-left++ / ++bracket-right++); double-click the number to reset.
 - **Sub position** — **↓** / **↑** moves the subtitles up to 60 % of the picture height (keys ++shift+bracket-left++ / ++shift+bracket-right++); double-click to reset.

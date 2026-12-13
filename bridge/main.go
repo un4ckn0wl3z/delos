@@ -115,6 +115,7 @@ func main() {
 	done := make(chan struct{})
 	go func() { pres.run(stop); close(done) }()
 	go follow(st, pres, stop)
+	go workers(st, stop)
 
 	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 20 * time.Second}
 	go hs.Serve(ln)
@@ -258,6 +259,7 @@ type Store struct {
 	origins  map[string]bool
 	noUpdate bool // auto-update turned off on the bridge's page
 	follows  map[string]Follow
+	workers  map[string]string // origin → where to ask for subtitle work (worker.go)
 }
 
 // Follow: what the user plays on their other devices, read from their Delos server (follow.go).
@@ -267,7 +269,7 @@ type Follow struct {
 }
 
 func openStore(path string) (*Store, error) {
-	s := &Store{path: path, origins: map[string]bool{}, follows: map[string]Follow{}}
+	s := &Store{path: path, origins: map[string]bool{}, follows: map[string]Follow{}, workers: map[string]string{}}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -279,6 +281,7 @@ func openStore(path string) (*Store, error) {
 		Origins    []string          `json:"origins"`
 		AutoUpdate *bool             `json:"autoUpdate"`
 		Follows    map[string]Follow `json:"follows"`
+		Workers    map[string]string `json:"workers"`
 	}
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, err
@@ -292,6 +295,11 @@ func openStore(path string) (*Store, error) {
 	for o, f := range c.Follows {
 		if s.origins[o] && sameSite(f.URL, o) {
 			s.follows[o] = f
+		}
+	}
+	for o, u := range c.Workers {
+		if s.origins[o] && sameSite(u, o) {
+			s.workers[o] = u
 		}
 	}
 	return s, nil
@@ -317,6 +325,7 @@ func (s *Store) Set(o string, on bool) error {
 	} else {
 		delete(s.origins, o)
 		delete(s.follows, o)
+		delete(s.workers, o)
 	}
 	return s.saveLocked()
 }
@@ -347,6 +356,32 @@ func (s *Store) Follows() map[string]Follow {
 	return out
 }
 
+// SetWorker: take subtitle work from u (empty: stop).
+func (s *Store) SetWorker(o, u string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.workers[o] == u {
+		return nil
+	}
+	if u == "" {
+		delete(s.workers, o)
+	} else {
+		s.workers[o] = u
+	}
+	return s.saveLocked()
+}
+
+// Workers: a copy, origin → work address.
+func (s *Store) Workers() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]string, len(s.workers))
+	for o, u := range s.workers {
+		out[o] = u
+	}
+	return out
+}
+
 // AutoUpdate: does the bridge update itself (on unless turned off).
 func (s *Store) AutoUpdate() bool {
 	s.mu.Lock()
@@ -362,7 +397,7 @@ func (s *Store) SetAutoUpdate(on bool) error {
 }
 
 func (s *Store) saveLocked() error {
-	b, _ := json.MarshalIndent(map[string]any{"origins": sortedOrigins(s.origins), "autoUpdate": !s.noUpdate, "follows": s.follows}, "", "  ")
+	b, _ := json.MarshalIndent(map[string]any{"origins": sortedOrigins(s.origins), "autoUpdate": !s.noUpdate, "follows": s.follows, "workers": s.workers}, "", "  ")
 	tmp := s.path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err

@@ -6,13 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"math"
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,6 +86,10 @@ type SubInfo struct {
 	Text     bool   `json:"text"` // can be converted to WebVTT
 	Width    int    `json:"width,omitempty"`
 	Height   int    `json:"height,omitempty"`
+	// not in the file (subfiles.go): "file" = a .srt / .vtt next to it, "translated" = made by
+	// Delos (subtr.go, Ref = its id). Their Index follows the file's own tracks.
+	Extra string `json:"extra,omitempty"`
+	Ref   string `json:"ref,omitempty"`
 }
 
 type ProbeInfo struct {
@@ -162,7 +164,7 @@ func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 404, err.Error())
 		return
 	}
-	info, err := s.media.Probe(r.Context(), p, st)
+	info, _, err := s.probeAll(r.Context(), strings.Trim(r.URL.Query().Get("path"), "/"), p, st)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
@@ -466,7 +468,29 @@ func (s *Server) handleSubtitle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	idx := qInt(r, "sub", -1)
-	if idx < 0 || idx >= len(info.Subs) {
+	send := func(b []byte) {
+		w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		w.Write(b)
+	}
+	// a track from outside the file (subfiles.go)
+	if idx >= len(info.Subs) {
+		ex := s.extraSubs(strings.Trim(r.URL.Query().Get("path"), "/"), path)
+		if idx-len(info.Subs) >= len(ex) {
+			httpErr(w, 400, "invalid subtitle index")
+			return
+		}
+		b, err := extraVTT(ex[idx-len(info.Subs)])
+		if err != nil {
+			httpErr(w, 500, err.Error())
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache") // can be translated again
+		w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+		w.Write(b)
+		return
+	}
+	if idx < 0 {
 		httpErr(w, 400, "invalid subtitle index")
 		return
 	}
@@ -474,40 +498,17 @@ func (s *Server) handleSubtitle(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, "image-based subtitle; use burn-in")
 		return
 	}
-	key := cacheKey(path, strconv.FormatInt(st.ModTime().UnixNano(), 10), strconv.Itoa(idx))
-	file := filepath.Join(s.cfg.CacheDir, key+".vtt")
-
-	lock := s.media.keyLock(key)
-	lock.Lock()
-	defer lock.Unlock()
-
-	if _, err := os.Stat(file); err != nil {
-		// detached from the request so the cache still fills if the client gives up
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, s.cfg.FFmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
-			"-i", path, "-map", fmt.Sprintf("0:s:%d", idx), "-c:s", "webvtt", "-f", "webvtt", "pipe:1")
-		var stderr bytes.Buffer
-		cmd.Stderr = &limitedWriter{buf: &stderr, max: 4096}
-		out, err := cmd.Output()
-		if err != nil {
-			httpErr(w, 500, "subtitle extraction failed: "+strings.TrimSpace(stderr.String()))
-			return
-		}
-		tmp := file + ".tmp"
-		if err := os.WriteFile(tmp, out, 0o644); err == nil {
-			os.Rename(tmp, file)
-		}
-	}
-	f, err := os.Open(file)
+	file, err := s.embeddedVTT(path, st, idx)
 	if err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
-	defer f.Close()
-	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
-	w.Header().Set("Cache-Control", "private, max-age=86400")
-	io.Copy(w, f)
+	b, err := os.ReadFile(file)
+	if err != nil {
+		httpErr(w, 500, err.Error())
+		return
+	}
+	send(b)
 }
 
 // ---------- active connections (for the admin dashboard) ----------

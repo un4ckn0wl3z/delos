@@ -25,6 +25,7 @@ import (
 //	POST /v1/tv        paired sites: {id, action: play|resume|pause|stop|seek|volume|state|next|prev, uri, meta, pos, volume,
 //	                   queue: [{uri, meta}], index} — with a queue the bridge plays it through by itself (songs)
 //	POST /v1/follow    paired sites: {url, clientId} — show what the user plays on other devices (follow.go); url "" = stop
+//	POST /v1/worker    paired sites: {url} — translate subtitles for it with Ollama here (worker.go); url "" = stop
 //	GET  /pair?origin= the bridge's own page: "Let <site> set your Discord status?"
 //	GET  /             the bridge's own page: Discord, paired sites, start with the computer, stop
 //
@@ -130,6 +131,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		if paired { // only paired sites learn who is signed in to Discord
 			v["discord"], v["user"] = s.pres.Status()
 			_, v["following"] = s.store.Follows()[o]
+			_, v["worker"] = s.store.Workers()[o]
+			v["ollama"] = ollamaStatus()
 		}
 		h.Set("Content-Type", "application/json")
 		h.Set("Cache-Control", "no-store")
@@ -200,6 +203,22 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		}
 		if b.URL == "" {
 			s.pres.SetRemote(o, "", nil)
+		}
+		status(200)
+	case r.URL.Path == "/v1/worker" && r.Method == "POST":
+		if !paired {
+			status(403)
+			return
+		}
+		var b struct{ URL string }
+		body, err := io.ReadAll(io.LimitReader(r.Body, 8<<10))
+		if err != nil || json.Unmarshal(body, &b) != nil || (b.URL != "" && (!sameSite(b.URL, o) || !strings.Contains(b.URL, "/api/subtr/work?"))) {
+			http.Error(w, "bad request", 400)
+			return
+		}
+		if err := s.store.SetWorker(o, b.URL); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
 		}
 		status(200)
 	default:
@@ -384,13 +403,21 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	}
 	s.pageHeaders(w)
 	pageTpl.Execute(w, map[string]any{
-		"Home": true, "Version": version, "Token": s.pageToken, "Sites": s.store.List(), "Follows": followed(s.store.Follows()),
+		"Home": true, "Version": version, "Token": s.pageToken, "Sites": s.store.List(), "Follows": followed(s.store.Follows()), "Workers": workerSet(s.store.Workers()),
 		"Discord": discordText(st, user), "AutoOK": autostartSupported(), "Auto": autostartEnabled(),
 		"Upd": upd, "AutoUpd": s.store.AutoUpdate(),
 	})
 }
 
 // followed: the sites whose user's other devices show too, for the page.
+func workerSet(m map[string]string) map[string]bool {
+	out := map[string]bool{}
+	for o := range m {
+		out[o] = true
+	}
+	return out
+}
+
 func followed(m map[string]Follow) map[string]bool {
 	out := map[string]bool{}
 	for o := range m {
@@ -475,7 +502,7 @@ var pageTpl = template.Must(template.New("p").Funcs(template.FuncMap{"sprintf": 
 {{else}}
   <h2>Discord</h2><div>{{.Discord}}</div>
   <h2>Connected sites</h2>
-  {{if .Sites}}<ul>{{range .Sites}}<li><span>{{.}}{{if index $.Follows .}}<br><span class="dim">also what you play on your other devices (phone, TV…)</span>{{end}}</span><form method="post" action="/unpair"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="origin" value="{{.}}"><button class="small">Remove</button></form></li>{{end}}</ul>
+  {{if .Sites}}<ul>{{range .Sites}}<li><span>{{.}}{{if index $.Follows .}}<br><span class="dim">also what you play on your other devices (phone, TV…)</span>{{end}}{{if index $.Workers .}}<br><span class="dim">translates its subtitles with Ollama on this computer</span>{{end}}</span><form method="post" action="/unpair"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="origin" value="{{.}}"><button class="small">Remove</button></form></li>{{end}}</ul>
   {{else}}<div class="dim">None yet — in Delos, open Chats → 🎮 Discord status → Connect.</div>{{end}}
   {{if .AutoOK}}<h2>Startup</h2>
   <form method="post" action="/autostart"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="on" value="{{if .Auto}}0{{else}}1{{end}}">

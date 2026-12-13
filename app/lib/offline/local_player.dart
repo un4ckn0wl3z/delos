@@ -134,10 +134,33 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
   AssTrack? _ass;
   String? _drawnId; // the mpv subtitle track id we draw ourselves
 
+  // subtitles kept beside the file (OfflineItem.extraSubs: a .srt from the server, a translation),
+  // loaded into mpv as data when picked; their title starts with this mark so they stay apart
+  static const _xMark = '\u200b';
+  bool _fileTrack(SubtitleTrack y) => y.id != 'auto' && y.id != 'no' && !(y.title ?? '').startsWith(_xMark);
+  int? _extraOn; // the kept subtitle shown now
+
+  Future<void> _selectExtra(int i) async {
+    final x = it.extraSubs[i];
+    String vtt;
+    try {
+      vtt = await File(x['file'] ?? '').readAsString();
+    } catch (e) {
+      _toast("Couldn't read those subtitles: $e");
+      return;
+    }
+    await _selectSub(null);
+    _drawnId = null;
+    _extraOn = i;
+    await _player.setSubtitleTrack(SubtitleTrack.data(vtt, title: '$_xMark${x['title'] ?? ''}', language: x['lang']));
+    await _mpv('sub-visibility', 'no'); // drawn by TextSubs
+    if (mounted) setState(() {});
+  }
+
   MkvTrack? _mkvFor(SubtitleTrack x) {
     final subs = _mkvSubs;
     if (subs == null) return null;
-    final list = _player.state.tracks.subtitle.where((y) => y.id != 'auto' && y.id != 'no').toList();
+    final list = _player.state.tracks.subtitle.where(_fileTrack).toList();
     final i = list.indexWhere((y) => y.id == x.id);
     return i >= 0 && list.length == subs.length ? subs[i] : null;
   }
@@ -148,12 +171,13 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
   /// mpv picked a subtitle track (the file's default, say) that we draw ourselves: take it over.
   void _adoptMpvSub() {
     final cur = _player.state.track.subtitle;
-    if (cur.id == 'no' || cur.id == 'auto' || _drawnId != null) return;
+    if (cur.id == 'no' || cur.id == 'auto' || _drawnId != null || !_fileTrack(cur)) return;
     final t = _mkvFor(cur);
     if (t != null && (_picCodec(t.codec) || _assCodec(t.codec))) _selectSub(cur);
   }
 
   Future<void> _selectSub(SubtitleTrack? x) async {
+    _extraOn = null;
     _pgs?.dispose();
     _ass?.dispose();
     _pgs = null;
@@ -244,6 +268,13 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
       debugPrint('not read as Matroska (${it.file}): $e'); // MP4 and others: mpv does it all
     });
     _start();
+    // subtitles made since it was saved (a translation): fetched again while the server's there
+    final api = OfflineStore.instance.api;
+    if (it.isServer && !it.isMusic && api != null && api.settings.server == it.server) {
+      OfflineStore.instance.keepSubs(api, it).then((_) {
+        if (mounted) setState(() {});
+      });
+    }
     if (widget.settings?.playerStats ?? false) _stats.start();
     _saveTimer = Timer.periodic(const Duration(seconds: 10), (_) => _savePos());
   }
@@ -549,8 +580,8 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
   }
 
   void _subSheet() {
-    final t = _player.state.tracks.subtitle.where((x) => x.id != 'auto' && x.id != 'no').toList();
-    final cur = _drawnId ?? _player.state.track.subtitle.id;
+    final t = _player.state.tracks.subtitle.where(_fileTrack).toList();
+    final cur = _extraOn != null ? '' : _drawnId ?? _player.state.track.subtitle.id;
     _sheet((_) => ListView(shrinkWrap: true, children: [
           const _SheetTitle('Subtitles'),
           ListTile(
@@ -569,6 +600,16 @@ class _LocalPlayerScreenState extends State<LocalPlayerScreen> {
               onTap: () async {
                 Navigator.pop(context);
                 await _selectSub(x);
+              },
+            ),
+          for (var i = 0; i < it.extraSubs.length; i++)
+            ListTile(
+              leading: Icon(_extraOn == i ? Icons.radio_button_checked : Icons.radio_button_off),
+              title: Text(_trackName(it.extraSubs[i]['title'], it.extraSubs[i]['lang'], '')),
+              subtitle: Text(it.extraSubs[i]['kind'] == 'translated' ? 'translated' : '.srt file'),
+              onTap: () {
+                Navigator.pop(context);
+                _selectExtra(i);
               },
             ),
         ]));

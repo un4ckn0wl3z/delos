@@ -49,15 +49,19 @@ class AudioInfo {
 }
 
 class SubInfo {
-  SubInfo(this.index, this.codec, this.language, this.title, this.isDefault, this.forced, this.text, [this.width = 0, this.height = 0]);
+  SubInfo(this.index, this.codec, this.language, this.title, this.isDefault, this.forced, this.text, [this.width = 0, this.height = 0, this.extra = '']);
   final int index;
   final String codec, language, title;
   final bool isDefault, forced, text;
 
   /// Picture subtitles' canvas (0 = not known).
   final int width, height;
+
+  /// Not in the video file (the server's subfiles.go): 'file' = a .srt next to it,
+  /// 'translated' = translated by Delos. Played as WebVTT from /api/subtitle.
+  final String extra;
   factory SubInfo.fromJson(Map j) => SubInfo(_i(j['index']), _s(j['codec']), _s(j['language']), _s(j['title']),
-      j['default'] == true, j['forced'] == true, j['text'] == true, _i(j['width']), _i(j['height']));
+      j['default'] == true, j['forced'] == true, j['text'] == true, _i(j['width']), _i(j['height']), _s(j['extra']));
 
   String get label {
     final p = <String>[(language.isEmpty ? 'und' : language).toUpperCase()];
@@ -65,7 +69,11 @@ class SubInfo {
     return p.join(' · ');
   }
 
-  String get detail => [codec, if (forced) 'forced', if (!text) 'image'].join(' · ');
+  String get detail => [
+        if (extra == 'translated') 'translated' else if (extra == 'file') '.srt file' else codec,
+        if (forced) 'forced',
+        if (!text) 'image'
+      ].join(' · ');
 }
 
 class VideoInfo {

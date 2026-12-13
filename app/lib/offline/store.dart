@@ -48,6 +48,9 @@ class OfflineItem {
   double introStart = 0, introEnd = 0, creditsStart = 0;
   // a song's lyrics, kept for playing it with no server (LRC, or plain text)
   String lyricsSynced = '', lyricsPlain = '';
+  // a video's subtitles from outside its file (a .srt next to it on the server, a translation):
+  // [{title, lang, file}] — WebVTT files kept in <store>/subs
+  List<Map<String, String>> extraSubs = [];
 
   bool get isServer => source == 'server';
   bool get ready => status == 'done' && file.isNotEmpty;
@@ -68,6 +71,7 @@ class OfflineItem {
         if (creditsStart > 0 || introEnd > 0) ...{'introStart': introStart, 'introEnd': introEnd, 'creditsStart': creditsStart},
         if (lyricsSynced.isNotEmpty) 'lyricsSynced': lyricsSynced,
         if (lyricsPlain.isNotEmpty) 'lyricsPlain': lyricsPlain,
+        if (extraSubs.isNotEmpty) 'extraSubs': extraSubs,
       };
 
   bool get isMusic => kind == 'music';
@@ -122,7 +126,11 @@ class OfflineItem {
       ..introEnd = d('introEnd')
       ..creditsStart = d('creditsStart')
       ..lyricsSynced = s('lyricsSynced')
-      ..lyricsPlain = s('lyricsPlain');
+      ..lyricsPlain = s('lyricsPlain')
+      ..extraSubs = [
+        for (final x in (j['extraSubs'] as List? ?? const []))
+          if (x is Map) {for (final e in x.entries) '${e.key}': '${e.value}'}
+      ];
   }
 }
 
@@ -439,6 +447,8 @@ class OfflineStore extends ChangeNotifier {
     }
     // a song's lyrics, for when we're offline
     if (it.isMusic && it.lyricsSynced.isEmpty && it.lyricsPlain.isEmpty) unawaited(keepLyrics(api, it));
+    // a video's subtitles from outside the file (a .srt beside it, a translation)
+    if (!it.isMusic) unawaited(keepSubs(api, it));
     // artwork for when we're offline
     final headers = api.authHeaders;
     it.poster = await _cacheImage('${info['poster'] ?? ''}', headers);
@@ -456,6 +466,39 @@ class OfflineStore extends ChangeNotifier {
       it.lyricsSynced = '${d['synced'] ?? ''}';
       it.lyricsPlain = '${d['plain'] ?? ''}';
       if (it.lyricsSynced.isNotEmpty || it.lyricsPlain.isNotEmpty) changed();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Keep a saved video's subtitles that aren't in its file — a .srt next to it on the server,
+  /// a translation — as WebVTT files beside the store, for playing with no server. Asked again
+  /// each time it plays while online (a translation may have been made since). False: offline.
+  Future<bool> keepSubs(Api api, OfflineItem it) async {
+    if (!it.isServer || it.isMusic) return false;
+    try {
+      final info = await api.probe(it.serverPath);
+      final out = <Map<String, String>>[];
+      final d = Directory('$dir/subs');
+      for (final s in info.subs.where((s) => s.extra.isNotEmpty)) {
+        final vtt = await api.subtitle(it.serverPath, s.index);
+        await d.create(recursive: true);
+        final f = File('${d.path}/${it.id.replaceAll(RegExp(r'[^\w-]'), '_')}-${out.length}.vtt');
+        await f.writeAsString(vtt);
+        out.add({'title': s.title.isEmpty ? s.label : s.title, 'lang': s.language, 'file': f.path, 'kind': s.extra});
+      }
+      // ones no longer on the server
+      for (final old in it.extraSubs) {
+        if (!out.any((n) => n['file'] == old['file'])) {
+          try {
+            await File(old['file'] ?? '').delete();
+          } catch (_) {}
+        }
+      }
+      final changedSubs = jsonEncode(out) != jsonEncode(it.extraSubs);
+      it.extraSubs = out;
+      if (changedSubs) changed();
       return true;
     } catch (_) {
       return false;
@@ -520,6 +563,11 @@ class OfflineStore extends ChangeNotifier {
     if (deleteFile && it.file.isNotEmpty) {
       try {
         await File(it.file).delete();
+      } catch (_) {}
+    }
+    for (final x in it.extraSubs) {
+      try {
+        await File(x['file'] ?? '').delete();
       } catch (_) {}
     }
     if (it.isServer) {

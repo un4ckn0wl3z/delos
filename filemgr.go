@@ -469,6 +469,10 @@ func (s *Server) moveOne(fromLib Library, abs, rel string, toLib Library, toAbs,
 		}
 	}
 
+	var side []string
+	if !st.IsDir() {
+		side = sidecarsBeside(abs)
+	}
 	if err := os.Rename(abs, dest); err != nil {
 		if !isCrossDevice(err) {
 			s.restartTorrents(follow)
@@ -519,6 +523,9 @@ func (s *Server) moveOne(fromLib Library, abs, rel string, toLib Library, toAbs,
 		}
 	}
 
+	if !st.IsDir() {
+		moveSidecars(side, abs, dest)
+	}
 	// what's tied to the paths follows them
 	oldKey := joinKey(fromLib.ID, rel)
 	newKey := joinKey(toLib.ID, filepath.ToSlash(mustRel(toLib.Path, dest)))
@@ -701,6 +708,8 @@ func (s *Server) movePathKeys(oldKey, newKey string, dir bool) {
 			}
 		}
 	}
+	// translated subtitles
+	s.subtr.store.move(mv)
 	// corrections made to the files (title, episode… — not a series' own, which go by its key)
 	s.index.moveEdits(mv, strings.SplitN(oldKey, "/", 2)[0], strings.SplitN(newKey, "/", 2)[0])
 }
@@ -760,10 +769,15 @@ func (s *Server) handleFilesRename(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 409, "it's seeding — renaming would break the torrent; move it instead, or stop the torrent first")
 		return
 	}
+	var side []string
+	if !st.IsDir() {
+		side = sidecarsBeside(abs)
+	}
 	if err := os.Rename(abs, dest); err != nil {
 		httpErr(w, 500, err.Error())
 		return
 	}
+	moveSidecars(side, abs, dest)
 	s.movePathKeys(joinKey(l.ID, rel), joinKey(l.ID, filepath.ToSlash(mustRel(l.Path, dest))), st.IsDir())
 	s.index.Queue(l.ID, false)
 	log.Printf("files: %s renamed %s/%s to %q", userOf(r), l.ID, rel, b.Name)
@@ -803,10 +817,19 @@ func (s *Server) handleFilesDelete(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		s.eraseTorrentsUnder(abs)
+		// a video's subtitle files next to it go with it
+		var side []string
+		if fi, err := os.Stat(abs); err == nil && !fi.IsDir() {
+			side = sidecarsBeside(abs)
+		}
 		if err := os.RemoveAll(abs); err != nil {
 			httpErr(w, 500, err.Error())
 			return
 		}
+		for _, f := range side {
+			os.Remove(f)
+		}
+		s.subtr.store.forget(joinKey(l.ID, rel))
 		libs[l.ID] = true
 		n++
 		log.Printf("files: %s deleted %s/%s", userOf(r), l.ID, rel)

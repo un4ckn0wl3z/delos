@@ -629,8 +629,36 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
     await _applyDirectSub();
   }
 
+  /// A track from outside the file (a .srt beside it, a translation): mpv doesn't have it, so it
+  /// comes from the server as WebVTT, like text subtitles while transcoding.
+  bool _isExtra(int? i) => i != null && _info != null && i < _info!.subs.length && _info!.subs[i].extra.isNotEmpty;
+
+  Future<String?> _vttOf(int idx) async {
+    var vtt = _vttCache[idx];
+    if (vtt != null) return vtt;
+    _toast('Loading subtitles…');
+    try {
+      vtt = await api.subtitle(path, idx);
+      _vttCache[idx] = vtt;
+      return vtt;
+    } catch (e) {
+      _toast('Subtitle error: $e');
+      return null;
+    }
+  }
+
   Future<void> _applyDirectSub() async {
     _syncPgs();
+    if (_isExtra(_sub)) {
+      final idx = _sub!;
+      final vtt = await _vttOf(idx);
+      if (vtt == null || !mounted || _sub != idx || _transcode) return;
+      final s = _info!.subs[idx];
+      await _player.setSubtitleTrack(SubtitleTrack.data(vtt, title: s.label, language: s.language));
+      await _mpv('sub-visibility', 'no'); // drawn by TextSubs
+      await _mpv('sub-delay', _subDelay.toStringAsFixed(3));
+      return;
+    }
     if (_sub == null || _selfDrawn(_sub)) {
       await _player.setSubtitleTrack(SubtitleTrack.no());
     } else {
@@ -653,18 +681,8 @@ class _PlayerScreenState extends State<PlayerScreen> implements PartyVideo {
       return;
     }
     final idx = _sub!;
-    var vtt = _vttCache[idx];
-    if (vtt == null) {
-      _toast('Loading subtitles…');
-      try {
-        vtt = await api.subtitle(path, idx);
-        _vttCache[idx] = vtt;
-      } catch (e) {
-        _toast('Subtitle error: $e');
-        return;
-      }
-    }
-    if (!mounted || _sub != idx || !_transcode) return;
+    final vtt = await _vttOf(idx);
+    if (vtt == null || !mounted || _sub != idx || !_transcode) return;
     final s = info.subs[idx];
     await _player.setSubtitleTrack(SubtitleTrack.data(vtt, title: s.label, language: s.language));
     // stream t=0 is movie time _offset, cues are in movie time

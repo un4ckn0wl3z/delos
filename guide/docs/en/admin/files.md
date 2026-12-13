@@ -18,8 +18,9 @@ Pick a library, open folders (the path at the top goes back up). Folder sizes co
 - **➜ Move to…** — pick a library and a folder in it (or **＋ New folder here**), then **Move here**. It warns when songs go into a video library or the other way round (they wouldn't show there).
 - **✎ Rename** one file or folder (not while it's seeding — move it instead).
 - **＋ New folder**.
+- **🌐 Subtitles…** — translate the subtitles of the videos picked (a folder: every video inside); with one video, its translations are listed to remove. See [Subtitle translation](subtitles.md).
 - **🗑 Delete** — files, or folders with everything in them, from the disk. Torrents seeding them are removed. It can't be undone.
 
 ## What moves with the files {#what-moves}
 
-Watch positions and "watched", plays, playlists, skip-intro times, corrections made to the files and hand-written lyrics all follow them to the new place. A torrent seeding the files goes on seeding from where they are now (rtorrent is told); if only part of a torrent is moved, that torrent stops seeding (its files stay). On the same disk a move is instant; to another disk the files are copied, then removed — the box at the top shows how far along it is.
+Watch positions and "watched", plays, playlists, skip-intro times, corrections made to the files, hand-written lyrics, translated subtitles and the video's own `.srt` files beside it all follow them to the new place. A torrent seeding the files goes on seeding from where they are now (rtorrent is told); if only part of a torrent is moved, that torrent stops seeding (its files stay). On the same disk a move is instant; to another disk the files are copied, then removed — the box at the top shows how far along it is.

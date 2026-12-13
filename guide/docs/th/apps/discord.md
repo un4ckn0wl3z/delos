@@ -37,6 +37,10 @@
 
 bridge ตัวเดียวกันนี้ยังให้เว็บแอปเล่นบน **ทีวีในเครือข่ายของคอมเครื่องนี้** ได้ — ไม่ต้องมีแอป PC ไม่ต้องมีมือถือ: *Play on…* → **📺 set up** → เปิด *Find the TVs through Delos Bridge* ทีวีจะขึ้นใน *Play on…* (และในรีโมทของเครื่องอื่นของคุณ) เป็น **ตรงจาก server ผ่านเบราว์เซอร์นี้** ทีวีดึงหนังจาก server เองด้วย token ที่ใช้ได้เฉพาะไฟล์นั้น หน้าเว็บส่งคำสั่ง pause / กรอ / เสียง ต่อให้ตราบที่ยังเปิดอยู่ เสียงที่ทีวีเล่นไม่ได้ส่งเป็นสตรีม AC3 จาก server ส่วนภาพที่ทีวีเล่นไม่ได้ต้องใช้ PC ที่บ้าน (รายการเดียวกับในแอป ตั้งได้ในหน้าต่างนั้น) เว็บส่งให้ทีวีได้เฉพาะไฟล์ของตัวเองเท่านั้น
 
+## แปล subtitle บน PC {#subtitle-translation-on-your-pc}
+
+admin ให้ Bridge แปล subtitle ด้วย Ollama บนคอมเครื่องเดียวกันได้ด้วย ดู[แปล subtitle → เชื่อม PC](../admin/subtitles.md#pc) หน้าของ Bridge จะขึ้นว่า *translates its subtitles with Ollama on this computer* ใต้เว็บนั้น
+
 ## สำหรับ admin {#for-admins}
 
 **⚙ Settings → Discord** ในหน้า admin ตั้ง **Application ID**, **ปุ่ม** 2 ปุ่มที่คนอื่นเห็นบนโปรไฟล์ (*Open this film / song on the web*, *Visit the web app*, *Get Delos*, *Join our Discord* หรือไม่มี) และลิงก์เชิญ **Join our Discord** ที่จะโชว์ให้ผู้ใช้ **Turn off for everyone** ปิดสถานะบน server นี้ ดู[การตั้งค่า](../admin/settings.md#discord)

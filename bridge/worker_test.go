@@ -1,0 +1,110 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// The bridge asks the server for work, runs it on Ollama here, and brings the answer back.
+func TestWorker(t *testing.T) {
+	ollama := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			w.Write([]byte(`{"models":[{"name":"qwen3:8b"}]}`))
+		case "/api/chat":
+			var b struct {
+				Model    string
+				Think    *bool
+				Messages []struct{ Content string }
+			}
+			json.NewDecoder(r.Body).Decode(&b)
+			if b.Think == nil || *b.Think {
+				w.WriteHeader(400)
+				return
+			}
+			w.Write([]byte(`{"message":{"content":"[\"` + b.Model + ` ` + b.Messages[0].Content + `\"]"}}`))
+		}
+	}))
+	defer ollama.Close()
+	t.Setenv("OLLAMA_HOST", ollama.URL)
+	ollamaAt = time.Time{}
+
+	var mu sync.Mutex
+	var got []string
+	gave := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("wt") != "tok" {
+			w.WriteHeader(401)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, string(b))
+		if !gave {
+			gave = true
+			w.Write([]byte(`{"task":{"id":"t1","model":"qwen3:8b","messages":[{"role":"user","content":"hi"}]}}`))
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	st := &Store{path: t.TempDir() + "/s.json", origins: map[string]bool{srv.URL: true}, follows: map[string]Follow{}, workers: map[string]string{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	go work(ctx, st, srv.URL, srv.URL+"/api/subtr/work?wt=tok")
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		mu.Lock()
+		n := len(got)
+		var last string
+		if n > 1 {
+			last = got[1]
+		}
+		mu.Unlock()
+		if n > 1 {
+			if !strings.Contains(last, `"id":"t1"`) || !strings.Contains(last, `qwen3:8b hi`) || !strings.Contains(got[0], `"models":["qwen3:8b"]`) {
+				t.Fatal(got)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no answer", got)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+
+	// signed out: it stops and forgets the site's work
+	st.SetWorker(srv.URL, srv.URL+"/api/subtr/work?wt=old")
+	work(context.Background(), st, srv.URL, srv.URL+"/api/subtr/work?wt=old")
+	if len(st.Workers()) != 0 {
+		t.Fatal("still working")
+	}
+}
+
+func TestWorkerPairing(t *testing.T) {
+	s, _ := testServer(t)
+	site := "https://media.example.com"
+	if w := do(s, "POST", "/v1/worker", site, `{"url":"`+site+`/api/subtr/work?wt=x"}`, nil); w.Code != 403 {
+		t.Fatal("unpaired", w.Code)
+	}
+	s.store.Set(site, true)
+	if w := do(s, "POST", "/v1/worker", site, `{"url":"https://evil.example/api/subtr/work?wt=x"}`, nil); w.Code != 400 {
+		t.Fatal("other site", w.Code)
+	}
+	if w := do(s, "POST", "/v1/worker", site, `{"url":"`+site+`/api/subtr/work?wt=x"}`, nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"worker":true`) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := do(s, "POST", "/v1/worker", site, `{"url":""}`, nil); w.Code != 200 || len(s.store.Workers()) != 0 {
+		t.Fatal("stop")
+	}
+}

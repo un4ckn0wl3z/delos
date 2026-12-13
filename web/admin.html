@@ -43,6 +43,8 @@
   .count{background:#252b35;color:var(--dim);border-radius:9px;padding:0 7px;font-size:12px;font-weight:normal}
   table{width:100%;border-collapse:collapse}
   th,td{text-align:left;padding:9px 16px;border-bottom:1px solid #1d222b;vertical-align:middle}
+  #st-sec .st-row{display:flex;flex-direction:row;align-items:center;padding:8px 16px}#st-sec .st-row textarea{flex:1;font:inherit}
+  #st-sec .st-row>input:not([type=checkbox]){min-width:0}
   .fm-pager{display:flex;gap:4px;align-items:center;flex-wrap:wrap}.fm-pager button{min-width:34px;padding:4px 8px}.fm-pager .fm-rng{margin-left:6px;font-size:12px}
   .fm-row{padding:7px 12px;cursor:pointer;border-bottom:1px solid #1d222b}.fm-row:hover{background:#1a2030}
   #fm-crumbs a{color:var(--accent)}
@@ -224,7 +226,7 @@
       <div class="add" style="border-top:none;display:flex;flex-direction:row;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 16px;font-size:13px">
         <select id="fm-lib"></select><div id="fm-crumbs" style="flex:1;min-width:200px"></div>
         <span class="dim" id="fm-sel"></span>
-        <button id="fm-mkdir">＋ New folder</button><button id="fm-ren" disabled>✎ Rename</button><button id="fm-move" disabled>➜ Move to…</button><button id="fm-del" class="danger" disabled>🗑 Delete</button>
+        <button id="fm-mkdir">＋ New folder</button><button id="fm-ren" disabled>✎ Rename</button><button id="fm-move" disabled>➜ Move to…</button><button id="fm-tr" disabled title="Translate the subtitles of the videos picked (folders: every video inside)">🌐 Subtitles…</button><button id="fm-del" class="danger" disabled>🗑 Delete</button>
       </div>
       <table id="fm-table"></table>
       <div id="fm-pager" style="padding:8px 16px"></div>
@@ -454,6 +456,43 @@
       <label title="People may put a picture or GIF of their own behind their music player (🎨 → Background)"><input type="checkbox" name="plbg"> Player backgrounds, up to <input type="number" name="plbgmb" min="1" max="50" style="width:52px"> MB</label>
       <span class="sp" style="flex:1"></span>
       <button class="primary">Save</button>
+    </form>
+  </section>
+
+  <section data-tab="settings" id="st-sec">
+    <h2>🌐 Subtitle translation<span class="dim" style="font-weight:normal;font-size:12px;margin-left:8px">translate a film's or series' subtitles ahead of time — from the 📁 Files tab or a film / series page</span></h2>
+    <form id="st-form" style="font-size:13px">
+      <div class="add st-row" style="border-top:none;flex-wrap:wrap;gap:10px 18px">
+        <label title="Admins can translate subtitles. Translations already made stay either way."><input type="checkbox" name="on"> Translate subtitles</label>
+        <label title=".srt / .vtt files next to a video (Film.en.srt, a Subs folder) show as more subtitle tracks, and can be translated from"><input type="checkbox" name="side"> Show .srt files next to videos</label>
+        <label title="Also save each translation as Film.th.srt next to the video, for other players (Plex, Jellyfin, a TV's own player)"><input type="checkbox" name="srt"> Also write a .srt next to the video</label>
+      </div>
+      <div class="add st-row" style="border-top:none;flex-wrap:wrap;gap:10px 18px">
+        <label>Into <input name="lang" list="st-langs" style="width:70px" placeholder="th"></label><datalist id="st-langs"></datalist>
+        <label title="Subtitle lines sent in one request: more is faster and cheaper, fewer is steadier with small models">Lines per request <input type="number" name="batch" min="5" max="200" style="width:64px"></label>
+      </div>
+      <div style="margin:4px 16px 0;font-weight:600">LLM API <span class="dim" style="font-weight:normal">— any OpenAI-compatible one</span></div>
+      <div class="add st-row" style="border-top:none;flex-wrap:wrap;gap:8px 12px">
+        <input name="apiUrl" placeholder="https://api.openai.com/v1" style="flex:2;min-width:220px" title="OpenAI: https://api.openai.com/v1 · Gemini: https://generativelanguage.googleapis.com/v1beta/openai · OpenRouter: https://openrouter.ai/api/v1 · DeepSeek: https://api.deepseek.com/v1">
+        <input name="apiKey" type="password" autocomplete="new-password" placeholder="API key" style="flex:1;min-width:150px">
+        <input name="apiModel" placeholder="Model (e.g. gpt-4o-mini)" style="flex:1;min-width:150px">
+        <button type="button" data-test="api">Test</button>
+      </div>
+      <div style="margin:4px 16px 0;font-weight:600">DeepL</div>
+      <div class="add st-row" style="border-top:none;flex-wrap:wrap;gap:8px 12px">
+        <input name="deeplKey" type="password" autocomplete="new-password" placeholder="DeepL API key (Free keys end in :fx)" style="flex:1;min-width:220px">
+        <button type="button" data-test="deepl">Test</button>
+      </div>
+      <div style="margin:4px 16px 0;font-weight:600">Your PC <span class="dim" style="font-weight:normal">— Ollama on your own computer, through Delos Bridge (free; the PC has to be on while it works)</span></div>
+      <div class="add st-row" style="border-top:none;flex-wrap:wrap;gap:8px 12px;align-items:center">
+        <input name="pcModel" list="st-models" placeholder="Ollama model (e.g. qwen3:8b)" style="width:220px"><datalist id="st-models"></datalist>
+        <span id="st-pc" class="dim"></span><span class="sp" style="flex:1"></span>
+        <button type="button" id="st-connect">Connect this PC</button>
+        <button type="button" data-test="pc">Test</button>
+      </div>
+      <div style="margin:4px 16px 0;font-weight:600">Notes for the translator</div>
+      <div class="add st-row" style="border-top:none"><textarea name="notes" rows="2" style="flex:1;min-width:220px" placeholder="e.g. Keep character names in English. Use casual Thai (ครับ/ค่ะ only when polite)."></textarea></div>
+      <div class="add st-row" style="border-top:none;align-items:center"><span id="st-kept" class="dim"></span><span class="sp" style="flex:1"></span><button class="primary">Save</button></div>
     </form>
   </section>
 
@@ -3136,7 +3175,7 @@
   function fmSelInfo() {
     const n = FM.sel.size, tot = FM.entries.filter((e) => FM.sel.has(e.name)).reduce((a, e) => a + e.size, 0);
     $('#fm-sel').textContent = n ? `${n} selected · ${size(tot)}` : '';
-    $('#fm-ren').disabled = n !== 1; $('#fm-move').disabled = !n; $('#fm-del').disabled = !n;
+    $('#fm-ren').disabled = n !== 1; $('#fm-move').disabled = !n; $('#fm-del').disabled = !n; $('#fm-tr').disabled = !n;
   }
   $('#fm-lib').onchange = (e) => { FM.lib = e.target.value; FM.dir = ''; FM.sel.clear(); FM.page = 0; fmBrowse(); };
   $('#fm-mkdir').onclick = () => modal(`<h3>New folder in ${esc(FM.dir || '/')}</h3><input id="nm" placeholder="Name"><div class="row"><button data-close>Cancel</button><button class="primary" id="ok">Create</button></div>`, (b, close) => {
@@ -3150,6 +3189,127 @@
   };
   $('#fm-move').onclick = () => fmMoveDialog([...FM.sel].map(fmKey));
   $('#fm-del').onclick = () => fmDelete([...FM.sel].map(fmKey));
+  $('#fm-tr').onclick = () => { const p = [...FM.sel].map(fmKey); stDialog(p, p.length === 1 ? p[0].split('/').pop() : p.length + ' items'); };
+
+  // ---------------------------------------------------------- subtitle translation (subtr.go)
+  const BRIDGE = 'http://127.0.0.1:26481/v1/';
+  async function bridgeCall(path, body) {
+    const r = await fetch(BRIDGE + path, body === undefined ? { cache: 'no-store' } : { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'text/plain' }, cache: 'no-store' });
+    const st = await r.json();
+    if (st.app !== 'delos-bridge') throw new Error('not a bridge');
+    return st;
+  }
+  async function stLoad() {
+    let d; try { d = await api('admin/subtr'); } catch { return; }
+    const f = $('#st-form');
+    f.on.checked = d.on; f.side.checked = !d.noSidecars; f.srt.checked = d.writeSrt;
+    f.lang.value = d.lang; f.batch.value = d.batch; f.apiUrl.value = d.apiUrl || ''; f.apiModel.value = d.apiModel || ''; f.pcModel.value = d.pcModel || ''; f.notes.value = d.notes || '';
+    f.apiKey.value = ''; f.deeplKey.value = '';
+    f.apiKey.placeholder = d.apiKeySet ? 'API key — saved (type to change)' : 'API key';
+    f.deeplKey.placeholder = d.deeplKeySet ? 'DeepL key — saved (type to change, - to remove)' : 'DeepL API key (Free keys end in :fx)';
+    $('#st-langs').innerHTML = Object.entries(d.langs || {}).map(([c, n]) => `<option value="${esc(c)}">${esc(n)}</option>`).join('');
+    $('#st-models').innerHTML = (d.pc.models || []).map((m) => `<option value="${esc(m)}">`).join('');
+    $('#st-pc').innerHTML = d.pc.online ? `🟢 your PC is connected${d.pc.models && d.pc.models.length ? ' · ' + d.pc.models.length + ' models in Ollama' : ' · no models in Ollama yet'}` : d.pc.seen > 0 ? `⚪ not connected now (last seen ${ago(d.pc.seen)})` : '⚪ not connected';
+    $('#st-kept').textContent = d.kept.tracks ? `${d.kept.tracks} translated tracks in ${d.kept.files} files` : '';
+  }
+  $('#st-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target, body = { on: f.on.checked, noSidecars: !f.side.checked, writeSrt: f.srt.checked, lang: f.lang.value, batch: +f.batch.value || 40,
+      apiUrl: f.apiUrl.value, apiModel: f.apiModel.value, pcModel: f.pcModel.value, notes: f.notes.value };
+    if (f.apiKey.value) body.apiKey = f.apiKey.value === '-' ? '' : f.apiKey.value;
+    if (f.deeplKey.value) body.deeplKey = f.deeplKey.value === '-' ? '' : f.deeplKey.value;
+    try { await api('admin/subtr/settings', { method: 'POST', body }); toast('Saved'); stLoad(); } catch (x) { toast(x.message); }
+  };
+  $('#st-form').querySelectorAll('[data-test]').forEach((b) => b.onclick = async () => {
+    $('#st-form').requestSubmit();
+    await new Promise((r) => setTimeout(r, 600));
+    b.disabled = true; const was = b.textContent; b.textContent = 'Testing…';
+    try { const r = await api('admin/subtr/test', { method: 'POST', body: { engine: b.dataset.test } }); modal(`<h3>It works</h3><p class="dim">“Where have you been?” · “We have to go. Now!” came back as:</p><pre style="white-space:pre-wrap">${esc(r.text)}</pre><div class="row"><button data-close class="primary">OK</button></div>`); }
+    catch (x) { toast(x.message); }
+    b.disabled = false; b.textContent = was;
+  });
+  // Delos Bridge on this computer takes translation work from the server (bridge/worker.go)
+  $('#st-connect').onclick = async () => {
+    let st;
+    try { st = await bridgeCall('status'); } catch {
+      return modal(`<h3>Delos Bridge isn't running here</h3><p>Install <b>Delos Bridge</b> on this computer (the same program that shows your Discord status and plays on TVs), start it, then press Connect again. Install <a href="https://ollama.com" target="_blank" rel="noopener">Ollama</a> too and pull a model, e.g. <code>ollama pull qwen3:8b</code>.</p><div class="row"><button data-close class="primary">OK</button></div>`);
+    }
+    if (!st.paired) {
+      return modal(`<h3>Allow this site on Delos Bridge</h3><p>Delos Bridge asks once whether this site may use it.</p><div class="row"><button data-close>Cancel</button><a class="btn primary" href="http://127.0.0.1:26481/pair?origin=${encodeURIComponent(location.origin)}" target="_blank" rel="noopener" data-close>Open Delos Bridge</a></div>`);
+    }
+    try {
+      const t = await api('admin/subtr/workertoken', { method: 'POST' });
+      await bridgeCall('worker', { url: new URL(BASE + 'api/subtr/work?wt=' + encodeURIComponent(t.token), location.href).href });
+      toast(st.ollama && st.ollama.ok ? 'Connected — this PC takes translation work' : 'Connected — but Ollama isn\'t running on this PC yet');
+      setTimeout(stLoad, 2500);
+    } catch (x) { toast(x.message); }
+  };
+
+  // the translate dialog: for files / folders picked in Files (the film / series pages have their own, web/app.js)
+  function stDialog(paths, title) {
+    let timer = 0, closed = false;
+    modal(`<h3>🌐 Translate subtitles — ${esc(title)}</h3>
+      <div id="sd-body" class="dim">Loading…</div>`, async (b, close) => {
+      const body = b.querySelector('#sd-body');
+      let d; try { d = await api('admin/subtr'); } catch (x) { body.textContent = x.message; return; }
+      const eng = (k, name, why) => `<label style="display:block;margin:4px 0;${d.engines[k] ? '' : 'opacity:.55'}"><input type="radio" name="eng" value="${k}"${d.engines[k] ? '' : ' disabled'}> ${name} <span class="dim">${why}</span></label>`;
+      const first = ['pc', 'api', 'deepl'].find((k) => d.engines[k]);
+      body.className = '';
+      body.innerHTML = !d.on ? '<p>Subtitle translation is turned off — Settings → Subtitle translation.</p>' : `
+        <p class="dim" style="margin:0 0 8px">Each video's best text subtitles (English first; its own or a .srt beside it) are translated, one file after the other. Picture subtitles (PGS / VobSub) are skipped for now.</p>
+        <div><b>Who translates</b>
+          ${eng('pc', 'Your PC', d.pc.online ? (d.pcModel ? '· ' + esc(d.pcModel) : '· choose its model in Settings') : '· not connected (Settings → Subtitle translation)')}
+          ${eng('api', 'LLM API', d.apiModel ? '· ' + esc(d.apiModel) : '· not set up')}
+          ${eng('deepl', 'DeepL', d.deeplKeySet ? '' : '· not set up')}</div>
+        <div class="row" style="justify-content:flex-start;gap:10px;margin-top:8px"><label>Into <input id="sd-lang" list="st-langs" value="${esc(d.lang)}" style="width:70px"></label>
+          <label><input type="checkbox" id="sd-redo"> translate again the ones done before</label></div>
+        <div id="sd-tracks"></div>
+        <div id="sd-st" style="margin-top:10px"></div>
+        <div class="row"><button data-close>Close</button><button id="sd-stop" hidden>Cancel</button><button class="primary" id="sd-go"${first ? '' : ' disabled'}>Translate</button></div>`;
+      if (first) body.querySelector(`input[value=${first}]`).checked = true;
+      b.querySelectorAll('[data-close]').forEach((el) => el.onclick = () => { closed = true; clearTimeout(timer); close(); });
+      if (!d.on) return;
+      // one file: its translations, to remove
+      async function tracks() {
+        if (paths.length !== 1) return;
+        let t; try { t = await api('admin/subtr/tracks?path=' + encodeURIComponent(paths[0]), { noLogin: true }); } catch { return; }
+        const box = body.querySelector('#sd-tracks');
+        box.innerHTML = t.translated.length ? `<div style="margin-top:10px"><b>Translated</b>${t.translated.map((x) => `<div class="fm-row" style="padding:4px 0">${esc(langNameOf(x.lang, d))} · from ${esc(x.from)} · ${esc(x.model || x.engine)} · ${x.lines} lines · ${ago(x.at)}${x.srt ? ' · ' + esc(x.srt) : ''} <a href="#" data-rm="${esc(x.id)}" style="margin-left:8px">✕ remove</a></div>`).join('')}</div>` : '';
+        box.querySelectorAll('[data-rm]').forEach((a) => a.onclick = async (e) => {
+          e.preventDefault();
+          try { await api('admin/subtr/remove', { method: 'POST', body: { path: paths[0], id: a.dataset.rm } }); tracks(); } catch (x) { toast(x.message); }
+        });
+      }
+      tracks();
+      const st = body.querySelector('#sd-st'), go = body.querySelector('#sd-go'), stop = body.querySelector('#sd-stop');
+      let mine = false;
+      async function poll() {
+        if (closed || !st.isConnected || !$('#modal').classList.contains('show')) return;
+        let j = null; try { j = (await api('admin/subtr')).job; } catch {}
+        const running = j && !j.finished;
+        go.disabled = !!running || !first; stop.hidden = !(running && mine);
+        if (j && (mine || running)) {
+          const pct = j.lines ? Math.round(j.linesDone / j.lines * 100) : 0;
+          st.innerHTML = `<div class="dim">${running ? (mine ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · ${j.linesDone} of ${j.lines} lines` : ''}` : `Busy with ${esc(j.title)} — this can start when it's done.`)
+            : `Done — ${j.translated} translated${j.skipped ? `, ${j.skipped} skipped` : ''}${j.failed ? `, ${j.failed} failed` : ''}${j.cancelled ? ' (cancelled)' : ''}`}</div>
+            ${running && mine ? `<div style="height:6px;background:#1d2430;border-radius:3px;margin:6px 0;overflow:hidden"><i style="display:block;height:100%;width:${pct}%;background:#4f8cff"></i></div>` : ''}
+            ${(mine && j.log.length) ? `<details${running ? '' : ' open'}><summary class="dim" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:180px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}`;
+        }
+        if (j && mine && !running && j.started !== poll.shown) { poll.shown = j.started; tracks(); }
+        timer = setTimeout(poll, running ? 1500 : 4000);
+      }
+      go.onclick = async () => {
+        const e = body.querySelector('input[name=eng]:checked');
+        try { await api('admin/subtr/start', { method: 'POST', body: { paths, title, engine: e && e.value, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked } }); mine = true; } catch (x) { return toast(x.message); }
+        clearTimeout(timer); poll();
+      };
+      stop.onclick = async () => { try { await api('admin/subtr/cancel', { method: 'POST' }); } catch {} };
+      // a job already running for these (the dialog was closed and opened again)
+      try { const j = (await api('admin/subtr')).job; mine = !!(j && !j.finished && j.title === title); } catch {}
+      poll();
+    });
+  }
+  const langNameOf = (c, d) => (d.langs || {})[c] || c;
   function fmDelete(paths) {
     if (!paths.length) return;
     confirmBox(`Delete ${paths.length === 1 ? '“' + paths[0].split('/').pop() + '”' : paths.length + ' items'} from the disk? Folders go with everything in them; torrents seeding them are removed. This can't be undone.`, 'Delete', async () => {
@@ -3218,7 +3378,7 @@
     if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t);
     try { localStorage.setItem('admTab', t); } catch {}
     if (t === 'requests') loadRequests();
-    if (t === 'settings') loadTools();
+    if (t === 'settings') { loadTools(); stLoad(); }
     if (t === 'data') loadData();
     if (t === 'files') fmLoad();
     logsOn(t === 'logs');

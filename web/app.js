@@ -1120,7 +1120,7 @@
           ${canDelete(lib) ? '<button class="smkv-del" title="Delete this file from the server">🗑</button>' : ''}</div>`).join('')}</div>
         ${libOf(lib).owner ? `<div class="smkv-dim2" style="margin-top:8px">📦 From ${libOf(lib).owner === BR.me.user ? 'your' : esc(libOf(lib).owner) + "'s"} library “${esc(libOf(lib).name)}”</div>` : ''}
         ${lib !== '_legacy' ? '<button class="smkv-sharebtn">📤 Send to a friend</button>' : ''}
-        ${canEditLib(lib) && lib !== '_legacy' ? `<div class="smkv-admin-row">${m && m.id > 0 ? `TMDB #${m.id}` : m ? 'Edited manually' : 'Not matched'} · <a href="#" class="smkv-fix">✎ Edit / fix match…</a></div>` : ''}`,
+        ${canEditLib(lib) && lib !== '_legacy' ? `<div class="smkv-admin-row">${m && m.id > 0 ? `TMDB #${m.id}` : m ? 'Edited manually' : 'Not matched'} · <a href="#" class="smkv-fix">✎ Edit / fix match…</a></div>` : ''}${BR.me && BR.me.admin && lib !== '_legacy' ? '<div class="smkv-admin-row">🌐 Subtitles · <a href="#" class="smkv-subtr">Translate…</a></div>' : ''}`,
         (root, close) => {
           trailerButton(root.querySelector('.smkv-trlslot'), { lib, movie: String(key) }, t);
           if (m && /^-?\d+$/.test(String(key))) wlButton(root.querySelector('.smkv-wlslot'), { lib, movie: +key });
@@ -1150,6 +1150,8 @@
             const del = row.querySelector('.smkv-del:not(.smkv-save)');
             if (del) del.onclick = async () => { if (await deleteFiles([row.dataset.p], `“${t}” (${row.querySelector('span').firstChild.textContent})`)) close(); };
           });
+          const str = root.querySelector('.smkv-subtr');
+          if (str) str.onclick = (e) => { e.preventDefault(); subtrDialog({ paths: items.map((i) => i.path), title: t }); };
           const sb = root.querySelector('.smkv-sharebtn');
           if (sb) sb.onclick = () => { close(); shareDialog({ path: items[0].path, title: t, sub: String(m?.year || items[0].year || ''), image: m?.poster || '', kind: 'video' }); };
           const fix = root.querySelector('.smkv-fix');
@@ -1408,6 +1410,59 @@
       });
     }
 
+    // 🌐 subtitles (subtr.go): an admin has a film's or a series' subtitles translated ahead of time.
+    // The Files tab in admin has the same for any files / folders.
+    function subtrDialog(o) {
+      let timer = null, closed = false;
+      detailModal(`<h2>🌐 Translate subtitles — ${esc(o.title)}</h2><div id="sd-body" class="smkv-dim2">Loading…</div>`, async (root) => {
+        const body = root.querySelector('#sd-body');
+        let d; try { d = await api('admin/subtr'); } catch (x) { body.textContent = x.message; return; }
+        const gone = () => !body.isConnected || !$('#smkv-detail').classList.contains('show');
+        const eng = (k, name, why) => `<label class="smkv-check" style="display:block;margin:5px 0;${d.engines[k] ? '' : 'opacity:.5'}"><input type="radio" name="sd-eng" value="${k}"${d.engines[k] ? '' : ' disabled'}> ${name} <span class="smkv-dim2">${why}</span></label>`;
+        const first = ['pc', 'api', 'deepl'].find((k) => d.engines[k]);
+        body.className = '';
+        if (!d.on) { body.innerHTML = '<p class="smkv-dim2">Subtitle translation is turned off — Admin → Settings → Subtitle translation.</p>'; return; }
+        body.innerHTML = `<p class="smkv-dim2">Each ${o.show ? 'episode' : 'file'}'s best text subtitles (English first; its own or a .srt beside it) are translated ahead of time, one file after the other, and show as a new subtitle track for everyone. Picture subtitles (PGS / VobSub) are skipped for now. ${first ? '' : 'Set a translator up first: Admin → Settings → Subtitle translation.'}</p>
+          <div style="margin:10px 0"><b>Who translates</b>
+            ${eng('pc', 'Your PC', d.pc.online ? (d.pcModel ? '· ' + esc(d.pcModel) : '· choose its model in Admin → Settings') : '· not connected (Admin → Settings → Subtitle translation)')}
+            ${eng('api', 'LLM API', d.apiModel ? '· ' + esc(d.apiModel) : '· not set up')}
+            ${eng('deepl', 'DeepL', d.deeplKeySet ? '' : '· not set up')}</div>
+          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>Into <input id="sd-lang" value="${esc(d.lang)}" style="width:70px" title="${esc(Object.entries(d.langs || {}).map(([c, n]) => c + ' ' + n).join(', '))}"></label>
+            <label class="smkv-check"><input type="checkbox" id="sd-redo"> translate again the ones done before</label>
+            <span style="flex:1"></span><button class="smkv-btn2" id="sd-stop" hidden>Cancel</button><button class="smkv-primary" id="sd-go"${first ? '' : ' disabled'}>Translate</button></div>
+          <div id="sd-st" style="margin-top:12px"></div>`;
+        if (first) body.querySelector(`input[value=${first}]`).checked = true;
+        const st = body.querySelector('#sd-st'), go = body.querySelector('#sd-go'), stop = body.querySelector('#sd-stop');
+        const isMine = (j) => j && (o.show ? j.lib === o.lib && j.show === o.show : j.title === o.title);
+        let was = false;
+        async function poll() {
+          if (closed) return;
+          if (gone()) { closed = true; if (o.done) o.done(); return; }
+          let j = null; try { j = (await api('admin/subtr')).job; } catch (_) {}
+          const mine = isMine(j), running = j && !j.finished;
+          go.disabled = !!running || !first; stop.hidden = !(running && mine);
+          if (!j || (!mine && !running)) st.innerHTML = '';
+          else if (!mine) st.innerHTML = `<div class="smkv-dim2">Busy with ${esc(j.title)} — this one can start when it's done.</div>`;
+          else {
+            const pct = j.lines ? Math.round(j.linesDone / j.lines * 100) : 0;
+            st.innerHTML = `<div class="smkv-dim2">${running ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · ${j.linesDone} of ${j.lines} lines` : ''}`
+              : `Done — ${j.translated} translated${j.skipped ? `, ${j.skipped} skipped` : ''}${j.failed ? `, ${j.failed} failed` : ''}${j.cancelled ? ' (cancelled)' : ''}. Pick the new track under 💬 in the player.`}</div>
+              ${running ? `<div class="smkv-pbar" style="position:relative;height:6px;border-radius:3px;margin:6px 0"><i style="width:${pct}%"></i></div>` : ''}
+              ${j.log && j.log.length ? `<details${running ? '' : ' open'} style="margin:6px 0"><summary class="smkv-dim2" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:180px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}`;
+          }
+          was = running && mine;
+          timer = setTimeout(poll, running ? 1500 : 3000);
+        }
+        go.onclick = async () => {
+          const e = body.querySelector('input[name=sd-eng]:checked');
+          try { await apiPost('admin/subtr/start', { lib: o.lib || '', show: o.show || '', paths: o.paths || [], title: o.title, engine: e && e.value, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked }); } catch (x) { return toast(x.message); }
+          clearTimeout(timer); poll();
+        };
+        stop.onclick = async () => { try { await apiPost('admin/subtr/cancel', {}); } catch (_) {} };
+        poll();
+      });
+    }
+
     function splitDialog(lib, d, key, eps, sh) {
       const p = splitParts(d, key, eps, sh);
       const where = (list) => esc([...new Set(list.map((e) => e.dir || '/'))].join(', '));
@@ -1477,7 +1532,7 @@
               ${sh.overview ? `<p class="smkv-ov">${esc(sh.overview)}</p>` : ''}
               <div class="smkv-raw">${esc(tmdbTag(sh.tmdbId || 0))} · series key “${esc(key)}” · parsed title “${esc(eps[0]?.title || '')}”</div>
               <div class="smkv-showbtns">${next ? `<button class="smkv-primary" id="smkv-next">▶ ${next.pos ? 'Resume' : 'Play'} S${next.season}E${next.episode}${next.episodeTitle ? ' · ' + esc(next.episodeTitle) : ''}</button>` : ''}<span class="smkv-trlslot"></span></div>
-              ${canEditLib(lib) ? `<div class="smkv-admin-row">${sh.tmdbId ? 'TMDB #' + sh.tmdbId : 'Not matched'} · <a href="#" class="smkv-fix">✎ Edit show / fix match…</a>${splitParts(d, key, eps, sh).any ? ' · <a href="#" class="smkv-split">⇆ Split / join…</a>' : ''}</div>` : ''}${BR.me && BR.me.admin ? `<div class="smkv-admin-row">⏭ Skip intro: ${(() => { const n = eps.filter((e) => e.introEnd).length, c = eps.filter((e) => e.creditsStart).length; return n || c ? `intro in ${n} of ${eps.length}, credits in ${c}` : 'not looked for yet'; })()} · <a href="#" class="smkv-intro">Find intros &amp; credits…</a></div>` : ''}
+              ${canEditLib(lib) ? `<div class="smkv-admin-row">${sh.tmdbId ? 'TMDB #' + sh.tmdbId : 'Not matched'} · <a href="#" class="smkv-fix">✎ Edit show / fix match…</a>${splitParts(d, key, eps, sh).any ? ' · <a href="#" class="smkv-split">⇆ Split / join…</a>' : ''}</div>` : ''}${BR.me && BR.me.admin ? `<div class="smkv-admin-row">⏭ Skip intro: ${(() => { const n = eps.filter((e) => e.introEnd).length, c = eps.filter((e) => e.creditsStart).length; return n || c ? `intro in ${n} of ${eps.length}, credits in ${c}` : 'not looked for yet'; })()} · <a href="#" class="smkv-intro">Find intros &amp; credits…</a></div><div class="smkv-admin-row">🌐 Subtitles · <a href="#" class="smkv-subtr">Translate…</a></div>` : ''}
             </div>
           </div>
           ${castRow(sh.cast)}
@@ -1518,6 +1573,8 @@
         if (spl) spl.onclick = (ev) => { ev.preventDefault(); splitDialog(lib, d, key, eps, sh); };
         const intro = view.querySelector('.smkv-intro');
         if (intro) intro.onclick = (ev) => { ev.preventDefault(); introDialog(lib, key, sh.title || key, () => showView(lib, key)); };
+        const str = view.querySelector('.smkv-subtr');
+        if (str) str.onclick = (ev) => { ev.preventDefault(); subtrDialog({ lib, show: key, title: sh.title || key, done: () => showView(lib, key) }); };
         const fix = view.querySelector('.smkv-fix');
         if (fix) fix.onclick = (ev) => {
           ev.preventDefault();

@@ -1,0 +1,1193 @@
+package main
+
+// Translated subtitles: an admin picks files, a folder or a series (Files tab, or the film /
+// series page) and Delos translates one of their text subtitle tracks — the file's own or a
+// .srt next to it — into another language, ahead of time, one file after the other. The result
+// is a new subtitle track (subfiles.go) every player shows; the video isn't touched.
+//
+// Who translates, chosen each time: an LLM API (any OpenAI-compatible one: OpenAI, Gemini,
+// OpenRouter, DeepSeek…), DeepL, or the admin's own PC — Delos Bridge there asks this server
+// for work (POST /api/subtr/work with a worker token) and runs it on Ollama, so the server
+// never has to reach the PC. The server's own part is light: reading the track (ffmpeg stream
+// copy, cached) and sending text.
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"math/rand/v2"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// SubTrSettings: Settings → Subtitle translation.
+type SubTrSettings struct {
+	Off        bool   `json:"off,omitempty"`        // translating turned off (tracks already made still show)
+	NoSidecars bool   `json:"noSidecars,omitempty"` // don't show .srt files next to videos
+	Lang       string `json:"lang,omitempty"`       // default target, "" = th
+	APIURL     string `json:"apiUrl,omitempty"`     // OpenAI-compatible, e.g. https://api.openai.com/v1
+	APIKey     string `json:"apiKey,omitempty"`
+	APIModel   string `json:"apiModel,omitempty"`
+	DeepLKey   string `json:"deeplKey,omitempty"`
+	PCModel    string `json:"pcModel,omitempty"` // Ollama model on the admin's PC
+	Batch      int    `json:"batch,omitempty"`   // lines per request, 0 = 40
+	Notes      string `json:"notes,omitempty"`   // style, names to keep…
+	WriteSrt   bool   `json:"writeSrt,omitempty"`
+}
+
+func (c SubTrSettings) lang() string { return cmpOr(strings.ToLower(strings.TrimSpace(c.Lang)), "th") }
+func (c SubTrSettings) batch() int {
+	if c.Batch < 5 || c.Batch > 200 {
+		return 40
+	}
+	return c.Batch
+}
+
+var langNames = map[string]string{"th": "Thai", "en": "English", "ja": "Japanese", "ko": "Korean", "zh": "Simplified Chinese", "zh-tw": "Traditional Chinese",
+	"vi": "Vietnamese", "id": "Indonesian", "ms": "Malay", "lo": "Lao", "my": "Burmese", "km": "Khmer", "fr": "French", "de": "German", "es": "Spanish",
+	"it": "Italian", "pt": "Portuguese", "ru": "Russian", "ar": "Arabic", "hi": "Hindi", "nl": "Dutch", "pl": "Polish", "tr": "Turkish", "sv": "Swedish"}
+
+func langName(code string) string { return cmpOr(langNames[strings.ToLower(code)], code) }
+
+// ---------------------------------------------------------------- kept tracks
+
+type trTrack struct {
+	ID     string `json:"id"`
+	Lang   string `json:"lang"`   // th
+	From   string `json:"from"`   // the track it came from, as shown ("ENG · SDH", "Film.en.srt")
+	Engine string `json:"engine"` // api | deepl | pc
+	Model  string `json:"model,omitempty"`
+	Lines  int    `json:"lines"`
+	At     int64  `json:"at"`
+	Srt    string `json:"srt,omitempty"` // the .srt written next to the video (its name)
+}
+
+type trStore struct {
+	mu  sync.Mutex
+	dir string
+	m   map[string][]trTrack // "<lib>/<rel>" → tracks
+}
+
+func openTrStore(dataDir string) *trStore {
+	st := &trStore{dir: filepath.Join(dataDir, "subtr"), m: map[string][]trTrack{}}
+	if b, err := os.ReadFile(filepath.Join(st.dir, "index.json")); err == nil {
+		json.Unmarshal(b, &st.m)
+	}
+	return st
+}
+
+func (st *trStore) file(id string) string { return filepath.Join(st.dir, id+".vtt") }
+
+func (st *trStore) saveLocked() {
+	os.MkdirAll(st.dir, 0o755)
+	b, _ := json.MarshalIndent(st.m, "", " ")
+	tmp := filepath.Join(st.dir, "index.json.tmp")
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		os.Rename(tmp, filepath.Join(st.dir, "index.json"))
+	}
+}
+
+func (st *trStore) list(key string) []trTrack {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return append([]trTrack(nil), st.m[key]...)
+}
+
+// put keeps a translation (one per language: a new one replaces the old).
+func (st *trStore) put(key string, t trTrack, vtt []byte) (old *trTrack, err error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	os.MkdirAll(st.dir, 0o755)
+	if err := os.WriteFile(st.file(t.ID), vtt, 0o644); err != nil {
+		return nil, err
+	}
+	list := st.m[key][:0:0]
+	for _, x := range st.m[key] {
+		if x.Lang == t.Lang {
+			x := x
+			old = &x
+			os.Remove(st.file(x.ID))
+			continue
+		}
+		list = append(list, x)
+	}
+	st.m[key] = append(list, t)
+	st.saveLocked()
+	return old, nil
+}
+
+func (st *trStore) remove(key, id string) *trTrack {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	var gone *trTrack
+	list := st.m[key][:0:0]
+	for _, x := range st.m[key] {
+		if x.ID == id {
+			x := x
+			gone = &x
+			os.Remove(st.file(x.ID))
+			continue
+		}
+		list = append(list, x)
+	}
+	if len(list) == 0 {
+		delete(st.m, key)
+	} else {
+		st.m[key] = list
+	}
+	st.saveLocked()
+	return gone
+}
+
+// move: files moved (filemgr.go) keep their translations.
+func (st *trStore) move(mv func(string) (string, bool)) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	changed := false
+	stem := func(k string) string { b := path.Base(k); return strings.TrimSuffix(b, path.Ext(b)) }
+	for k, v := range st.m {
+		if n, ok := mv(k); ok {
+			delete(st.m, k)
+			// a .srt written next to it was renamed with it (moveSidecars)
+			ob, nb := stem(k), stem(n)
+			for i, t := range v {
+				if t.Srt != "" && len(t.Srt) >= len(ob) && strings.EqualFold(t.Srt[:len(ob)], ob) {
+					v[i].Srt = nb + t.Srt[len(ob):]
+				}
+			}
+			st.m[n] = v
+			changed = true
+		}
+	}
+	if changed {
+		st.saveLocked()
+	}
+}
+
+// forget: files deleted — their translations go too.
+func (st *trStore) forget(key string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	changed := false
+	for k, v := range st.m {
+		if k == key || strings.HasPrefix(k, key+"/") {
+			for _, t := range v {
+				os.Remove(st.file(t.ID))
+			}
+			delete(st.m, k)
+			changed = true
+		}
+	}
+	if changed {
+		st.saveLocked()
+	}
+}
+
+func (st *trStore) count() (files, tracks int) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, v := range st.m {
+		files++
+		tracks += len(v)
+	}
+	return
+}
+
+// ---------------------------------------------------------------- the job
+
+type trJob struct {
+	Title      string   `json:"title"`
+	Lib        string   `json:"lib,omitempty"`  // started from a series page: which one
+	Show       string   `json:"show,omitempty"` //
+	Lang       string   `json:"lang"`
+	Engine     string   `json:"engine"`
+	Files      int      `json:"files"`
+	Done       int      `json:"done"`
+	Current    string   `json:"current,omitempty"`
+	Lines      int      `json:"lines"`     // of the current file
+	LinesDone  int      `json:"linesDone"` //
+	Translated int      `json:"translated"`
+	Skipped    int      `json:"skipped"`
+	Failed     int      `json:"failed"`
+	Finished   bool     `json:"finished"`
+	Cancelled  bool     `json:"cancelled,omitempty"`
+	Started    int64    `json:"started"`
+	Log        []string `json:"log"`
+	cancel     context.CancelFunc
+}
+
+type subTr struct {
+	mu    sync.Mutex
+	job   *trJob
+	store *trStore
+	pc    pcWorker
+}
+
+func (t *subTr) update(f func(j *trJob)) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.job != nil {
+		f(t.job)
+	}
+}
+
+func (t *subTr) logf(format string, a ...any) {
+	t.update(func(j *trJob) {
+		j.Log = append(j.Log, fmt.Sprintf(format, a...))
+		if len(j.Log) > 400 {
+			j.Log = j.Log[len(j.Log)-400:]
+		}
+	})
+}
+
+func (s *Server) subtrRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/admin/subtr", s.adminOnly(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.subtrAdmin()) }))
+	mux.HandleFunc("POST /api/admin/subtr/settings", s.adminOnly(s.handleSubtrSettings))
+	mux.HandleFunc("POST /api/admin/subtr/start", s.adminOnly(s.handleSubtrStart))
+	mux.HandleFunc("POST /api/admin/subtr/cancel", s.adminOnly(func(w http.ResponseWriter, r *http.Request) {
+		s.subtr.update(func(j *trJob) {
+			if !j.Finished && j.cancel != nil {
+				j.Cancelled = true
+				j.cancel()
+			}
+		})
+		writeJSON(w, 200, map[string]any{"ok": true})
+	}))
+	mux.HandleFunc("POST /api/admin/subtr/test", s.adminOnly(s.handleSubtrTest))
+	mux.HandleFunc("GET /api/admin/subtr/tracks", s.adminOnly(s.handleSubtrTracks))
+	mux.HandleFunc("POST /api/admin/subtr/remove", s.adminOnly(s.handleSubtrRemove))
+	mux.HandleFunc("POST /api/admin/subtr/workertoken", s.adminOnly(s.handleWorkerToken))
+	mux.HandleFunc("POST /api/subtr/work", s.handleSubtrWork) // Delos Bridge, with its worker token
+}
+
+// subtrAdmin: settings (keys only as "set"), which translators can run, the PC, the job.
+func (s *Server) subtrAdmin() map[string]any {
+	c := s.settings.Get().SubTr
+	s.subtr.mu.Lock()
+	var job *trJob
+	if s.subtr.job != nil {
+		j := *s.subtr.job
+		j.Log = append([]string(nil), j.Log...)
+		job = &j
+	}
+	s.subtr.mu.Unlock()
+	pcOn, models, seen := s.subtr.pc.state()
+	files, tracks := s.subtr.store.count()
+	return map[string]any{
+		"on": !c.Off, "noSidecars": c.NoSidecars, "lang": c.lang(), "langs": langNames, "apiUrl": c.APIURL, "apiKeySet": c.APIKey != "", "apiModel": c.APIModel,
+		"deeplKeySet": c.DeepLKey != "", "pcModel": c.PCModel, "batch": c.batch(), "notes": c.Notes, "writeSrt": c.WriteSrt,
+		"engines": map[string]bool{"api": c.APIURL != "" && c.APIModel != "", "deepl": c.DeepLKey != "", "pc": pcOn && c.PCModel != ""},
+		"pc":      map[string]any{"online": pcOn, "models": models, "seen": seen},
+		"job":     job, "kept": map[string]int{"files": files, "tracks": tracks},
+	}
+}
+
+func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		On, NoSidecars, WriteSrt                                 *bool
+		Lang, APIURL, APIKey, APIModel, DeepLKey, PCModel, Notes *string
+		Batch                                                    *int
+	}
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	st := s.settings.Get()
+	c := &st.SubTr
+	if b.On != nil {
+		c.Off = !*b.On
+	}
+	if b.NoSidecars != nil {
+		c.NoSidecars = *b.NoSidecars
+	}
+	if b.WriteSrt != nil {
+		c.WriteSrt = *b.WriteSrt
+	}
+	if b.Lang != nil {
+		v := strings.ToLower(strings.TrimSpace(*b.Lang))
+		if len(v) > 12 {
+			httpErr(w, 400, "language: a code like th, en, ja")
+			return
+		}
+		c.Lang = v
+	}
+	if b.APIURL != nil {
+		v := strings.TrimRight(strings.TrimSpace(*b.APIURL), "/")
+		v = strings.TrimSuffix(v, "/chat/completions")
+		if v != "" && !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
+			httpErr(w, 400, "the API address starts with https:// (e.g. https://api.openai.com/v1)")
+			return
+		}
+		c.APIURL = v
+	}
+	if b.APIKey != nil {
+		c.APIKey = strings.TrimSpace(*b.APIKey)
+	}
+	if b.APIModel != nil {
+		c.APIModel = strings.TrimSpace(*b.APIModel)
+	}
+	if b.DeepLKey != nil {
+		c.DeepLKey = strings.TrimSpace(*b.DeepLKey)
+	}
+	if b.PCModel != nil {
+		c.PCModel = strings.TrimSpace(*b.PCModel)
+	}
+	if b.Notes != nil {
+		v := strings.TrimSpace(*b.Notes)
+		if len(v) > 4000 {
+			v = v[:4000]
+		}
+		c.Notes = v
+	}
+	if b.Batch != nil {
+		c.Batch = *b.Batch
+	}
+	if err := s.settings.Set(st); err != nil {
+		httpErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, s.subtrAdmin())
+}
+
+// POST /api/admin/subtr/start {paths: [files or folders], lib, show, title, lang, engine, redo}
+func (s *Server) handleSubtrStart(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Paths            []string
+		Lib, Show, Title string
+		Lang, Engine     string
+		Redo             bool
+	}
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	c := s.settings.Get().SubTr
+	if c.Off {
+		httpErr(w, 403, "subtitle translation is turned off (Settings → Subtitle translation)")
+		return
+	}
+	lang := cmpOr(strings.ToLower(strings.TrimSpace(b.Lang)), c.lang())
+	eng, model, err := s.translator(b.Engine, c)
+	if err != nil {
+		httpErr(w, 400, err.Error())
+		return
+	}
+	// the video files: a series' episodes, or what was picked (folders: every video inside)
+	var files []string
+	seen := map[string]bool{}
+	add := func(key string) {
+		if !seen[key] {
+			seen[key] = true
+			files = append(files, key)
+		}
+	}
+	if b.Show != "" {
+		for _, it := range s.index.Items(b.Lib) {
+			if it.Show == b.Show {
+				add(it.Path)
+			}
+		}
+	}
+	for _, p := range b.Paths {
+		lib, abs, rel, err := s.libDir(p)
+		if err != nil || lib.Type == LibMusic {
+			continue
+		}
+		fi, err := os.Stat(abs)
+		if err != nil {
+			continue
+		}
+		if !fi.IsDir() {
+			if s.libs.Accepts(lib.Type, abs) {
+				add(joinKey(lib.ID, rel))
+			}
+			continue
+		}
+		filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && s.libs.Accepts(lib.Type, d.Name()) {
+				if r2, err := filepath.Rel(lib.Path, p); err == nil {
+					add(joinKey(lib.ID, filepath.ToSlash(r2)))
+				}
+			}
+			return nil
+		})
+	}
+	sort.Strings(files)
+	if len(files) == 0 {
+		httpErr(w, 400, "no video files there")
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.subtr.mu.Lock()
+	if s.subtr.job != nil && !s.subtr.job.Finished {
+		busy := s.subtr.job.Title
+		s.subtr.mu.Unlock()
+		cancel()
+		httpErr(w, 409, "busy translating "+busy+" — wait for it or cancel it")
+		return
+	}
+	title := cmpOr(b.Title, filepath.Base(files[0]))
+	if b.Title == "" && len(files) > 1 {
+		title = fmt.Sprintf("%d files", len(files))
+	}
+	s.subtr.job = &trJob{Title: title, Lib: b.Lib, Show: b.Show, Lang: lang, Engine: b.Engine, Files: len(files), Started: time.Now().Unix(), Log: []string{}, cancel: cancel}
+	s.subtr.mu.Unlock()
+	log.Printf("subtitles: %s started translating %s into %s (%s, %d files)", userOf(r), title, lang, b.Engine, len(files))
+	go s.runSubtr(ctx, files, lang, b.Redo, b.Engine, model, eng, c)
+	writeJSON(w, 200, map[string]any{"files": len(files)})
+}
+
+func (s *Server) runSubtr(ctx context.Context, files []string, lang string, redo bool, engine, model string, eng translateFunc, c SubTrSettings) {
+	defer s.subtr.update(func(j *trJob) {
+		j.Finished, j.Current = true, ""
+		if j.cancel != nil {
+			j.cancel()
+		}
+	})
+	for i, key := range files {
+		if ctx.Err() != nil {
+			s.subtr.logf("Cancelled.")
+			return
+		}
+		s.subtr.update(func(j *trJob) { j.Current, j.Done, j.Lines, j.LinesDone = key, i, 0, 0 })
+		res, err := s.translateFile(ctx, key, lang, redo, engine, model, eng, c)
+		name := key
+		if k := strings.LastIndex(name, "/"); k >= 0 {
+			name = name[k+1:]
+		}
+		switch {
+		case err != nil && ctx.Err() != nil:
+			s.subtr.logf("Cancelled.")
+			return
+		case err != nil:
+			s.subtr.update(func(j *trJob) { j.Failed++ })
+			s.subtr.logf("✗ %s: %v", name, err)
+		case res == "":
+			s.subtr.update(func(j *trJob) { j.Translated++ })
+			s.subtr.logf("✓ %s", name)
+		default:
+			s.subtr.update(func(j *trJob) { j.Skipped++ })
+			s.subtr.logf("– %s: %s", name, res)
+		}
+		s.subtr.update(func(j *trJob) { j.Done = i + 1 })
+	}
+}
+
+// translateFile: "" when translated, else why it was skipped.
+func (s *Server) translateFile(ctx context.Context, key, lang string, redo bool, engine, model string, eng translateFunc, c SubTrSettings) (string, error) {
+	_, abs, _, err := s.libDir(key)
+	if err != nil {
+		return "", err
+	}
+	st, err := os.Stat(abs)
+	if err != nil {
+		return "", err
+	}
+	info, ex, err := s.probeAll(ctx, key, abs, st)
+	if err != nil {
+		return "", err
+	}
+	want := iso3(lang)
+	// already in that language: the file's own track, a file next to it, or done before
+	for _, t := range info.Subs {
+		if t.Language == want || strings.EqualFold(t.Language, lang) {
+			if t.Extra == "translated" && redo {
+				continue
+			}
+			if t.Extra == "translated" {
+				return "already translated", nil
+			}
+			return "already has " + langName(lang) + " subtitles", nil
+		}
+	}
+	src := pickSource(info.Subs, want)
+	if src < 0 {
+		for _, t := range info.Subs {
+			if !t.Text {
+				return "only picture subtitles (PGS / VobSub) — reading them comes in the next update", nil
+			}
+		}
+		return "no subtitles to translate from", nil
+	}
+	from := info.Subs[src]
+	var vtt []byte
+	if from.Extra != "" {
+		vtt, err = extraVTT(ex[src-(len(info.Subs)-len(ex))])
+	} else {
+		var f string
+		if f, err = s.embeddedVTT(abs, st, src); err == nil {
+			vtt, err = os.ReadFile(f)
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	cues := parseSubs(string(vtt))
+	if len(cues) == 0 {
+		return "the subtitles are empty", nil
+	}
+	label := strings.ToUpper(cmpOr(from.Language, "und"))
+	if from.Title != "" {
+		label += " · " + from.Title
+	}
+	s.subtr.logf("%s — from %s, %d lines", filepath.Base(abs), label, len(cues))
+	// the words of each cue; empty ones (just styling) stay as they are
+	text := make([]string, len(cues))
+	var todo []int
+	for i, c := range cues {
+		if text[i] = cleanCue(c.Text); text[i] != "" {
+			todo = append(todo, i)
+		}
+	}
+	s.subtr.update(func(j *trJob) { j.Lines, j.LinesDone = len(todo), 0 })
+	out := make([]string, len(cues))
+	batch := c.batch()
+	for k := 0; k < len(todo); k += batch {
+		idx := todo[k:min(len(todo), k+batch)]
+		in := make([]string, len(idx))
+		for n, i := range idx {
+			in[n] = text[i]
+		}
+		var ctxLines []string
+		for n := max(0, k-4); n < k; n++ {
+			ctxLines = append(ctxLines, text[todo[n]])
+		}
+		res, err := translateSplit(ctx, eng, in, ctxLines, lang, c.Notes, 0)
+		if err != nil {
+			return "", err
+		}
+		for n, i := range idx {
+			out[i] = res[n]
+		}
+		s.subtr.update(func(j *trJob) { j.LinesDone = k + len(idx) })
+	}
+	done := make([]subCue, 0, len(cues))
+	for i, c := range cues {
+		if t := strings.TrimSpace(out[i]); t != "" {
+			done = append(done, subCue{Start: c.Start, End: c.End, Text: t})
+		}
+	}
+	t := trTrack{ID: fmt.Sprintf("%x%04x", time.Now().UnixNano(), rand.IntN(0x10000)), Lang: lang, From: label, Engine: engine, Model: model, Lines: len(done), At: time.Now().Unix()}
+	if c.WriteSrt {
+		t.Srt = writeSrtNext(abs, lang, writeSRT(done), s.subtr.store.list(key))
+	}
+	old, err := s.subtr.store.put(key, t, writeVTT(done))
+	if err != nil {
+		return "", err
+	}
+	if old != nil && old.Srt != "" && old.Srt != t.Srt {
+		os.Remove(filepath.Join(filepath.Dir(abs), old.Srt))
+	}
+	return "", nil
+}
+
+// pickSource: the track to translate from — text, not forced, not already the target; English
+// first, a plain one before SDH / hearing-impaired.
+func pickSource(subs []SubInfo, want string) int {
+	best, bestScore := -1, -1
+	for i, t := range subs {
+		if !t.Text || t.Language == want || t.Extra == "translated" {
+			continue
+		}
+		low := strings.ToLower(t.Title)
+		score := 10
+		if t.Forced || strings.Contains(low, "forced") {
+			score = 1
+		}
+		if t.Language == "eng" || t.Language == "en" {
+			score += 20
+		}
+		if !strings.Contains(low, "sdh") && !strings.Contains(low, "hearing") && !strings.Contains(low, "cc") {
+			score += 5
+		}
+		if t.Extra == "" {
+			score += 1 // the file's own, when as good
+		}
+		if score > bestScore {
+			best, bestScore = i, score
+		}
+	}
+	return best
+}
+
+// writeSrtNext writes the translation as "<video>.<lang>.srt" (or ….delos.srt when a file
+// that isn't ours has that name) and returns the name used, "" when it couldn't.
+func writeSrtNext(abs, lang string, srt []byte, mine []trTrack) string {
+	dir := filepath.Dir(abs)
+	base := strings.TrimSuffix(filepath.Base(abs), filepath.Ext(abs))
+	ours := map[string]bool{}
+	for _, t := range mine {
+		ours[t.Srt] = true
+	}
+	for _, name := range []string{base + "." + lang + ".srt", base + "." + lang + ".delos.srt"} {
+		p := filepath.Join(dir, name)
+		if fileExists(p) && !ours[name] {
+			continue
+		}
+		if os.WriteFile(p, srt, 0o644) == nil {
+			return name
+		}
+		return ""
+	}
+	return ""
+}
+
+// GET /api/admin/subtr/tracks?path= → the file's translations and other subtitle tracks
+func (s *Server) handleSubtrTracks(w http.ResponseWriter, r *http.Request) {
+	key := strings.Trim(r.URL.Query().Get("path"), "/")
+	_, abs, _, err := s.libDir(key)
+	if err != nil {
+		httpErr(w, 404, err.Error())
+		return
+	}
+	st, err := os.Stat(abs)
+	if err != nil || st.IsDir() {
+		httpErr(w, 404, "not a file")
+		return
+	}
+	info, _, err := s.probeAll(r.Context(), key, abs, st)
+	if err != nil {
+		httpErr(w, 500, err.Error())
+		return
+	}
+	tr := s.subtr.store.list(key)
+	if tr == nil {
+		tr = []trTrack{}
+	}
+	writeJSON(w, 200, map[string]any{"translated": tr, "subs": info.Subs})
+}
+
+// POST /api/admin/subtr/remove {path, id}
+func (s *Server) handleSubtrRemove(w http.ResponseWriter, r *http.Request) {
+	var b struct{ Path, ID string }
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	key := strings.Trim(b.Path, "/")
+	gone := s.subtr.store.remove(key, b.ID)
+	if gone == nil {
+		httpErr(w, 404, "no such translation")
+		return
+	}
+	if gone.Srt != "" {
+		if _, abs, _, err := s.libDir(key); err == nil {
+			os.Remove(filepath.Join(filepath.Dir(abs), gone.Srt))
+		}
+	}
+	log.Printf("subtitles: %s removed the %s translation of %s", userOf(r), gone.Lang, key)
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// POST /api/admin/subtr/test {engine} → {text}: a couple of lines, to check the setup
+func (s *Server) handleSubtrTest(w http.ResponseWriter, r *http.Request) {
+	var b struct{ Engine string }
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	c := s.settings.Get().SubTr
+	eng, _, err := s.translator(b.Engine, c)
+	if err != nil {
+		httpErr(w, 400, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
+	defer cancel()
+	res, err := eng(ctx, []string{"Where have you been?", "We have to go. Now!"}, nil, c.lang(), c.Notes)
+	if err != nil {
+		httpErr(w, 502, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"text": strings.Join(res, "\n")})
+}
+
+// ---------------------------------------------------------------- translators
+
+// translateFunc translates lines (each one cue, maybe with \n) into lang; prev: the lines just
+// before, for context. The answer has as many lines as in, or an error.
+type translateFunc func(ctx context.Context, in, prev []string, lang, notes string) ([]string, error)
+
+var errLineCount = errors.New("the answer didn't have one line per subtitle")
+
+func (s *Server) translator(engine string, c SubTrSettings) (translateFunc, string, error) {
+	switch engine {
+	case "api":
+		if c.APIURL == "" || c.APIModel == "" {
+			return nil, "", errors.New("set up the LLM API first (Settings → Subtitle translation)")
+		}
+		return func(ctx context.Context, in, prev []string, lang, notes string) ([]string, error) {
+			return chatTranslate(ctx, func(ctx context.Context, msgs []chatMsg) (string, error) {
+				return openAIChat(ctx, c.APIURL, c.APIKey, c.APIModel, msgs)
+			}, in, prev, lang, notes)
+		}, c.APIModel, nil
+	case "deepl":
+		if c.DeepLKey == "" {
+			return nil, "", errors.New("set up DeepL first (Settings → Subtitle translation)")
+		}
+		return func(ctx context.Context, in, prev []string, lang, notes string) ([]string, error) {
+			return deeplTranslate(ctx, c.DeepLKey, in, prev, lang, notes)
+		}, "DeepL", nil
+	case "pc":
+		if c.PCModel == "" {
+			return nil, "", errors.New("choose the Ollama model for your PC first (Settings → Subtitle translation)")
+		}
+		if on, _, _ := s.subtr.pc.state(); !on {
+			return nil, "", errors.New("your PC isn't connected: Delos Bridge has to be running there (Settings → Subtitle translation → Connect this PC)")
+		}
+		return func(ctx context.Context, in, prev []string, lang, notes string) ([]string, error) {
+			return chatTranslate(ctx, func(ctx context.Context, msgs []chatMsg) (string, error) {
+				return s.subtr.pc.chat(ctx, c.PCModel, msgs)
+			}, in, prev, lang, notes)
+		}, c.PCModel, nil
+	}
+	return nil, "", errors.New("choose who translates: api, deepl or pc")
+}
+
+// translateSplit: a batch the translator got wrong (lines merged or split) is tried again in
+// halves, down to single lines; errors from the service itself are retried a few times.
+func translateSplit(ctx context.Context, eng translateFunc, in, prev []string, lang, notes string, depth int) ([]string, error) {
+	var res []string
+	var err error
+	for try := 0; try < 4; try++ {
+		res, err = eng(ctx, in, prev, lang, notes)
+		if err == nil && len(res) == len(in) {
+			return res, nil
+		}
+		if err == nil || errors.Is(err, errLineCount) {
+			break
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var hs httpStatusErr
+		if errors.As(err, &hs) && hs.code >= 400 && hs.code < 500 && hs.code != 429 && hs.code != 408 {
+			return nil, err // wrong key, model, address: no use trying again
+		}
+		wait := time.Duration(3<<try) * time.Second
+		if errors.As(err, &hs) && hs.retry > 0 {
+			wait = hs.retry
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	if err != nil && !errors.Is(err, errLineCount) {
+		return nil, err
+	}
+	if len(in) == 1 {
+		if len(res) > 1 {
+			return []string{strings.Join(res, "\n")}, nil
+		}
+		return in, nil // keeps the original words rather than losing the line
+	}
+	h := len(in) / 2
+	a, err := translateSplit(ctx, eng, in[:h], prev, lang, notes, depth+1)
+	if err != nil {
+		return nil, err
+	}
+	b, err := translateSplit(ctx, eng, in[h:], append(append([]string{}, prev...), in[:h]...), lang, notes, depth+1)
+	if err != nil {
+		return nil, err
+	}
+	return append(a, b...), nil
+}
+
+type httpStatusErr struct {
+	code  int
+	msg   string
+	retry time.Duration
+}
+
+func (e httpStatusErr) Error() string { return fmt.Sprintf("HTTP %d: %s", e.code, e.msg) }
+
+type chatMsg struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// chatTranslate: the subtitle lines as a JSON array to an LLM, its answer read back.
+func chatTranslate(ctx context.Context, chat func(context.Context, []chatMsg) (string, error), in, prev []string, lang, notes string) ([]string, error) {
+	sys := "You translate film and TV subtitles into " + langName(lang) + ". The user sends a JSON array of subtitle lines in order. " +
+		"Reply with only a JSON array of strings with exactly the same number of items, each the translation of the item at the same position — " +
+		"never merge, split, drop or reorder items. Write natural, spoken, short subtitle language that fits who is talking; keep names as they are; " +
+		"keep a line break (\\n) inside an item where it is; for an item that is only a sound or music description, translate it briefly in the same brackets."
+	if notes != "" {
+		sys += "\n\nNotes from the admin:\n" + notes
+	}
+	arr, _ := json.Marshal(in)
+	user := ""
+	if len(prev) > 0 {
+		p, _ := json.Marshal(prev)
+		user = "The lines just before, for context only (don't translate them): " + string(p) + "\n\n"
+	}
+	user += fmt.Sprintf("Translate these %d lines:\n%s", len(in), arr)
+	out, err := chat(ctx, []chatMsg{{"system", sys}, {"user", user}})
+	if err != nil {
+		return nil, err
+	}
+	res, err := readJSONLines(out)
+	if err != nil {
+		return nil, err
+	}
+	if len(res) != len(in) {
+		return res, errLineCount
+	}
+	return res, nil
+}
+
+// readJSONLines: the JSON array in an LLM's answer (maybe in ```json fences, or after thinking).
+func readJSONLines(s string) ([]string, error) {
+	if i := strings.LastIndex(s, "</think>"); i >= 0 {
+		s = s[i+8:]
+	}
+	a, b := strings.Index(s, "["), strings.LastIndex(s, "]")
+	if a < 0 || b < a {
+		return nil, fmt.Errorf("%w (no JSON array)", errLineCount)
+	}
+	var raw []any
+	if err := json.Unmarshal([]byte(s[a:b+1]), &raw); err != nil {
+		return nil, fmt.Errorf("%w (%v)", errLineCount, err)
+	}
+	out := make([]string, len(raw))
+	for i, v := range raw {
+		switch x := v.(type) {
+		case string:
+			out[i] = x
+		case nil:
+		default:
+			out[i] = fmt.Sprint(x)
+		}
+	}
+	return out, nil
+}
+
+var llmClient = &http.Client{Timeout: 5 * time.Minute}
+
+func openAIChat(ctx context.Context, base, key, model string, msgs []chatMsg) (string, error) {
+	body, _ := json.Marshal(map[string]any{"model": model, "messages": msgs, "temperature": 0.2, "stream": false})
+	req, err := http.NewRequestWithContext(ctx, "POST", base+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	req.Header.Set("User-Agent", "Delos/"+version)
+	resp, err := llmClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if resp.StatusCode != 200 {
+		return "", statusErr(resp, b)
+	}
+	var r struct {
+		Choices []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(b, &r); err != nil || len(r.Choices) == 0 {
+		return "", fmt.Errorf("unexpected answer: %.200s", b)
+	}
+	return r.Choices[0].Message.Content, nil
+}
+
+func statusErr(resp *http.Response, b []byte) error {
+	msg := strings.TrimSpace(string(b))
+	var e struct {
+		Error any    `json:"error"`
+		Msg   string `json:"message"`
+	}
+	if json.Unmarshal(b, &e) == nil {
+		switch x := e.Error.(type) {
+		case string:
+			msg = x
+		case map[string]any:
+			if m, ok := x["message"].(string); ok {
+				msg = m
+			}
+		}
+		if e.Msg != "" {
+			msg = e.Msg
+		}
+	}
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	he := httpStatusErr{code: resp.StatusCode, msg: msg}
+	if v, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && v > 0 && v < 600 {
+		he.retry = time.Duration(v) * time.Second
+	} else if resp.StatusCode == 429 {
+		he.retry = 20 * time.Second
+	}
+	return he
+}
+
+var deeplBase = "" // tests
+
+func deeplTranslate(ctx context.Context, key string, in, prev []string, lang, notes string) ([]string, error) {
+	base := "https://api.deepl.com"
+	if strings.HasSuffix(key, ":fx") {
+		base = "https://api-free.deepl.com"
+	}
+	if deeplBase != "" {
+		base = deeplBase
+	}
+	target := strings.ToUpper(lang)
+	switch target {
+	case "EN":
+		target = "EN-US"
+	case "PT":
+		target = "PT-BR"
+	case "ZH-TW":
+		target = "ZH-HANT"
+	}
+	o := map[string]any{"text": in, "target_lang": target, "preserve_formatting": true}
+	if ctxText := strings.TrimSpace(strings.Join(prev, "\n") + "\n" + notes); ctxText != "" {
+		o["context"] = ctxText
+	}
+	body, _ := json.Marshal(o)
+	req, err := http.NewRequestWithContext(ctx, "POST", base+"/v2/translate", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "DeepL-Auth-Key "+key)
+	resp, err := llmClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode != 200 {
+		return nil, statusErr(resp, b)
+	}
+	var r struct {
+		Translations []struct {
+			Text string `json:"text"`
+		} `json:"translations"`
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, err
+	}
+	out := make([]string, len(r.Translations))
+	for i, t := range r.Translations {
+		out[i] = t.Text
+	}
+	if len(out) != len(in) {
+		return out, errLineCount
+	}
+	return out, nil
+}
+
+// ---------------------------------------------------------------- the admin's PC (Delos Bridge + Ollama)
+
+type pcTask struct {
+	ID       string    `json:"id"`
+	Model    string    `json:"model"`
+	Messages []chatMsg `json:"messages"`
+	done     chan pcResult
+}
+
+type pcResult struct {
+	content string
+	err     error
+}
+
+// pcWorker: the bridge asks for work (long poll); a translation waits for its answer.
+type pcWorker struct {
+	mu      sync.Mutex
+	seen    time.Time
+	models  []string
+	queue   []*pcTask
+	pending map[string]*pcTask
+	wake    chan struct{}
+}
+
+func (p *pcWorker) state() (bool, []string, int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return time.Since(p.seen) < 75*time.Second, append([]string(nil), p.models...), p.seen.Unix()
+}
+
+func (p *pcWorker) init() {
+	if p.pending == nil {
+		p.pending = map[string]*pcTask{}
+		p.wake = make(chan struct{}, 1)
+	}
+}
+
+func (p *pcWorker) chat(ctx context.Context, model string, msgs []chatMsg) (string, error) {
+	t := &pcTask{ID: fmt.Sprintf("%x", rand.Uint64()), Model: model, Messages: msgs, done: make(chan pcResult, 1)}
+	p.mu.Lock()
+	p.init()
+	p.queue = append(p.queue, t)
+	p.mu.Unlock()
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
+	drop := func() {
+		p.mu.Lock()
+		delete(p.pending, t.ID)
+		for i, x := range p.queue {
+			if x == t {
+				p.queue = append(p.queue[:i], p.queue[i+1:]...)
+				break
+			}
+		}
+		p.mu.Unlock()
+	}
+	tick := time.NewTicker(15 * time.Second)
+	defer tick.Stop()
+	limit := time.After(10 * time.Minute)
+	for {
+		select {
+		case r := <-t.done:
+			return r.content, r.err
+		case <-ctx.Done():
+			drop()
+			return "", ctx.Err()
+		case <-limit:
+			drop()
+			return "", errors.New("your PC took more than 10 minutes over one part — is Ollama running there?")
+		case <-tick.C:
+			if on, _, _ := p.state(); !on {
+				drop()
+				return "", errors.New("your PC went offline (Delos Bridge stopped asking for work)")
+			}
+		}
+	}
+}
+
+// POST /api/subtr/work?wt=<worker token> {result: {id, content, error}, models: [...]} →
+// {task} when there's work (within ~25 s), else {}.
+func (s *Server) handleSubtrWork(w http.ResponseWriter, r *http.Request) {
+	if user, ok := s.workerTokenUser(r.URL.Query().Get("wt")); !ok {
+		httpErr(w, 401, "unauthorized")
+		return
+	} else {
+		r = r.WithContext(context.WithValue(r.Context(), ctxUser, user))
+	}
+	var b struct {
+		Result *struct {
+			ID, Content, Error string
+		}
+		Models []string
+	}
+	if !decodeJSONMax(w, r, &b, 4<<20) {
+		return
+	}
+	p := &s.subtr.pc
+	p.mu.Lock()
+	p.init()
+	p.seen = time.Now()
+	if b.Models != nil {
+		if len(b.Models) > 100 {
+			b.Models = b.Models[:100]
+		}
+		p.models = b.Models
+	}
+	if b.Result != nil {
+		if t := p.pending[b.Result.ID]; t != nil {
+			delete(p.pending, t.ID)
+			var err error
+			if b.Result.Error != "" {
+				err = errors.New("your PC: " + b.Result.Error)
+			}
+			t.done <- pcResult{b.Result.Content, err}
+		}
+	}
+	// the bridge works on one thing at a time and brings its answer with its next ask: work it
+	// was given but didn't answer never reached it (the connection dropped) — it goes out again
+	if len(p.pending) > 0 {
+		var again []*pcTask
+		for _, t := range p.pending {
+			again = append(again, t)
+		}
+		clear(p.pending)
+		p.queue = append(again, p.queue...)
+	}
+	p.mu.Unlock()
+	deadline := time.After(workWait)
+	for {
+		p.mu.Lock()
+		if len(p.queue) > 0 {
+			t := p.queue[0]
+			p.queue = p.queue[1:]
+			p.pending[t.ID] = t
+			p.mu.Unlock()
+			writeJSON(w, 200, map[string]any{"task": t})
+			return
+		}
+		wake := p.wake
+		p.mu.Unlock()
+		select {
+		case <-wake:
+		case <-deadline:
+			writeJSON(w, 200, map[string]any{})
+			return
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+const workerTokenTTL = 365 * 24 * time.Hour
+
+// how long an ask for work waits when there's none
+var workWait = 25 * time.Second
+
+// POST /api/admin/subtr/workertoken → {token}: lets Delos Bridge on this admin's PC take
+// translation work (POST /api/subtr/work), and nothing else.
+func (s *Server) handleWorkerToken(w http.ResponseWriter, r *http.Request) {
+	me := userOf(r)
+	gen, ok := s.users.GenOf(me)
+	if !ok {
+		httpErr(w, 403, "no such user")
+		return
+	}
+	exp := time.Now().Add(workerTokenTTL)
+	payload := base64.RawURLEncoding.EncodeToString([]byte("wt|" + strconv.FormatInt(exp.Unix(), 10) + "|" + strconv.Itoa(gen) + "|" + me))
+	writeJSON(w, 200, map[string]any{"token": payload + "." + s.sign(payload), "exp": exp.Unix()})
+}
+
+// workerTokenUser: the admin a worker token belongs to (still an admin, password unchanged).
+func (s *Server) workerTokenUser(tok string) (string, bool) {
+	payload, sig, found := strings.Cut(tok, ".")
+	if !found || !hmac.Equal([]byte(sig), []byte(s.sign(payload))) {
+		return "", false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		return "", false
+	}
+	parts := strings.SplitN(string(raw), "|", 4)
+	if len(parts) != 4 || parts[0] != "wt" {
+		return "", false
+	}
+	exp, err1 := strconv.ParseInt(parts[1], 10, 64)
+	gen, err2 := strconv.Atoi(parts[2])
+	if err1 != nil || err2 != nil || time.Now().Unix() >= exp {
+		return "", false
+	}
+	admin, valid := s.users.Valid(parts[3], gen)
+	return parts[3], valid && admin
+}

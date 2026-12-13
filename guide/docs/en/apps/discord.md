@@ -37,6 +37,10 @@ If both the desktop app and Delos Bridge run on the same computer, the bridge sh
 
 The same bridge also lets the web app play on the **TVs on this computer's network** — no PC app, no phone: *Play on…* → **📺 set up** → turn on *Find the TVs through Delos Bridge*. The TVs then show up in *Play on…* (and on your other devices' remotes) as **straight from the server, via this browser**; the TV fetches the film from the server itself with a token for that one file, and the page passes pause / seek / volume on while it's open. Sound the TV can't play goes as the server's AC3 stream; a picture it can't play needs a PC at home (the same lists as the apps, set in that dialog). A site can only send a TV its own files.
 
+## Subtitle translation on your PC
+
+An admin can also let the bridge translate subtitles with Ollama on the same computer: see [Subtitle translation → Connect your PC](../admin/subtitles.md#pc). The bridge's page then says *translates its subtitles with Ollama on this computer* under that site.
+
 ## For admins
 
 **⚙ Settings → Discord** in the dashboard sets the **Application ID**, the two **buttons** people see on the profile (*Open this film / song on the web*, *Visit the web app*, *Get Delos*, *Join our Discord* or none), and an optional **Join our Discord** invite link shown to users. **Turn off for everyone** disables the status on this server. See [Settings](../admin/settings.md#discord).

@@ -34,7 +34,7 @@ flowchart TD
     - **ตัวอักษร** (SRT, WebVTT) — ตัวเล่นวาดเอง
     - **ASS / SSA** — วาดพร้อมสไตล์: ฟอนต์ สี เส้นขอบ ป้ายที่วางบนภาพ fade และการหมุน
     - **PGS** (Blu-ray) และ **VobSub** (DVD) ซึ่งเป็น subtitle แบบรูปภาพ — ตัวเล่นวาดเองได้ทุกโหมด ไม่ต้องเข้ารหัสใหม่
-    - **DVB** (จากการอัดทีวี) — server ฝังลงในภาพ (บังคับใช้ *transcode*)
+    - **ไฟล์ .srt** ข้างวิดีโอ (*· .srt file*) และ**ผลแปล**ที่ admin สั่งไว้ (*THA · Translated*) — ต่อจาก track ในไฟล์ ดู[แปล subtitle](../admin/subtitles.md)
 - **Sub delay** — **−** / **+** ทีละ 0.1 วินาที (คีย์ ++z++ / ++x++)
 - **Sub size** — **−** / **+** (คีย์ ++bracket-left++ / ++bracket-right++) ดับเบิลคลิกที่ตัวเลขเพื่อรีเซ็ต
 - **Sub position** — **↓** / **↑** เลื่อน subtitle ขึ้นได้ถึง 60% ของความสูงภาพ (คีย์ ++shift+bracket-left++ / ++shift+bracket-right++) ดับเบิลคลิกเพื่อรีเซ็ต

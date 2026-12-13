@@ -85,6 +85,7 @@ type Server struct {
 	taglines    taglineCache // splash.go
 	looks       *PlayerLooks // playerlook.go
 	fileJob     fileJobs     // filemgr.go
+	subtr       *subTr       // subtr.go
 	seeds       *SeedBook
 	discord     *Discord
 	requests    *Requests
@@ -236,6 +237,7 @@ func main() {
 	s.clients = NewClients(cfg.DataDir)
 	s.avatars = NewAvatars(cfg.DataDir)
 	s.looks = NewPlayerLooks(cfg.DataDir)
+	s.subtr = &subTr{store: openTrStore(cfg.DataDir)}
 	s.ann = NewAnnouncements(s)
 	s.crashes = NewCrashes(cfg.DataDir)
 	s.guestLive = NewGuestLive()
@@ -265,6 +267,7 @@ func main() {
 	mux.HandleFunc("GET /api/admin/splash/search", s.adminOnly(s.handleSplashSearch))
 	s.playerLookRoutes(mux)
 	s.fileRoutes(mux)
+	s.subtrRoutes(mux)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/me", s.auth(s.handleMe))
 	mux.HandleFunc("POST /api/me/password", s.auth(s.handleOwnPassword))

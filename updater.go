@@ -313,6 +313,8 @@ type ServerSettings struct {
 	SplashEvery   string   `json:"splashEvery,omitempty"`   // open / session / day
 	SplashNoFilms bool     `json:"splashNoFilms,omitempty"` // only the intros
 	SplashIntros  []string `json:"splashIntros,omitempty"`  // splashIntroIDs that are on
+	// Subtitle translation and .srt files next to videos (subtr.go, subfiles.go).
+	SubTr SubTrSettings `json:"subtr"`
 	// Seasonal decorations on the web app (decor.go).
 	DecorOn     bool         `json:"decorOn,omitempty"`
 	Decor       []Decoration `json:"decor,omitempty"`

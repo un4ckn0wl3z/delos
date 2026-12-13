@@ -25,7 +25,7 @@ GET  /api/lib/{id}          → {library, items[] (+pos/watched), movies{}, show
 GET  /api/cover/{key}       → image
 GET  /api/img/{size}/{file}  → a TMDB picture from the server's copy (fetched and kept the first time); clients swap https://image.tmdb.org/t/p/ for it. size "ext": a picture from an edit (library data says "api/img/ext/<file>")
 GET  /api/admin/tmdb-images  → {files,bytes,missing,failed,running,progress,lastRun} · POST /api/admin/tmdb-images/fetch: copy the missing ones now
-GET  /api/probe     ?path=  → {duration, start, video, audio[], subs[]}
+GET  /api/probe     ?path=  → {duration, start, video, audio[], subs[]}   (subs after the file's own: extra "file" = a .srt beside it, "translated", with ref)
 GET  /api/raw       ?path=  → the original file (HTTP Range)
 GET  /api/stream    ?path=&audio=N&start=S&v=copy|transcode&burn=N&maxh=1080  → fragmented MP4
 GET  /api/keyframe  ?path=&t=          → {"t": keyframe time ≤ t}
@@ -57,6 +57,10 @@ POST /api/admin/data/stage {"path","content"|"delete":true|"unstage":true} · PO
 POST /api/admin/intro/detect {"lib","show","redoManual"[,"path"]}   find a series' intros & credits (one job at a time; 409 while one runs); with "path": that episode only, compared with up to 4 around it
 GET  /api/admin/intro/status   {"job": {lib,show,title,total,done,phase,current,found,credits,kept,log,started,finished}|null} · POST /api/admin/intro/cancel
 POST /api/admin/intro {"path","introStart","introEnd","creditsStart"}   set one episode by hand (all 0: clear). Items in /api/lib carry introStart/introEnd/creditsStart/introSource
+GET  /api/admin/subtr   settings (keys as apiKeySet / deeplKeySet), engines {api,deepl,pc}, pc {online,models,seen}, job, kept · POST /api/admin/subtr/settings
+POST /api/admin/subtr/start {"paths":[files/folders] | "lib","show", "title","lang","engine":"api|deepl|pc","redo"}   translate subtitles (one job at a time; 409 while one runs) · POST /api/admin/subtr/cancel
+POST /api/admin/subtr/test {"engine"} → {text} · GET /api/admin/subtr/tracks?path= → {translated[], subs[]} · POST /api/admin/subtr/remove {"path","id"}
+POST /api/admin/subtr/workertoken → {token}   for Delos Bridge: POST /api/subtr/work?wt=<token> {result?:{id,content,error}, models[]} → {task?:{id,model,messages}} (long poll)
 GET  /api/admin/crashes  · GET/DELETE /api/admin/crashes/{id} (?download=1: the text) · DELETE /api/admin/crashes   admin; each group has "who": [{user,device,os,version,count,last}]
 # GET /api/lib/{id} items carry "done": when they were marked ✓ (unix time)
 ```
