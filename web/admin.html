@@ -491,6 +491,7 @@
       <div class="add st-row" style="border-top:none;flex-wrap:wrap;gap:8px 12px;align-items:center">
         <input name="pcModel" list="st-models" placeholder="Ollama model (e.g. gemma4:26b)" style="width:200px"><datalist id="st-models"></datalist>
         <input name="pcVisionModel" list="st-models" placeholder="Vision model for picture subs" title="An Ollama model that reads images, for PGS / VobSub picture subtitles (e.g. gemma4:26b, qwen2.5vl:7b)" style="width:200px">
+        <input name="pcCtx" type="number" min="2048" max="262144" step="1024" placeholder="Context length" title="How much text the model takes in at once (tokens), sent with every request (Ollama's num_ctx). Empty: Ollama's own setting on the PC. The whole script goes in once for the characters sheet — 16384 fits most episodes; bigger needs more of the graphics card's memory." style="width:140px">
         <span id="st-pc" class="dim"></span><span class="sp" style="flex:1"></span>
         <button type="button" id="st-connect">Connect this PC</button>
         <button type="button" data-test="pc">Test</button>
@@ -3208,7 +3209,7 @@
     let d; try { d = await api('admin/subtr'); } catch { return; }
     const f = $('#st-form');
     f.on.checked = d.on; f.side.checked = !d.noSidecars; f.srt.checked = d.writeSrt;
-    f.lang.value = d.lang; f.batch.value = d.batch; f.context.value = d.context; f.about.checked = d.about; f.apiUrl.value = d.apiUrl || ''; f.apiModel.value = d.apiModel || ''; f.pcModel.value = d.pcModel || ''; f.notes.value = d.notes || '';
+    f.lang.value = d.lang; f.batch.value = d.batch; f.context.value = d.context; f.about.checked = d.about; f.apiUrl.value = d.apiUrl || ''; f.apiModel.value = d.apiModel || ''; f.pcModel.value = d.pcModel || ''; f.pcCtx.value = d.pcCtx || ''; f.notes.value = d.notes || '';
     f.apiVisionModel.value = d.apiVisionModel || ''; f.pcVisionModel.value = d.pcVisionModel || '';
     f.apiKey.value = ''; f.deeplKey.value = '';
     f.apiKey.placeholder = d.apiKeySet ? 'API key — saved (type to change)' : 'API key';
@@ -3222,7 +3223,7 @@
     e.preventDefault();
     const f = e.target, body = { on: f.on.checked, noSidecars: !f.side.checked, writeSrt: f.srt.checked, lang: f.lang.value, batch: +f.batch.value || 40,
       context: +f.context.value || 0, about: f.about.checked,
-      apiUrl: f.apiUrl.value, apiModel: f.apiModel.value, pcModel: f.pcModel.value, notes: f.notes.value, apiVisionModel: f.apiVisionModel.value, pcVisionModel: f.pcVisionModel.value };
+      apiUrl: f.apiUrl.value, apiModel: f.apiModel.value, pcModel: f.pcModel.value, pcCtx: +f.pcCtx.value || 0, notes: f.notes.value, apiVisionModel: f.apiVisionModel.value, pcVisionModel: f.pcVisionModel.value };
     if (f.apiKey.value) body.apiKey = f.apiKey.value === '-' ? '' : f.apiKey.value;
     if (f.deeplKey.value) body.deeplKey = f.deeplKey.value === '-' ? '' : f.deeplKey.value;
     try { await api('admin/subtr/settings', { method: 'POST', body }); toast('Saved'); stLoad(); } catch (x) { toast(x.message); }

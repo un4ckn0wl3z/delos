@@ -97,12 +97,17 @@ type workTask struct {
 	Model    string            `json:"model"`
 	Messages []json.RawMessage `json:"messages"`
 	Audio    string            `json:"audio"` // voices: the sound's id on the server
+	Ctx      int               `json:"ctx"`   // chat: the context length Delos asks for (num_ctx); 0 = Ollama's own
 }
 
 // ollamaChat runs one task: Ollama's own chat API, thinking off (subtitles don't need it).
 func ollamaChat(ctx context.Context, t workTask) (string, error) {
 	try := func(think bool) (string, int, error) {
-		o := map[string]any{"model": t.Model, "messages": t.Messages, "stream": false, "options": map[string]any{"temperature": 0.2}}
+		opt := map[string]any{"temperature": 0.2}
+		if t.Ctx > 0 {
+			opt["num_ctx"] = t.Ctx
+		}
+		o := map[string]any{"model": t.Model, "messages": t.Messages, "stream": false, "options": opt}
 		if !think {
 			o["think"] = false
 		}

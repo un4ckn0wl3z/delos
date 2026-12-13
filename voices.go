@@ -420,13 +420,23 @@ func (s *Server) characters(ctx context.Context, key string, lines []string, run
 		return "", nil
 	}
 	about := s.index.aboutFile(key)
+	// the whole script, cut to fit what the model can take: 60 000 characters, or — on the PC with
+	// a context length set — what fits in it besides the instructions, the details and the answer
+	limit, cut := 60000, 0
+	if run.engine == "pc" && run.c.PCCtx > 0 {
+		limit = min(limit, max(3000, (run.c.PCCtx-1500)*3-len(about))) // ~3 characters a token
+	}
 	var script strings.Builder
-	for _, l := range lines {
-		if script.Len() > 60000 {
+	for i, l := range lines {
+		if script.Len() > limit {
 			script.WriteString("…\n")
+			cut = len(lines) - i
 			break
 		}
 		script.WriteString(strings.ReplaceAll(l, "\n", " / ") + "\n")
+	}
+	if cut > 0 {
+		s.subtr.logf("  characters: from the first %d of %d lines (the rest doesn't fit the context length)", len(lines)-cut, len(lines))
 	}
 	sys := "You help translate a film or TV episode into " + langName(run.lang) + ". From its details and its script, write a short sheet of the characters who speak, one line each: " +
 		"name — man or woman — age and role — who they are to the others (senior / junior, family, friends, boss…) — how they speak and are spoken to in " + langName(run.lang) +
@@ -446,6 +456,9 @@ func (s *Server) characters(ctx context.Context, key string, lines []string, run
 	s.subtr.logf("  characters: working out who's who…")
 	out, err := run.chat(ctx, []chatMsg{{Role: "system", Content: sys}, {Role: "user", Content: user}})
 	if err != nil {
+		if run.engine == "pc" && strings.Contains(strings.ToLower(err.Error()), "context length") {
+			err = fmt.Errorf("%w — the script is too long for the model as set up: set a bigger context length in Ollama on your PC, or under Settings → Subtitle translation", err)
+		}
 		return "", err
 	}
 	if i := strings.LastIndex(out, "</think>"); i >= 0 {

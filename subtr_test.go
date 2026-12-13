@@ -208,7 +208,7 @@ func TestPCWorker(t *testing.T) {
 	}
 	done := make(chan string)
 	go func() {
-		out, err := s.subtr.pc.chat(context.Background(), "qwen3:8b", []chatMsg{{Role: "user", Content: "hi"}})
+		out, err := s.subtr.pc.chat(context.Background(), "qwen3:8b", 16384, []chatMsg{{Role: "user", Content: "hi"}})
 		if err != nil {
 			out = "ERR " + err.Error()
 		}
@@ -219,7 +219,7 @@ func TestPCWorker(t *testing.T) {
 		m := work(`{}`)
 		json.Unmarshal(m["task"], &task)
 	}
-	if task.Model != "qwen3:8b" || task.Messages[0].Content != "hi" {
+	if task.Model != "qwen3:8b" || task.Messages[0].Content != "hi" || task.Ctx != 16384 {
 		t.Fatalf("%+v", task)
 	}
 	go work(`{"result":{"id":"` + task.ID + `","content":"[\"สวัสดี\"]"}}`)

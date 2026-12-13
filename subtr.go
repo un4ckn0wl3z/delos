@@ -48,6 +48,7 @@ type SubTrSettings struct {
 	APIModel   string `json:"apiModel,omitempty"`
 	DeepLKey   string `json:"deeplKey,omitempty"`
 	PCModel    string `json:"pcModel,omitempty"` // Ollama model on the admin's PC
+	PCCtx      int    `json:"pcCtx,omitempty"`   // Ollama's context length (num_ctx) sent with each request; 0 = Ollama's own setting
 	Batch      int    `json:"batch,omitempty"`   // lines per request, 0 = 40
 	Context    int    `json:"context,omitempty"` // earlier lines sent along, 0 = 15, -1 = none
 	NoAbout    bool   `json:"noAbout,omitempty"` // don't send the film's / series' TMDB info
@@ -365,7 +366,7 @@ func (s *Server) subtrAdmin() map[string]any {
 	files, tracks := s.subtr.store.count()
 	return map[string]any{
 		"on": !c.Off, "noSidecars": c.NoSidecars, "lang": c.lang(), "langs": langNames, "apiUrl": c.APIURL, "apiKeySet": c.APIKey != "", "apiModel": c.APIModel,
-		"deeplKeySet": c.DeepLKey != "", "pcModel": c.PCModel, "batch": c.batch(), "context": c.context(), "about": !c.NoAbout, "notes": c.Notes, "writeSrt": c.WriteSrt,
+		"deeplKeySet": c.DeepLKey != "", "pcModel": c.PCModel, "pcCtx": c.PCCtx, "batch": c.batch(), "context": c.context(), "about": !c.NoAbout, "notes": c.Notes, "writeSrt": c.WriteSrt,
 		"engines":        map[string]bool{"api": c.APIURL != "" && c.APIModel != "", "deepl": c.DeepLKey != "", "pc": pcOn && c.PCModel != ""},
 		"ocr":            map[string]bool{"api": c.APIURL != "" && cmpOr(c.APIVisionModel, c.APIModel) != "", "pc": pcOn && c.PCVisionModel != "", "browser": true},
 		"apiVisionModel": c.APIVisionModel, "pcVisionModel": c.PCVisionModel,
@@ -379,7 +380,7 @@ func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 		On, NoSidecars, WriteSrt, About                          *bool
 		Lang, APIURL, APIKey, APIModel, DeepLKey, PCModel, Notes *string
 		APIVisionModel, PCVisionModel                            *string
-		Batch, Context                                           *int
+		Batch, Context, PCCtx                                    *int
 	}
 	if !decodeJSON(w, r, &b) {
 		return
@@ -442,6 +443,14 @@ func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.About != nil {
 		c.NoAbout = !*b.About
+	}
+	if b.PCCtx != nil {
+		v := *b.PCCtx
+		if v != 0 && (v < 2048 || v > 262144) {
+			httpErr(w, 400, "context length: empty (Ollama's own), or 2048 to 262144 tokens")
+			return
+		}
+		c.PCCtx = v
 	}
 	if b.APIVisionModel != nil {
 		c.APIVisionModel = strings.TrimSpace(*b.APIVisionModel)
@@ -518,7 +527,9 @@ func (s *Server) subtrPrepare(b subtrReq, preview bool) (*trRun, []string, int, 
 			return openAIChat(ctx, c.APIURL, c.APIKey, c.APIModel, m)
 		}
 	case "pc":
-		run.chat = func(ctx context.Context, m []chatMsg) (string, error) { return s.subtr.pc.chat(ctx, c.PCModel, m) }
+		run.chat = func(ctx context.Context, m []chatMsg) (string, error) {
+			return s.subtr.pc.chat(ctx, c.PCModel, c.PCCtx, m)
+		}
 	}
 	if b.OCR != "" {
 		if run.rd, err = s.picReader(b.OCR, c, !preview); err != nil {
@@ -1013,7 +1024,7 @@ func (s *Server) translator(engine string, c SubTrSettings, online bool) (transl
 		}
 		return func(ctx context.Context, in, prev []string, lang, notes string) ([]string, error) {
 			return chatTranslate(ctx, func(ctx context.Context, msgs []chatMsg) (string, error) {
-				return s.subtr.pc.chat(ctx, c.PCModel, msgs)
+				return s.subtr.pc.chat(ctx, c.PCModel, c.PCCtx, msgs)
 			}, in, prev, lang, notes)
 		}, c.PCModel, nil
 	}
@@ -1290,6 +1301,7 @@ type pcTask struct {
 	Lang     string    `json:"lang,omitempty"`   // ocr: Tesseract's language
 	Images   []string  `json:"images,omitempty"` // ocr: PNG, base64
 	Audio    string    `json:"audio,omitempty"`  // voices: the sound to fetch (GET /api/subtr/audio?id=)
+	Ctx      int       `json:"ctx,omitempty"`    // chat: Ollama's context length (num_ctx); 0 = its own
 	done     chan pcResult
 	timeout  time.Duration // 0 = 10 minutes
 }
@@ -1330,8 +1342,8 @@ func (p *pcWorker) init() {
 	}
 }
 
-func (p *pcWorker) chat(ctx context.Context, model string, msgs []chatMsg) (string, error) {
-	return p.do(ctx, &pcTask{Model: model, Messages: msgs})
+func (p *pcWorker) chat(ctx context.Context, model string, numCtx int, msgs []chatMsg) (string, error) {
+	return p.do(ctx, &pcTask{Model: model, Messages: msgs, Ctx: numCtx})
 }
 
 // do hands t to the worker and waits for its answer.
@@ -1639,7 +1651,7 @@ func (s *Server) picReader(route string, c SubTrSettings, online bool) (*picRead
 			return nil, errors.New("your PC isn't connected: Delos Bridge has to be running there")
 		}
 		return &picReader{route: route, model: c.PCVisionModel, batch: 6, read: func(ctx context.Context, imgs [][]byte, lang string) ([]string, error) {
-			out, err := s.subtr.pc.chat(ctx, c.PCVisionModel, []chatMsg{{Role: "user", Content: ocrPrompt(len(imgs), lang), Images: b64(imgs)}})
+			out, err := s.subtr.pc.chat(ctx, c.PCVisionModel, c.PCCtx, []chatMsg{{Role: "user", Content: ocrPrompt(len(imgs), lang), Images: b64(imgs)}})
 			if err != nil {
 				return nil, err
 			}

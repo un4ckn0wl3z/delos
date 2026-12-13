@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,13 +27,14 @@ func TestWorker(t *testing.T) {
 				Model    string
 				Think    *bool
 				Messages []struct{ Content string }
+				Options  map[string]any
 			}
 			json.NewDecoder(r.Body).Decode(&b)
 			if b.Think == nil || *b.Think {
 				w.WriteHeader(400)
 				return
 			}
-			w.Write([]byte(`{"message":{"content":"[\"` + b.Model + ` ` + b.Messages[0].Content + `\"]"}}`))
+			w.Write([]byte(`{"message":{"content":"[\"` + b.Model + ` ` + b.Messages[0].Content + fmt.Sprintf(" ctx=%v", b.Options["num_ctx"]) + `\"]"}}`))
 		}
 	}))
 	defer ollama.Close()
@@ -53,7 +55,7 @@ func TestWorker(t *testing.T) {
 		got = append(got, string(b))
 		if !gave {
 			gave = true
-			w.Write([]byte(`{"task":{"id":"t1","model":"qwen3:8b","messages":[{"role":"user","content":"hi"}]}}`))
+			w.Write([]byte(`{"task":{"id":"t1","model":"qwen3:8b","messages":[{"role":"user","content":"hi"}],"ctx":16384}}`))
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -74,7 +76,7 @@ func TestWorker(t *testing.T) {
 		}
 		mu.Unlock()
 		if n > 1 {
-			if !strings.Contains(last, `"id":"t1"`) || !strings.Contains(last, `qwen3:8b hi`) || !strings.Contains(got[0], `"models":["qwen3:8b"]`) {
+			if !strings.Contains(last, `"id":"t1"`) || !strings.Contains(last, `qwen3:8b hi ctx=16384`) || !strings.Contains(got[0], `"models":["qwen3:8b"]`) {
 				t.Fatal(got)
 			}
 			break
