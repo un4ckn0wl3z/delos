@@ -276,3 +276,39 @@ func TestSrcChoice(t *testing.T) {
 		t.Fatal("none")
 	}
 }
+
+// Translations into one language: one set per translator + model, ★ main kept on remake.
+func TestTrStoreSets(t *testing.T) {
+	st := openTrStore(t.TempDir())
+	k := "main/Film.mkv"
+	put := func(id, engine, model string, at int64) {
+		if _, err := st.put(k, trTrack{ID: id, Lang: "th", Engine: engine, Model: model, At: at}, []byte("WEBVTT\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("a", "pc", "gemma4:26b", 1)
+	put("b", "deepl", "", 2)
+	put("o", "api", "", 3)
+	st.put(k, trTrack{ID: "r", Lang: "th", Kind: "ocr", At: 4}, []byte("WEBVTT\n"))
+	if n := len(st.list(k)); n != 4 {
+		t.Fatal(n)
+	}
+	if m := mainOf(st.list(k), "th"); st.list(k)[m].ID != "o" {
+		t.Fatal("newest should be main", m)
+	}
+	if !st.setMain(k, "a") || st.setMain(k, "r") {
+		t.Fatal("setMain")
+	}
+	put("a2", "pc", "gemma4:26b", 5) // the same translator again: replaces a, keeps its ★
+	v := st.list(k)
+	if len(v) != 4 || v[mainOf(v, "th")].ID != "a2" {
+		t.Fatalf("%+v", v)
+	}
+	put("q", "pc", "qwen3:8b", 6) // another model on the PC: kept beside
+	if v = st.list(k); len(v) != 5 || v[mainOf(v, "th")].ID != "a2" {
+		t.Fatalf("%+v", v)
+	}
+	if (trTrack{Engine: "deepl"}).translator() != "DeepL" {
+		t.Fatal("name")
+	}
+}

@@ -156,16 +156,35 @@ func (s *Server) extraSubs(key, abs string) []extraSub {
 				Forced: strings.Contains(low, "forced")}, file: f})
 		}
 	}
+	// a language's main translation first (players pick the first one in a language they want),
+	// the others after it in the order they were made
+	main := map[int]bool{}
 	for _, t := range tracks {
+		if t.Kind == "" {
+			main[mainOf(tracks, t.Lang)] = true
+		}
+	}
+	order := make([]trTrack, 0, len(tracks))
+	for i, t := range tracks {
+		if main[i] {
+			order = append(order, t)
+		}
+	}
+	for i, t := range tracks {
+		if !main[i] {
+			order = append(order, t)
+		}
+	}
+	for _, t := range order {
 		if t.Kind == "lyrics" {
 			continue
 		}
-		kind, title := "translated", "Translated"
+		kind, title := "translated", "Translated · "+t.translator()
 		if t.Kind == "ocr" {
 			kind, title = "ocr", "Read from pictures"
-		}
-		if t.Model != "" {
-			title += " · " + t.Model
+			if t.Model != "" {
+				title += " · " + t.Model
+			}
 		}
 		out = append(out, extraSub{SubInfo: SubInfo{Codec: "webvtt", Language: iso3(t.Lang), Title: title,
 			Text: true, Extra: kind, Ref: t.ID}, vtt: s.subtr.store.file(t.ID)})

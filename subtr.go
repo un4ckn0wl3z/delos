@@ -99,6 +99,49 @@ type trTrack struct {
 	Srt    string `json:"srt,omitempty"`  // the .srt written next to the video (its name)
 	Kind   string `json:"kind,omitempty"` // "" = a translation, "ocr" = picture subtitles read as text, "lyrics" = a song's
 	Mode   string `json:"mode,omitempty"` // lyrics: how the song shows by default (orig | both | tr)
+	Main   bool   `json:"main,omitempty"` // the language's ★ main translation, picked by an admin (none picked: the newest)
+}
+
+// sameSet: a translation made again by the same translator and model replaces the old one; another
+// translator's (or model's) is kept beside it. Read pictures and song lyrics: one a language.
+func (t trTrack) sameSet(o trTrack) bool {
+	if t.Lang != o.Lang || t.Kind != o.Kind {
+		return false
+	}
+	return t.Kind != "" || (t.Engine == o.Engine && t.Model == o.Model)
+}
+
+// translator: who made it, as people see it ("DeepL", "gemma4:26b").
+func (t trTrack) translator() string {
+	if t.Model != "" {
+		return t.Model
+	}
+	switch t.Engine {
+	case "deepl":
+		return "DeepL"
+	case "pc":
+		return "your PC"
+	case "api":
+		return "LLM API"
+	}
+	return t.Engine
+}
+
+// mainOf: the main translation into lang among tracks — the ★ one, else the newest; -1 for none.
+func mainOf(tracks []trTrack, lang string) int {
+	best := -1
+	for i, t := range tracks {
+		if t.Kind != "" || t.Lang != lang {
+			continue
+		}
+		if t.Main {
+			return i
+		}
+		if best < 0 || t.At > tracks[best].At {
+			best = i
+		}
+	}
+	return best
 }
 
 type trStore struct {
@@ -140,7 +183,7 @@ func (st *trStore) list(key string) []trTrack {
 	return append([]trTrack(nil), st.m[key]...)
 }
 
-// put keeps a translation (one per language: a new one replaces the old).
+// put keeps a translation: it replaces the one in its set (sameSet), and keeps that one's ★.
 func (st *trStore) put(key string, t trTrack, vtt []byte) (old *trTrack, err error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -150,9 +193,10 @@ func (st *trStore) put(key string, t trTrack, vtt []byte) (old *trTrack, err err
 	}
 	list := st.m[key][:0:0]
 	for _, x := range st.m[key] {
-		if x.Lang == t.Lang && x.Kind == t.Kind {
+		if x.sameSet(t) {
 			x := x
 			old = &x
+			t.Main = x.Main
 			os.Remove(st.fileOf(x))
 			continue
 		}
@@ -161,6 +205,41 @@ func (st *trStore) put(key string, t trTrack, vtt []byte) (old *trTrack, err err
 	st.m[key] = append(list, t)
 	st.saveLocked()
 	return old, nil
+}
+
+// setMain makes id the ★ main translation of its language; false when there's no such one.
+func (st *trStore) setMain(key, id string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	v := st.m[key]
+	at := -1
+	for i, t := range v {
+		if t.ID == id && t.Kind == "" {
+			at = i
+		}
+	}
+	if at < 0 {
+		return false
+	}
+	for i := range v {
+		if v[i].Kind == "" && v[i].Lang == v[at].Lang {
+			v[i].Main = i == at
+		}
+	}
+	st.saveLocked()
+	return true
+}
+
+// setSrt notes the .srt written next to the video for a track ("" none).
+func (st *trStore) setSrt(key, id, name string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for i, t := range st.m[key] {
+		if t.ID == id && t.Srt != name {
+			st.m[key][i].Srt = name
+			st.saveLocked()
+		}
+	}
 }
 
 func (st *trStore) remove(key, id string) *trTrack {
@@ -342,6 +421,7 @@ func (s *Server) subtrRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/lyrics/mode", s.adminOnly(s.handleLyricsMode))
 	mux.HandleFunc("GET /api/admin/subtr/tracks", s.adminOnly(s.handleSubtrTracks))
 	mux.HandleFunc("POST /api/admin/subtr/remove", s.adminOnly(s.handleSubtrRemove))
+	mux.HandleFunc("POST /api/admin/subtr/main", s.adminOnly(s.handleSubtrMain))
 	mux.HandleFunc("POST /api/admin/subtr/workertoken", s.adminOnly(s.handleWorkerToken))
 	mux.HandleFunc("POST /api/subtr/work", s.handleSubtrWork)  // Delos Bridge, with its worker token
 	mux.HandleFunc("GET /api/subtr/audio", s.handleSubtrAudio) // … and the sound for its voices program
@@ -701,10 +781,17 @@ func (s *Server) translateFile(ctx context.Context, key string, run *trRun) (str
 	// already in that language (the file's own track, a file next to it, or done before):
 	// skipped, unless asked to translate anyway
 	if !redo {
+		mine := s.subtr.store.list(key)
 		for _, t := range info.Subs {
 			if t.Language == want || strings.EqualFold(t.Language, lang) {
 				if t.Extra == "translated" {
-					return "already translated", nil
+					// another translator's (or model's) is kept beside this one: not a reason to skip
+					for _, m := range mine {
+						if m.ID == t.Ref && m.Engine == engine && m.Model == model {
+							return "already translated by " + m.translator(), nil
+						}
+					}
+					continue
 				}
 				return "already has " + langName(lang) + " subtitles (tick “translate anyway”)", nil
 			}
@@ -857,17 +944,54 @@ func (s *Server) translateFile(ctx context.Context, key string, run *trRun) (str
 		}
 	}
 	t := trTrack{ID: fmt.Sprintf("%x%04x", time.Now().UnixNano(), rand.IntN(0x10000)), Lang: lang, From: label, Engine: engine, Model: model, Lines: len(done), At: time.Now().Unix()}
-	if c.WriteSrt {
-		t.Srt = writeSrtNext(abs, lang, writeSRT(done), s.subtr.store.list(key))
-	}
 	old, err := s.subtr.store.put(key, t, writeVTT(done))
 	if err != nil {
 		return "", err
 	}
-	if old != nil && old.Srt != "" && old.Srt != t.Srt {
+	if old != nil && old.Srt != "" {
 		os.Remove(filepath.Join(filepath.Dir(abs), old.Srt))
 	}
+	s.syncSrt(key, abs, lang, c.WriteSrt)
 	return "", nil
+}
+
+// syncSrt: the .srt next to the video is the language's main translation — written for it (when
+// that's on, or one was written before), and taken away from the others.
+func (s *Server) syncSrt(key, abs, lang string, write bool) {
+	tracks := s.subtr.store.list(key)
+	m := mainOf(tracks, lang)
+	var keep string
+	for i, t := range tracks {
+		if t.Kind != "" || t.Lang != lang || t.Srt == "" {
+			continue
+		}
+		write = true
+		if i == m {
+			keep = t.Srt
+			continue
+		}
+		os.Remove(filepath.Join(filepath.Dir(abs), t.Srt))
+		s.subtr.store.setSrt(key, t.ID, "")
+	}
+	if m < 0 || !write {
+		return
+	}
+	b, err := os.ReadFile(s.subtr.store.file(tracks[m].ID))
+	if err != nil {
+		return
+	}
+	cues := parseSubs(string(b))
+	if len(cues) == 0 {
+		return
+	}
+	others := append([]trTrack(nil), tracks...)
+	others[m].Srt = keep // its own name may be written over
+	if name := writeSrtNext(abs, lang, writeSRT(cues), others); name != "" && name != keep {
+		if keep != "" {
+			os.Remove(filepath.Join(filepath.Dir(abs), keep))
+		}
+		s.subtr.store.setSrt(key, tracks[m].ID, name)
+	}
 }
 
 // pickSource: the track to translate from — text, not forced, not already the target; English
@@ -961,9 +1085,35 @@ func (s *Server) handleSubtrRemove(w http.ResponseWriter, r *http.Request) {
 	if gone.Srt != "" {
 		if _, abs, _, err := s.libDir(key); err == nil {
 			os.Remove(filepath.Join(filepath.Dir(abs), gone.Srt))
+			if gone.Kind == "" {
+				s.syncSrt(key, abs, gone.Lang, true) // the language's next main one gets it
+			}
 		}
 	}
 	log.Printf("subtitles: %s removed the %s translation of %s", userOf(r), gone.Lang, key)
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// POST /api/admin/subtr/main {path, id}: the ★ main translation of its language — first in the
+// players, and the one in the .srt next to the video
+func (s *Server) handleSubtrMain(w http.ResponseWriter, r *http.Request) {
+	var b struct{ Path, ID string }
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	key := strings.Trim(b.Path, "/")
+	if !s.subtr.store.setMain(key, b.ID) {
+		httpErr(w, 404, "no such translation")
+		return
+	}
+	for _, t := range s.subtr.store.list(key) {
+		if t.ID == b.ID {
+			if _, abs, _, err := s.libDir(key); err == nil {
+				s.syncSrt(key, abs, t.Lang, s.settings.Get().SubTr.WriteSrt)
+			}
+			log.Printf("subtitles: %s made %s's translation the main %s one of %s", userOf(r), t.translator(), t.Lang, key)
+		}
+	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 

@@ -42,7 +42,13 @@ Choose **who translates** (a translator that isn't set up, or a PC that isn't co
 
 **Translate from** — *The best one* picks, for each video, its best **text** subtitles — the file's own or a `.srt` beside it — **English first**, a plain one before *SDH* / hearing-impaired, never *forced*; picture subtitles only when there's nothing else. Or pick a track yourself: for one film the list is its tracks; for a series it's the tracks of its first episodes, and each episode uses its own track like the one picked (same language, title and kind — *in 3 of the first 4* says some episodes don't have it; those are skipped). A picture track that was read before starts from the words read.
 
-It skips a video that already has subtitles in that language — its own, a `.srt` beside it, or translated before. Tick **translate anyway, even if it has them already** to translate it all the same (a translation made before is replaced).
+It skips a video that already has subtitles in that language — its own, or a `.srt` beside it — or that the same translator and model translated before. Tick **translate anyway, even if it has them already** to translate it all the same.
+
+### Several translations into one language {#several}
+
+Each translator and model keeps its own: translate with your PC's `gemma4:26b`, then with DeepL, and the video has both — **Translated · gemma4:26b** and **Translated · DeepL** in the players' 💬 menu. Translating again with the same translator and model replaces only that one.
+
+The **★ main** one is first in the players (it's the one picked for someone who wants that language) and is the `.srt` next to the video. Until you pick, the newest is the main one. To pick, click **☆** next to it: in the box of a film, in a series' **Episodes** list, or in **📁 Files**. Saving a video for offline keeps all of them.
 
 ## Who is talking {#who-is-talking}
 
@@ -102,7 +108,7 @@ The whole song goes in one request, with its title, artist, album, year and genr
 
 ## Remove one {#remove}
 
-In **📁 Files**, tick one video and click **🌐 Subtitles…**: its translations and the words read from its pictures are listed with **✕ remove**.
+In **📁 Files**, tick one video and click **🌐 Subtitles…**: its translations and the words read from its pictures are listed with **✕ remove** (a film's own translate box lists them too). Removing the main one makes the next newest the main one.
 
 Moving or renaming a video in **📁 Files** keeps its translations; deleting it removes them.
 

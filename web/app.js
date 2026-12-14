@@ -1454,6 +1454,7 @@
             <span style="flex:1"></span><button class="smkv-btn2" id="sd-prev" title="See what would be sent to the translator for the first ${music ? 'song' : 'file'} — nothing is sent"${first ? '' : ' disabled'}>👁 Preview</button><button class="smkv-btn2" id="sd-stop" hidden>Cancel</button><button class="smkv-primary" id="sd-go"${first ? '' : ' disabled'}>Translate</button></div>
           <div id="sd-pv"></div>
 
+          <div id="sd-made"></div>
           <div id="sd-st" style="margin-top:12px"></div>
           ${o.eps && o.eps.length ? `<details id="sd-eps" style="margin-top:12px"><summary style="cursor:pointer"><b>Episodes</b> <span class="smkv-dim2">— translate one at a time, with the options above</span></summary><div id="sd-epsbox"></div></details>` : ''}`;
         if (first) body.querySelector(`input[value=${first}]`).checked = true;
@@ -1490,6 +1491,28 @@
         // the tracks to translate from (one film: its own; a series: those of its first episodes)
         // the series' episodes, one row each: what it has been translated into, 👁 and 🌐 for it alone
         let done = {}, epSeason = o.season, jobRunning = false;
+        // several translations into a language are kept (one per translator + model); the ★ main one
+        // (an admin's pick, else the newest) comes first in the players and is the .srt next to the video
+        const who = (t) => t.model || ({ deepl: 'DeepL', pc: 'your PC', api: 'LLM API' }[t.engine] || t.engine);
+        const mainOf = (tr, lang) => { let b = -1; tr.forEach((t, i) => { if (t.lang !== lang) return;
+          if (b < 0 || (t.main && !tr[b].main) || (!tr[b].main && !t.main && t.at > tr[b].at)) b = i; }); return b; };
+        const isMain = (tr, t) => tr[mainOf(tr, t.lang)] === t;
+        const several = (tr, lang) => tr.filter((t) => t.lang === lang).length > 1;
+        const trTip = (t) => [t.from && 'from ' + t.from, who(t), t.lines && t.lines + ' lines', t.at && new Date(t.at * 1000).toLocaleString(), t.srt].filter(Boolean).join(' · ');
+        async function trDo(what, path, id) {
+          try { await apiPost('admin/subtr/' + what, { path, id }); } catch (x) { return toast(x.message); }
+          loadDone();
+        }
+        const madeBox = body.querySelector('#sd-made');
+        function drawMade() {
+          if (!madeBox || music || o.show || !o.paths || o.paths.length !== 1) return;
+          const p = o.paths[0], tr = done[p] || [];
+          madeBox.innerHTML = tr.length ? `<div style="margin-top:12px"><b>Translated</b> <span class="smkv-dim2">— ★ the main one: first in the players${tr.some((t) => t.srt) ? ', and the .srt next to the video' : ''}</span>
+            ${tr.map((t) => `<div style="padding:4px 0" title="${esc(trTip(t))}">${isMain(tr, t) ? (several(tr, t.lang) ? '★ ' : '') : `<a href="#" data-main="${esc(t.id)}" title="Make this the main one">☆</a> `}${esc(t.lang.toUpperCase())} · ${esc(who(t))} <span class="smkv-dim2">· ${t.lines} lines · ${new Date(t.at * 1000).toLocaleDateString()}</span>
+              <a href="#" data-rm="${esc(t.id)}" style="margin-left:8px">✕ remove</a></div>`).join('')}</div>` : '';
+          madeBox.querySelectorAll('[data-main]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); trDo('main', p, a.dataset.main); }; });
+          madeBox.querySelectorAll('[data-rm]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); if (confirm('Remove this translation?')) trDo('remove', p, a.dataset.rm); }; });
+        }
         const epsBox = body.querySelector('#sd-epsbox');
         function drawEps() {
           if (!epsBox) return;
@@ -1498,21 +1521,23 @@
           const lang = body.querySelector('#sd-lang').value.trim().toLowerCase();
           const rows = o.eps.filter((e) => e.season === epSeason);
           epsBox.innerHTML = `${seasons.length > 1 ? `<select id="sd-epseason" style="margin-top:6px">${seasons.map((n) => `<option value="${n}"${n === epSeason ? ' selected' : ''}>${n ? 'Season ' + n : 'No season'}</option>`).join('')}</select>` : ''}
-            <table class="smkv-intro-t"><tr><th>Episode</th><th>Translated</th><th></th></tr>${rows.map((e) => { const tr = done[e.path] || [], mine = tr.find((t) => t.lang === lang);
+            <table class="smkv-intro-t"><tr><th>Episode</th><th>Translated <span class="smkv-dim2" style="font-weight:normal">(☆: make it the main one)</span></th><th></th></tr>${rows.map((e) => { const tr = done[e.path] || [];
               return `<tr data-p="${esc(e.path)}"><td>${esc(epName(e))}${e.episodeTitle ? `<div class="smkv-dim2">${esc(e.episodeTitle)}</div>` : ''}</td>
-                <td>${tr.length ? tr.map((t) => `<span${t.lang === lang ? '' : ' class="smkv-dim2"'} title="${esc([t.from && 'from ' + t.from, t.model || t.engine, t.at && new Date(t.at * 1000).toLocaleString()].filter(Boolean).join(' · '))}">✓ ${esc(t.lang.toUpperCase())}</span>`).join(' ') : '<span class="smkv-dim2">—</span>'}</td>
-                <td style="white-space:nowrap"><button class="smkv-btn2 sd-ep-pv" title="See what would be sent for this episode — nothing is sent">👁</button> <button class="smkv-btn2 sd-ep-go" title="${mine ? 'Translate this episode again (tick “translate anyway” above, or it is skipped)' : 'Translate this episode only'}"${first ? '' : ' disabled'}>🌐 Translate</button></td></tr>`; }).join('')}</table>`;
+                <td>${tr.length ? tr.map((t) => { const m = isMain(tr, t), mark = m ? (several(tr, t.lang) ? '★' : '✓') : `<a href="#" data-main="${esc(t.id)}" title="Make this the main ${esc(t.lang.toUpperCase())} one">☆</a>`;
+                  return `<div${t.lang === lang ? '' : ' class="smkv-dim2"'} title="${esc(trTip(t))}">${mark} ${esc(t.lang.toUpperCase())} · ${esc(who(t))}</div>`; }).join('') : '<span class="smkv-dim2">—</span>'}</td>
+                <td style="white-space:nowrap"><button class="smkv-btn2 sd-ep-pv" title="See what would be sent for this episode — nothing is sent">👁</button> <button class="smkv-btn2 sd-ep-go" title="Translate this episode only — kept beside other translators' ones; made again by the same translator and model only with “translate anyway”"${first ? '' : ' disabled'}>🌐 Translate</button></td></tr>`; }).join('')}</table>`;
           const sel = epsBox.querySelector('#sd-epseason');
           if (sel) sel.onchange = () => { epSeason = +sel.value; drawEps(); };
           const epOf = (b) => o.eps.find((e) => e.path === b.closest('tr').dataset.p);
           epsBox.querySelectorAll('.sd-ep-pv').forEach((b) => { b.onclick = () => preview(epOf(b)); });
           epsBox.querySelectorAll('.sd-ep-go').forEach((b) => { b.onclick = () => start(epOf(b)); });
+          epsBox.querySelectorAll('[data-main]').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); trDo('main', epOf(a).path, a.dataset.main); }; });
           busyEps();
         }
-        const loadDone = () => apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: [] }).then((s) => { done = s.done || {}; drawEps(); }).catch(() => {});
+        const loadDone = () => apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.show ? [] : o.paths || [] }).then((s) => { done = s.done || {}; drawEps(); drawMade(); }).catch(() => {});
         if (epsBox) { drawEps(); body.querySelector('#sd-lang').addEventListener('input', drawEps); }
         if (!music) apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.paths || [] }).then((s) => {
-          done = s.done || {}; drawEps();
+          done = s.done || {}; drawEps(); drawMade();
           const kind = (t) => t.extra === 'file' ? '.srt file' : t.extra === 'ocr' ? 'read from pictures' : t.text ? t.codec : /pgs/i.test(t.codec) ? 'picture (PGS)' : t.codec === 'dvd_subtitle' ? 'picture (VobSub)' : 'picture';
           const sel = body.querySelector('#sd-src');
           if (!sel) return;
@@ -1531,7 +1556,6 @@
             (s, n) => { ocrState = s === 'reading' ? `reading ${n} pictures here` : s === 'error' ? 'reader: ' + n : ''; });
           await new Promise((r) => setTimeout(r, 400));
         }
-        let was = false;
         async function poll() {
           if (closed) return;
           if (gone()) { closed = true; ocrStop(); if (o.done) o.done(); return; }
@@ -1539,7 +1563,9 @@
           const mine = isMine(j), running = j && !j.finished;
           go.disabled = !!running || !first; stop.hidden = !(running && mine);
           jobRunning = !!running; busyEps();
-          if (was && !running && epsBox) loadDone();
+          // a job of ours just ended (however quickly): what's translated now
+          if (poll.ended === undefined) poll.ended = j && !running ? j.started : null; // what had ended before the box opened
+          else if (j && mine && !running && j.started !== poll.ended) { poll.ended = j.started; if (epsBox || madeBox) loadDone(); }
           if (!j || (!mine && !running)) st.innerHTML = '';
           else if (!mine) st.innerHTML = `<div class="smkv-dim2">Busy with ${esc(j.title)} — this one can start when it's done.</div>`;
           else {
@@ -1550,7 +1576,6 @@
               ${j.log && j.log.length ? `<details class="log"${(logOpen(st) ?? !running) ? ' open' : ''} style="margin:6px 0"><summary class="smkv-dim2" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:180px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}
               ${j.sent ? `<details style="margin:6px 0"${st.querySelector('details.sent[open]') ? ' open' : ''} class="sent"><summary class="smkv-dim2" style="cursor:pointer">What was sent last (${esc((j.sent.file || '').split('/').pop())})</summary><div class="smkv-pv"><pre>${esc(j.sent.system)}</pre><pre>${esc(j.sent.user)}</pre></div></details>` : ''}`;
           }
-          was = running && mine;
           timer = setTimeout(poll, running ? 1500 : 3000);
         }
         function busyEps() { if (epsBox) epsBox.querySelectorAll('.sd-ep-go').forEach((b) => { b.disabled = jobRunning || !first; }); }

@@ -3293,10 +3293,21 @@
         if (paths.length !== 1) return;
         let t; try { t = await api('admin/subtr/tracks?path=' + encodeURIComponent(paths[0]), { noLogin: true }); } catch { return; }
         const box = body.querySelector('#sd-tracks');
-        box.innerHTML = t.translated.length ? `<div style="margin-top:10px"><b>Made by Delos</b>${t.translated.map((x) => `<div class="fm-row" style="padding:4px 0">${x.kind === 'ocr' ? 'Read from pictures: ' + esc(x.lang.toUpperCase()) : esc(langNameOf(x.lang, d))} · from ${esc(x.from)} · ${esc(x.model || x.engine)} · ${x.lines} lines · ${ago(x.at)}${x.srt ? ' · ' + esc(x.srt) : ''} <a href="#" data-rm="${esc(x.id)}" style="margin-left:8px">✕ remove</a></div>`).join('')}</div>` : '';
+        // several translations into a language are kept, one per translator + model: the ★ main one (an admin's
+        // pick, else the newest) is first in the players and the .srt next to the video
+        const tr = t.translated, who = (x) => x.model || ({ deepl: 'DeepL', pc: 'your PC', api: 'LLM API' }[x.engine] || x.engine);
+        const mainOf = (lang) => { let b = null; for (const x of tr) { if (x.kind || x.lang !== lang) continue;
+          if (!b || (x.main && !b.main) || (!b.main && !x.main && x.at > b.at)) b = x; } return b; };
+        const mark = (x) => { if (x.kind) return ''; const n = tr.filter((y) => !y.kind && y.lang === x.lang).length;
+          return mainOf(x.lang) === x ? (n > 1 ? '<span title="The main one: first in the players, and the .srt next to the video">★</span> ' : '') : `<a href="#" data-main="${esc(x.id)}" title="Make this the main one">☆</a> `; };
+        box.innerHTML = tr.length ? `<div style="margin-top:10px"><b>Made by Delos</b>${tr.map((x) => `<div class="fm-row" style="padding:4px 0">${mark(x)}${x.kind === 'ocr' ? 'Read from pictures: ' + esc(x.lang.toUpperCase()) : esc(langNameOf(x.lang, d))} · ${esc(who(x))} · from ${esc(x.from)} · ${x.lines} lines · ${ago(x.at)}${x.srt ? ' · ' + esc(x.srt) : ''} <a href="#" data-rm="${esc(x.id)}" style="margin-left:8px">✕ remove</a></div>`).join('')}</div>` : '';
         box.querySelectorAll('[data-rm]').forEach((a) => a.onclick = async (e) => {
           e.preventDefault();
           try { await api('admin/subtr/remove', { method: 'POST', body: { path: paths[0], id: a.dataset.rm } }); tracks(); } catch (x) { toast(x.message); }
+        });
+        box.querySelectorAll('[data-main]').forEach((a) => a.onclick = async (e) => {
+          e.preventDefault();
+          try { await api('admin/subtr/main', { method: 'POST', body: { path: paths[0], id: a.dataset.main } }); tracks(); } catch (x) { toast(x.message); }
         });
       }
       tracks();
