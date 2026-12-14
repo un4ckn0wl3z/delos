@@ -1460,10 +1460,15 @@
         if (first) body.querySelector(`input[value=${first}]`).checked = true;
         if (music) body.querySelector('#sd-redo').parentElement.lastChild.textContent = ' translate again the ones done before';
         // the request as it would go: built on the server, nothing sent
+        // DeepL takes no instructions: who's talking isn't listened to for it
+        const engNow = () => (body.querySelector('input[name=sd-eng]:checked') || {}).value;
+        const voicesSel = body.querySelector('#sd-voices');
+        const deeplVoices = () => { if (!voicesSel) return; const d = engNow() === 'deepl'; voicesSel.disabled = d; voicesSel.title = d ? "DeepL can't use who's talking — the voices aren't listened to" : ''; };
+        body.querySelectorAll('input[name=sd-eng]').forEach((r) => r.addEventListener('change', deeplVoices)); deeplVoices();
         const req = (ep) => { const e = body.querySelector('input[name=sd-eng]:checked'), src = body.querySelector('#sd-src').value;
           return { lib: o.lib || '', show: o.show || '', paths: ep ? [ep.path] : o.paths || [], title: ep ? `${o.title} — ${epName(ep)}` : o.title, engine: e && e.value, ocr: music ? '' : body.querySelector('#sd-ocr').value,
             source: !music && src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked, lyricsMode: music ? body.querySelector('#sd-mode').value : '',
-            voices: music ? '' : body.querySelector('#sd-voices').value, characters: !music && body.querySelector('#sd-chars').checked, rebuild: !music && body.querySelector('#sd-rebuild').checked }; };
+            voices: music || engNow() === 'deepl' ? '' : body.querySelector('#sd-voices').value, characters: !music && body.querySelector('#sd-chars').checked, rebuild: !music && body.querySelector('#sd-rebuild').checked }; };
         // the characters sheet of this film / series: read it, fix it
         body.querySelector('#sd-sheet').onclick = async () => {
           const sb = body.querySelector('#sd-sheetbox');

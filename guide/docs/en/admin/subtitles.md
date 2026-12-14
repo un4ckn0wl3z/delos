@@ -63,6 +63,8 @@ Subtitles don't say who speaks, so a translator has to guess whether a line is a
 | **Listen on the server** | how high the voice is in each line → *m* (a man's) / *f* (a woman's) / not sure | nothing to install; ffmpeg reads the whole film's sound once, at the lowest priority (a few minutes of CPU per film). Children, shouting, music under the voice can fool it — it's a hint, not an answer |
 | **Your PC — who speaks when** | a speaker-diarization model (**pyannote**, or **WhisperX**) tells the voices apart (S1, S2… the same person all through) and each voice's gender | much better; runs on your PC through Delos Bridge, which fetches the film's sound (~15 MB an hour) from the server. Done once per file and kept |
 
+DeepL takes no instructions, so with DeepL the voices aren't listened to (the choice is greyed out) and no `«S1·m»` goes with the lines.
+
 ### Set up pyannote / WhisperX on your PC {#voices-pc}
 
 1. Install Python 3.10+ and, for an NVIDIA card, PyTorch with CUDA (pytorch.org).

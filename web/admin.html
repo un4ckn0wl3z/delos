@@ -3333,10 +3333,15 @@
         if (j && mine && !running && j.started !== poll.shown) { poll.shown = j.started; tracks(); }
         timer = setTimeout(poll, running ? 1500 : 4000);
       }
+      // DeepL takes no instructions: who's talking isn't listened to for it
+      const engNow = () => (body.querySelector('input[name=eng]:checked') || {}).value;
+      const voicesSel = body.querySelector('#sd-voices');
+      const deeplVoices = () => { if (!voicesSel) return; const d = engNow() === 'deepl'; voicesSel.disabled = d; voicesSel.title = d ? "DeepL can't use who's talking — the voices aren't listened to" : ''; };
+      body.querySelectorAll('input[name=eng]').forEach((r) => r.addEventListener('change', deeplVoices)); deeplVoices();
       const req = () => { const e = body.querySelector('input[name=eng]:checked'), src = body.querySelector('#sd-src').value;
         return { paths, title, engine: e && e.value, ocr: body.querySelector('#sd-ocr').value, source: src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value,
           redo: body.querySelector('#sd-redo').checked, lyricsMode: body.querySelector('#sd-mode').value,
-          voices: body.querySelector('#sd-voices').value, characters: body.querySelector('#sd-chars').checked, rebuild: body.querySelector('#sd-rebuild').checked }; };
+          voices: engNow() === 'deepl' ? '' : body.querySelector('#sd-voices').value, characters: body.querySelector('#sd-chars').checked, rebuild: body.querySelector('#sd-rebuild').checked }; };
       body.querySelector('#sd-sheet').onclick = async () => {
         const sb = body.querySelector('#sd-sheetbox');
         let c; try { c = await api('admin/subtr/characters', { method: 'POST', body: { paths } }); } catch (x) { return toast(x.message); }

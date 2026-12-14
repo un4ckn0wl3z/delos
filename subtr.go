@@ -869,7 +869,10 @@ func (s *Server) translateFile(ctx context.Context, key string, run *trRun) (str
 	}
 	// who says each line, from the sound (optional): «S1·m» in front of it
 	var hints []string
-	if run.voices != "" {
+	if run.voices != "" && run.chat == nil {
+		// DeepL takes the lines as they are: «S1·m» would be translated along with them
+		s.subtr.logf("  voices: not listened to — DeepL can't use them")
+	} else if run.voices != "" {
 		if ctx.Value(ctxKeyPreview{}) != nil {
 			hints = make([]string, len(cues))
 			for i := range hints {
