@@ -178,4 +178,3 @@ func (s *Server) handleSubtrLinesSave(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "changed": changed, "noted": noted})
 }
-
