@@ -312,3 +312,14 @@ func TestTrStoreSets(t *testing.T) {
 		t.Fatal("name")
 	}
 }
+
+func TestKeepEdits(t *testing.T) {
+	cues := []subCue{{Start: 1.023, End: 2, Text: "a"}, {Start: 3.5, End: 4, Text: "b"}, {Start: 5, End: 6, Text: "c"}}
+	out, kept := keepEdits(cues, map[string]string{"1023": "A!", "5000": "", "9999": "gone"})
+	if len(out) != 2 || out[0].Text != "A!" || out[1].Text != "b" || len(kept) != 2 || kept["5000"] != "" {
+		t.Fatalf("%+v %v", out, kept)
+	}
+	if _, k := keepEdits(cues, map[string]string{"1": "x"}); k != nil {
+		t.Fatal("no match should keep no edits")
+	}
+}

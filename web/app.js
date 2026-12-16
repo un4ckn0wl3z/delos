@@ -4471,6 +4471,7 @@
         toast(`Resumed at ${fmtTime(pos)}`, 6000, { label: 'Start over', fn: () => { forgetPos(); playAt(0, true); } });
       }
       playAt(start, opts.autoplay !== false);
+      subEditBtn();
       if (S.sub && S.sub.ass) loadAss();
       else if (S.sub && S.sub.text) loadSubCues();
       if (v) $('#smkv-meta').title = JSON.stringify(v);
@@ -4984,6 +4985,7 @@
     selH.value = String(S.maxh);
     selH.onchange = () => { S.maxh = +selH.value; if (S.file && effectiveMode() === 'transcode') playAt(cur(), !media.paused); else updateMeta(); };
 
+    $('#smkv-sedit').onclick = () => subEdit();
     $('#smkv-sd-minus').onclick = () => { S.subDelay -= 0.1; updateSubDelay(); };
     $('#smkv-sd-plus').onclick = () => { S.subDelay += 0.1; updateSubDelay(); };
     // Subtitle size / position: text subs are styled here; burned-in picture subs restart the stream.
@@ -5034,6 +5036,7 @@
         b: () => { boostSet(BOOSTS[(BOOSTS.indexOf(S.gain || 1) + 1) % BOOSTS.length]); saveTracks(); toast(S.gain > 1 ? `🔊 Boost ×${S.gain}` : 'Boost off', 1200); },
         w: () => { fillSet(!FILL.on); toast(FILL.on ? 'Fill screen (crop)' : 'Whole picture', 1200); },
         i: () => statsSet(!ST.on),
+        e: () => { if (!$('#smkv-sedit').hidden) subEdit(); },
         z: () => $('#smkv-sd-minus').click(), x: () => $('#smkv-sd-plus').click(),
         '[': () => { $('#smkv-ss-minus').click(); toast('Subtitle size ' + S.subSize + '%', 1000); },
         ']': () => { $('#smkv-ss-plus').click(); toast('Subtitle size ' + S.subSize + '%', 1000); },
@@ -5066,8 +5069,94 @@
       const isBurn = burnSub();
       if (wasBurn || isBurn) playAt(cur(), !media.paused || media.readyState < 2);
       else updateMeta();
+      subEditBtn();
       if (S.sub && S.sub.ass) loadAss();
       else if (S.sub && S.sub.text) loadSubCues();
+    }
+
+    // ✎ fixing a translation Delos made, while watching (admins): the line on screen, find & replace,
+    // every line; saved lines show at once, and stay when the same translator translates it again
+    const subRef = () => { const t = S.info && S.sub && S.info.subs[S.sub.idx]; return t && t.extra === 'translated' && t.ref ? t : null; };
+    function subEditBtn() { $('#smkv-sedit').hidden = !(BR.me && BR.me.admin && subRef()); }
+    async function subEdit() {
+      const tr = subRef();
+      if (!tr || !S.file) return;
+      const file = S.file, path = file.path, id = tr.ref;
+      if (!media.paused) media.pause();
+      if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+      let d;
+      try { d = await api('admin/subtr/lines', { path, id }); } catch (x) { return toast(x.message); }
+      const L = d.lines, now = cur() - (S.subDelay || 0);
+      let at = L.findIndex((c) => now >= c.s && now <= c.e);
+      if (at < 0) { at = 0; L.forEach((c, i) => { if (c.s <= now) at = i; }); } // none on screen: the one before
+      const fix = new Map(); // start → new text
+      const txt = (i) => fix.has(L[i].s) ? fix.get(L[i].s) : L[i].t;
+      const ts = (t) => { t = Math.max(0, t); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, x = Math.floor(t % 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+      detailModal(`<h2>✎ Fix the translation</h2>
+        <div class="smkv-dim2">${esc(String(d.lang).toUpperCase())} · ${esc(d.by)}${d.main ? ' · ★ main' : ''} — saved lines show at once, and stay if it's translated again by the same translator</div>
+        <div id="se-near" style="margin-top:12px"></div>
+        <details id="se-fr" style="margin-top:12px"><summary style="cursor:pointer"><b>Find &amp; replace</b> <span class="smkv-dim2">— in this whole ${esc(file.show ? 'episode' : 'film')}</span></summary>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><input class="smkv-inp" id="se-f" placeholder="Find (e.g. แม่)" style="flex:1;min-width:120px"><input class="smkv-inp" id="se-r" placeholder="Replace with (e.g. พ่อ)" style="flex:1;min-width:120px"><button id="se-fgo">Find</button></div>
+          <div id="se-fl" style="max-height:240px;overflow:auto;margin-top:8px"></div></details>
+        <details id="se-all" style="margin-top:8px"><summary style="cursor:pointer"><b>Every line</b> <span class="smkv-dim2">(${L.length}) — click the time to see it, the words to fix them</span></summary><div id="se-al" style="max-height:320px;overflow:auto;margin-top:8px"></div></details>
+        ${d.sheet ? `<div style="margin-top:12px"><b>Note for next time</b> <span class="smkv-dim2">(optional — added to the ${file.show ? "series'" : "film's"} characters sheet, which goes with every translation of it)</span>
+          <textarea class="smkv-inp" id="se-note" rows="2" placeholder="e.g. Mr. Dinkley is Velma's father" style="width:100%;margin-top:4px"></textarea></div>` : ''}
+        <div style="display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:14px"><span id="se-n" class="smkv-dim2" style="margin-right:auto"></span><button class="smkv-btn2" id="se-no">Close</button><button class="smkv-primary" id="se-ok">Save</button></div>`,
+      (root, close) => {
+        const n = root.querySelector('#se-n');
+        const changed = () => { n.textContent = fix.size ? `${fix.size} line${fix.size > 1 ? 's' : ''} changed` : ''; };
+        const set = (i, v) => { v = v.replace(/\r/g, ''); if (v === L[i].t) fix.delete(L[i].s); else fix.set(L[i].s, v); changed(); };
+        const rows = (v) => Math.min(4, Math.max(1, v.split('\n').length));
+        function near() {
+          const box = root.querySelector('#se-near'), from = Math.max(0, at - 2), to = Math.min(L.length, at + 3);
+          box.innerHTML = L.length ? L.slice(from, to).map((c, k) => { const i = from + k;
+            return i === at ? `<div style="margin:6px 0"><span class="smkv-dim2">${ts(c.s)}${c.ed ? ' · fixed before' : ''}</span><textarea class="smkv-inp" id="se-cur" rows="${rows(txt(i))}" style="width:100%;font-size:16px">${esc(txt(i))}</textarea></div>`
+              : `<div class="smkv-dim2 se-go" data-i="${i}" style="cursor:pointer;padding:3px 0" title="Fix this one">${ts(c.s)} · ${esc(txt(i)).replace(/\n/g, ' / ')}</div>`; }).join('') : '<div class="smkv-dim2">No lines.</div>';
+          const ta = box.querySelector('#se-cur');
+          if (ta) { ta.oninput = () => set(at, ta.value); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+          box.querySelectorAll('.se-go').forEach((x) => { x.onclick = () => { at = +x.dataset.i; near(); }; });
+        }
+        near();
+        // find & replace: every line with it, ticked; only the ticked ones change
+        const fl = root.querySelector('#se-fl'), ff = root.querySelector('#se-f'), fr = root.querySelector('#se-r');
+        function findAll() {
+          const f = ff.value; if (!f) { fl.innerHTML = ''; return; }
+          const hits = L.map((c, i) => i).filter((i) => txt(i).includes(f));
+          fl.innerHTML = hits.length ? `<div class="smkv-dim2" style="margin-bottom:4px">${hits.length} line${hits.length > 1 ? 's' : ''} — untick any that are right as they are</div>${hits.map((i) => `<label style="display:flex;gap:8px;align-items:flex-start;padding:3px 0"><input type="checkbox" data-i="${i}" checked><span><span class="smkv-dim2">${ts(L[i].s)}</span> ${esc(txt(i)).split(esc(f)).join(`<mark>${esc(f)}</mark>`).replace(/\n/g, ' / ')}</span></label>`).join('')}
+            <button id="se-rgo" style="margin-top:6px">Replace in the ticked lines</button>` : '<div class="smkv-dim2">Not found.</div>';
+          const go = fl.querySelector('#se-rgo');
+          if (go) go.onclick = () => { let k = 0; fl.querySelectorAll('input[data-i]:checked').forEach((cb) => { const i = +cb.dataset.i; set(i, txt(i).split(ff.value).join(fr.value)); k++; });
+            toast(`Replaced in ${k} line${k === 1 ? '' : 's'} — Save to keep it`, 2500); findAll(); near(); drawAll(); };
+        }
+        root.querySelector('#se-fgo').onclick = findAll;
+        ff.onkeydown = (e) => { if (e.key === 'Enter') findAll(); };
+        // every line: the time seeks the video there, the words open for fixing
+        const al = root.querySelector('#se-al');
+        let open = -1;
+        function drawAll() {
+          if (!root.querySelector('#se-all').open) return;
+          al.innerHTML = L.map((c, i) => `<div style="display:flex;gap:8px;padding:2px 0${fix.has(c.s) ? ';background:rgba(43,111,214,.15)' : ''}"><a href="#" class="se-t" data-i="${i}" style="min-width:52px">${ts(c.s)}</a>${i === open
+            ? `<textarea class="smkv-inp se-ta" rows="${rows(txt(i))}" style="flex:1">${esc(txt(i))}</textarea>` : `<span class="se-w" data-i="${i}" style="flex:1;cursor:text">${esc(txt(i)).replace(/\n/g, ' / ') || '<i class="smkv-dim2">(taken out)</i>'}${c.ed ? ' <span class="smkv-dim2">✎</span>' : ''}</span>`}</div>`).join('');
+          al.querySelectorAll('.se-t').forEach((a) => { a.onclick = (e) => { e.preventDefault(); const i = +a.dataset.i; seekTo(L[i].s + (S.subDelay || 0) + 0.05); at = i; near(); }; });
+          al.querySelectorAll('.se-w').forEach((w) => { w.onclick = () => { open = +w.dataset.i; drawAll(); }; });
+          const ta = al.querySelector('.se-ta');
+          if (ta) { ta.focus(); ta.oninput = () => set(open, ta.value); ta.onblur = () => { open = -1; setTimeout(drawAll, 0); near(); }; }
+        }
+        root.querySelector('#se-all').ontoggle = drawAll;
+        root.querySelector('#se-no').onclick = close;
+        root.querySelector('#se-ok').onclick = async () => {
+          const note = (root.querySelector('#se-note') || {}).value || '';
+          if (!fix.size && !note.trim()) return close();
+          const ok = root.querySelector('#se-ok'); ok.disabled = true;
+          let r;
+          try { r = await apiPost('admin/subtr/lines', { path, id, set: [...fix].map(([s0, t]) => ({ s: s0, t })), note }); }
+          catch (x) { ok.disabled = false; return toast(x.message, 5000); }
+          close();
+          toast([r.changed ? `Saved ${r.changed} line${r.changed > 1 ? 's' : ''}` : '', r.noted ? 'note added to the characters sheet' : ''].filter(Boolean).join(' · ') || 'Nothing changed', 2500);
+          if (S.file === file && subRef() && subRef().ref === id) loadSubCues();
+        };
+        changed();
+      });
     }
 
     async function loadSubCues() {
@@ -7316,6 +7405,7 @@
         <button id="smkv-fwd" title="Forward 30s (l)">30↻</button>
         <span id="smkv-time">0:00 / 0:00</span>
         <span class="smkv-sp"></span>
+        <button id="smkv-sedit" title="Fix this subtitle line (e) — admins, on a translation Delos made" hidden>✎</button>
         <button id="smkv-lk" title="Lock the screen: touches, clicks and keys do nothing until you unlock">🔒</button>
         <button id="smkv-mute" title="Mute (m)">🔊</button>
         <input id="smkv-vol" type="range" min="0" max="1" step="0.05">

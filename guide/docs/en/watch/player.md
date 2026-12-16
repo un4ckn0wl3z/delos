@@ -105,6 +105,8 @@ In series where an admin [found the intros](../admin/skip-intro.md):
 | ++w++ | fill screen (crop) |
 | ++esc++ | leave full screen, then close the player |
 
+Admins can fix a line of a translation Delos made while watching: **✎** or **E** ([how](../admin/subtitles.md#fix)).
+
 ## 📊 Stats {#stats}
 
 Press **i** (web, desktop) or turn on **Stats** (web: under the player; app: ⚙ Quality → Stats) for a small box in the corner that says how the video plays:

@@ -100,6 +100,9 @@ type trTrack struct {
 	Kind   string `json:"kind,omitempty"` // "" = a translation, "ocr" = picture subtitles read as text, "lyrics" = a song's
 	Mode   string `json:"mode,omitempty"` // lyrics: how the song shows by default (orig | both | tr)
 	Main   bool   `json:"main,omitempty"` // the language's ★ main translation, picked by an admin (none picked: the newest)
+	// lines an admin fixed by hand (subedit.go), by start time in ms → the text ("" = taken out);
+	// kept when the same translator and model translate it again
+	Edits map[string]string `json:"edits,omitempty"`
 }
 
 // sameSet: a translation made again by the same translator and model replaces the old one; another
@@ -422,6 +425,8 @@ func (s *Server) subtrRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/subtr/tracks", s.adminOnly(s.handleSubtrTracks))
 	mux.HandleFunc("POST /api/admin/subtr/remove", s.adminOnly(s.handleSubtrRemove))
 	mux.HandleFunc("POST /api/admin/subtr/main", s.adminOnly(s.handleSubtrMain))
+	mux.HandleFunc("GET /api/admin/subtr/lines", s.adminOnly(s.handleSubtrLines))
+	mux.HandleFunc("POST /api/admin/subtr/lines", s.adminOnly(s.handleSubtrLinesSave))
 	mux.HandleFunc("POST /api/admin/subtr/workertoken", s.adminOnly(s.handleWorkerToken))
 	mux.HandleFunc("POST /api/subtr/work", s.handleSubtrWork)  // Delos Bridge, with its worker token
 	mux.HandleFunc("GET /api/subtr/audio", s.handleSubtrAudio) // … and the sound for its voices program
@@ -947,6 +952,13 @@ func (s *Server) translateFile(ctx context.Context, key string, run *trRun) (str
 		}
 	}
 	t := trTrack{ID: fmt.Sprintf("%x%04x", time.Now().UnixNano(), rand.IntN(0x10000)), Lang: lang, From: label, Engine: engine, Model: model, Lines: len(done), At: time.Now().Unix()}
+	// lines fixed by hand in the one this replaces stay as they were fixed
+	for _, o := range s.subtr.store.list(key) {
+		if o.sameSet(t) && len(o.Edits) > 0 {
+			done, t.Edits = keepEdits(done, o.Edits)
+			t.Lines = len(done)
+		}
+	}
 	old, err := s.subtr.store.put(key, t, writeVTT(done))
 	if err != nil {
 		return "", err

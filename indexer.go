@@ -501,6 +501,8 @@ func (ix *Indexer) scan(lib Library, refresh bool) error {
 	li.Items = found
 	if lib.Type == LibMusic {
 		ix.applyEdits(lib, li) // album/artist edits decide the cover groups
+	} else {
+		ix.episodeEdits(lib, li) // series grouped by hand are matched on TMDB too
 	}
 	ix.mu.Unlock()
 

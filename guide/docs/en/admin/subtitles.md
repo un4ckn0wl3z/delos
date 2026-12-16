@@ -108,6 +108,16 @@ The whole song goes in one request, with its title, artist, album, year and genr
 
 **Show the lyrics as** sets how the songs show by default: **the original** (the default), **original with the translation under each line**, or **only the translation**. **Set for these songs only** changes that for songs already translated, without translating. Listeners can switch with **Original / Both / Translation** under the lyrics (in the apps: the 🌐 button at the top of the lyrics) for as long as the song plays; the next song comes back to its own default. Admins also get **✓ default for this song** there.
 
+## Fix lines while watching {#fix}
+
+Most of a translation is right and a word here and there isn't (a father called "แม่"). In the web player, with one of Delos's translations on, admins get **✎** next to 🔒 (or press **E**). The video pauses and a box opens with the line on screen, the two before and after it (click one to fix that one instead):
+
+- **Find & replace** — every line of this film or episode with the word, ticked; untick the ones that are right, then **Replace in the ticked lines**.
+- **Every line** — the whole translation; click a time to see that moment, the words to fix them. Empty a line to take it out.
+- **Note for next time** (optional) — added to the end of the film's or series' [characters sheet](#who-is-talking), so the next translations of it know (*Mr. Dinkley is Velma's father*).
+
+**Save** and the subtitles on screen change at once; the `.srt` next to the video too, when it's the ★ main one. Fixed lines stay when the same translator and model translate it again: only the other lines are made again.
+
 ## Remove one {#remove}
 
 In **📁 Files**, tick one video and click **🌐 Subtitles…**: its translations and the words read from its pictures are listed with **✕ remove** (a film's own translate box lists them too). Removing the main one makes the next newest the main one.

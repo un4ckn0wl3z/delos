@@ -54,3 +54,26 @@ func TestMergeShows(t *testing.T) {
 		t.Errorf("unmatched shows merged: %v", li2.Items)
 	}
 }
+
+// Films grouped into a series by hand are in it before TMDB is asked (so "Fix TMDB" on it works).
+func TestEpisodeEdits(t *testing.T) {
+	li := &LibIndex{
+		Items: map[string]*Item{
+			"f/a.mkv": {Path: "f/a.mkv", Title: "Alpha One", Year: 2019, MovieID: 5},
+			"f/b.mkv": {Path: "f/b.mkv", Title: "Alpha Two", Year: 2020},
+			"f/c.mkv": {Path: "f/c.mkv", Title: "Other", Year: 2021},
+		},
+		Edits: map[string]map[string]string{
+			"f/a.mkv": {"showTitle": "Alpha Saga", "season": "1", "episode": "1"},
+			"f/b.mkv": {"showTitle": "Alpha Saga", "episode": "2"},
+		},
+	}
+	(&Indexer{}).episodeEdits(Library{Type: LibMovies}, li)
+	a, b, c := li.Items["f/a.mkv"], li.Items["f/b.mkv"], li.Items["f/c.mkv"]
+	if a.Show == "" || a.Show != b.Show || a.MovieID != 0 || a.Episode != 1 || b.Episode != 2 || b.Season != 1 || a.Title != "Alpha Saga" {
+		t.Fatalf("%+v %+v", a, b)
+	}
+	if c.Show != "" {
+		t.Fatal("an unedited film joined a series")
+	}
+}

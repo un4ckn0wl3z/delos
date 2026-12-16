@@ -40,6 +40,35 @@ func syntheticID(path string) int {
 	return -int(h.Sum32()&0x7fffffff) - 1
 }
 
+// episodeEdits puts files grouped into a series by hand (✎ / "Group as series") in their series
+// before TMDB is asked: the series is then looked up, and a "Fix TMDB" on it pinned, like any other.
+// applyEdits does the same again after (and the rest of the edits). Runs with ix.mu held.
+func (ix *Indexer) episodeEdits(lib Library, li *LibIndex) {
+	if lib.Type == LibMusic {
+		return
+	}
+	for _, it := range li.Items {
+		e := li.Edits[it.Path]
+		v := e["showTitle"]
+		if v == "" {
+			continue
+		}
+		if it.Show == "" { // joined a series by hand
+			it.Year, it.MovieID = 0, 0
+			if it.Season == 0 {
+				it.Season = 1
+			}
+		}
+		it.Title, it.Show = v, showKey(v, it.Year)
+		if n, err := strconv.Atoi(e["season"]); err == nil && e["season"] != "" {
+			it.Season = n
+		}
+		if n, err := strconv.Atoi(e["episode"]); err == nil && e["episode"] != "" {
+			it.Episode = n
+		}
+	}
+}
+
 // applyEdits runs with ix.mu held.
 func (ix *Indexer) applyEdits(lib Library, li *LibIndex) {
 	switch lib.Type {
