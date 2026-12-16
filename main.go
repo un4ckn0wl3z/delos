@@ -558,7 +558,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
-	me := map[string]any{"user": userOf(r), "admin": isAdmin(r), "roles": s.users.RoleNames(userOf(r)), "editor": s.canEdit(r), "downloader": s.users.IsDownloader(userOf(r)), "offline": s.users.IsOffline(userOf(r)), "playSave": s.users.CanPlaySave(userOf(r)), "avatar": s.avatars.Version(userOf(r)), "version": version, "https": s.tls.Enabled(), "chatMaxMB": s.settings.Get().ChatMaxMB, "features": s.features(), "discordAppId": s.settings.Get().DiscordAppID, "discord": s.discordConfig(), "discordInvite": s.discordInvite(), "decor": s.decorFor(), "splash": s.splashFor(r), "look": s.lookFor(r)}
+	me := map[string]any{"user": userOf(r), "admin": isAdmin(r), "roles": s.users.RoleNames(userOf(r)), "editor": s.canEdit(r), "downloader": s.users.IsDownloader(userOf(r)), "offline": s.users.IsOffline(userOf(r)), "playSave": s.users.CanPlaySave(userOf(r)), "avatar": s.avatars.Version(userOf(r)), "version": version, "https": s.tls.Enabled(), "chatMaxMB": s.settings.Get().ChatMaxMB, "features": s.features(), "lyricStyles": s.settings.Get().LyricsFullStyles, "discordAppId": s.settings.Get().DiscordAppID, "discord": s.discordConfig(), "discordInvite": s.discordInvite(), "decor": s.decorFor(), "splash": s.splashFor(r), "look": s.lookFor(r)}
 	if isGuest(r) {
 		// a guest only browses and watches: no editing, downloads, saving files or requests
 		feats := s.features()
@@ -638,6 +638,6 @@ func envInt(key string, def int) int {
 // features tells clients which optional parts the admin left on (to hide their buttons).
 func (s *Server) features() map[string]bool {
 	st := s.settings.Get()
-	return map[string]bool{"lyrics": !st.LyricsOff, "trickplay": !st.TrickplayOff, "requests": !st.RequestsOff,
+	return map[string]bool{"lyrics": !st.LyricsOff, "lyricsFull": !st.LyricsOff && !st.LyricsFullOff, "trickplay": !st.TrickplayOff, "requests": !st.RequestsOff,
 		"trailers": !st.TrailersOff, "tvCast": !st.TVCastOff, "tvConvert": !st.TVCastOff && !st.TVConvertOff, "publicPlaylists": !st.PublicPlaylistsOff}
 }

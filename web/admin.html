@@ -448,6 +448,8 @@
       <label class="dim" title="Where lyrics are looked up online. Lyrics in .lrc files next to the songs and in the songs' tags are always used.">Look up online
         <select name="lsrc"><option value="">LRCLIB (lrclib.net)</option><option value="custom">Another LRCLIB server…</option><option value="off">Don't — local files only</option></select></label>
       <input name="lurl" placeholder="https://lyrics.example.com" style="width:220px" hidden>
+      <label title="On the web: lyrics on the whole screen (⛶ by the lyrics, or L), with an effect style each listener picks. All drawn in the listener's browser — nothing more for the server"><input type="checkbox" name="lyrfull"> Full-screen lyrics</label>
+      <span class="dim" id="lyrstyles" title="The styles listeners may pick (none ticked = all)">Styles <label style="margin-left:6px"><input type="checkbox" data-ls="punk"> Pop-punk</label><label style="margin-left:6px"><input type="checkbox" data-ls="glitch"> Glitch</label><label style="margin-left:6px"><input type="checkbox" data-ls="matrix"> Matrix</label><label style="margin-left:6px"><input type="checkbox" data-ls="karaoke"> Karaoke</label><label style="margin-left:6px"><input type="checkbox" data-ls="neon"> Neon</label><label style="margin-left:6px"><input type="checkbox" data-ls="typewriter"> Typewriter</label><label style="margin-left:6px"><input type="checkbox" data-ls="minimal"> Minimal</label></span>
       <label title="Small frames above the seek bar, made once per video from its keyframes (uses some CPU the first time)"><input type="checkbox" name="trick"> Seek-bar previews</label>
       <label title="Users can ask for films and series that aren't here yet"><input type="checkbox" name="req"> Requests</label>
       <label title="A Trailer button on films and series: the trailer on YouTube, found through TMDB"><input type="checkbox" name="trl"> Trailers</label>
@@ -1336,7 +1338,7 @@
     if (st.features) {
       const ff = $('#feat-form'), fe = st.features;
       if (document.activeElement.form !== ff) {
-        ff.lyrics.checked = fe.lyrics; ff.trick.checked = fe.trickplay; ff.req.checked = fe.requests; ff.trl.checked = fe.trailers !== false;
+        ff.lyrics.checked = fe.lyrics; ff.lyrfull.checked = fe.lyricsFull !== false; ff.querySelectorAll('[data-ls]').forEach((c) => { c.checked = (fe.lyricsFullStyles || []).includes(c.dataset.ls); }); ff.trick.checked = fe.trickplay; ff.req.checked = fe.requests; ff.trl.checked = fe.trailers !== false;
         ff.tvc.checked = fe.tvCast !== false; ff.tvconv.checked = fe.tvConvert !== false; ff.tvconv.disabled = !ff.tvc.checked; ff.tvhttp.checked = fe.tvHttp !== false; ff.tvhttp.disabled = !ff.tvc.checked; ff.tvbase.value = fe.tvBase || '';
         ff.pubpl.checked = fe.publicPlaylists !== false;
         if (st.playerBg) { ff.plbg.checked = st.playerBg.on; ff.plbgmb.value = st.playerBg.maxMB; }
@@ -1914,7 +1916,7 @@
     const src = f.lsrc.value === 'custom' ? f.lurl.value.trim() : f.lsrc.value;
     if (f.lsrc.value === 'custom' && !/^https?:\/\//.test(src)) return toast('Enter the server address (http:// or https://)');
     try {
-      renderMeta(await api('admin/settings', { method: 'POST', body: { lyrics: f.lyrics.checked, lyricsSource: src, trickplay: f.trick.checked, requests: f.req.checked, trailers: f.trl.checked, tvCast: f.tvc.checked, tvConvert: f.tvconv.checked, tvHttp: f.tvhttp.checked, tvBase: f.tvbase.value, publicPlaylists: f.pubpl.checked, playerBgOn: f.plbg.checked, playerBgMaxMB: +f.plbgmb.value || 8 } }));
+      renderMeta(await api('admin/settings', { method: 'POST', body: { lyrics: f.lyrics.checked, lyricsFull: f.lyrfull.checked, lyricsFullStyles: [...f.querySelectorAll('[data-ls]:checked')].map((c) => c.dataset.ls), lyricsSource: src, trickplay: f.trick.checked, requests: f.req.checked, trailers: f.trl.checked, tvCast: f.tvc.checked, tvConvert: f.tvconv.checked, tvHttp: f.tvhttp.checked, tvBase: f.tvbase.value, publicPlaylists: f.pubpl.checked, playerBgOn: f.plbg.checked, playerBgMaxMB: +f.plbgmb.value || 8 } }));
       document.activeElement.blur(); toast('Saved');
     } catch (x) { toast(x.message); }
   };

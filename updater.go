@@ -332,6 +332,10 @@ type ServerSettings struct {
 	// .lrc files and tags, or the address of another LRCLIB-compatible server
 	// (LRCLIB is open source and can be self-hosted).
 	LyricsSource string `json:"lyricsSource,omitempty"`
+	// Full-screen lyrics on the web, with effect styles (all drawn in the browser): off, and which
+	// styles listeners may pick (none listed = all of them).
+	LyricsFullOff    bool     `json:"lyricsFullOff,omitempty"`
+	LyricsFullStyles []string `json:"lyricsFullStyles,omitempty"`
 	// Discord Rich Presence in the desktop app: "" = the built-in Delos application,
 	// an Application ID of your own (its name and icon show on profiles), or "off".
 	DiscordAppID string `json:"discordAppId,omitempty"`
@@ -463,6 +467,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		ChatKeepDays     *int                     `json:"chatKeepDays"`
 		Lyrics           *bool                    `json:"lyrics"`
 		LyricsSource     *string                  `json:"lyricsSource"`
+		LyricsFull       *bool                    `json:"lyricsFull"`
+		LyricsFullStyles *[]string                `json:"lyricsFullStyles"`
 		Trickplay        *bool                    `json:"trickplay"`
 		Requests         *bool                    `json:"requests"`
 		Trailers         *bool                    `json:"trailers"`
@@ -695,6 +701,18 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		cur.MinClient, cur.MinClientOn = v, on
 	}
+	if b.LyricsFull != nil {
+		cur.LyricsFullOff = !*b.LyricsFull
+	}
+	if b.LyricsFullStyles != nil {
+		var ok []string
+		for _, v := range *b.LyricsFullStyles {
+			if lyricStyles[v] {
+				ok = append(ok, v)
+			}
+		}
+		cur.LyricsFullStyles = ok
+	}
 	if b.LyricsSource != nil {
 		v := strings.TrimRight(strings.TrimSpace(*b.LyricsSource), "/")
 		if strings.EqualFold(v, "https://lrclib.net") || strings.EqualFold(v, "lrclib") {
@@ -893,7 +911,7 @@ func (s *Server) adminSettings() map[string]any {
 	cur := s.settings.Get()
 	return map[string]any{"autoUpdate": cur.AutoUpdate, "tmdbKeySet": cur.TMDBKey != "", "tmdbLang": cur.TMDBLang, "rtorrent": cur.RTorrent, "userLibRoot": s.userLibRoot(),
 		"seed": s.seedSettings(),
-		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff,
+		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "lyricsFull": !cur.LyricsFullOff, "lyricsFullStyles": cur.LyricsFullStyles, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff,
 			"tvCast": !cur.TVCastOff, "tvConvert": !cur.TVConvertOff, "tvHttp": !cur.TVHTTPSOnly, "tvBase": cur.TVBase, "publicPlaylists": !cur.PublicPlaylistsOff},
 		"chat": map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
 		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(), "minClient": s.minClientStatus(), "decor": s.decorAdmin(), "splash": s.splashAdmin(), "playerBg": map[string]any{"on": !cur.PlayerBgOff, "maxMB": playerBgMaxMB(cur.PlayerBgMaxMB)},

@@ -2088,13 +2088,14 @@
             <div class="smkv-np-times"><span id="smkv-np-t">0:00</span><span id="smkv-np-d">0:00</span></div>
             <div class="smkv-np-btns"><button id="smkv-np-shuf" title="Shuffle what's left">🔀</button><button id="smkv-np-prev" title="Previous">⏮</button>
               <button id="smkv-np-pp" class="big" title="Play/Pause">▶</button><button id="smkv-np-next" title="Next">⏭</button><button id="smkv-np-rep"></button>
-              <button id="smkv-np-lyrb" title="Lyrics">🎤</button></div>
+              <button id="smkv-np-lyrb" title="Lyrics">🎤</button><button id="smkv-np-lyrfs" title="Lyrics on the whole screen (L)">⛶</button></div>
           </div>
           <div class="smkv-lyrics" id="smkv-np-lyr" hidden></div></div>
         <h3 class="smkv-h">Up next <button id="smkv-np-clear" title="Remove the songs after this one">Clear upcoming</button> <button id="smkv-np-save" title="Save the whole queue as a playlist">＋ Save as playlist</button></h3><div id="smkv-np-queue"></div>`;
       $('#smkv-np-save').onclick = (e) => addToPlaylist(A.queue, e.currentTarget);
       $('#smkv-np-lyrb').onclick = () => { lsSet('lyrOn', !lsGet('lyrOn', true)); LY.path = null; drawNow(); };
       $('#smkv-np-pp').onclick = aToggle;
+      $('#smkv-np-lyrfs').hidden = !(feat('lyrics') && feat('lyricsFull')); $('#smkv-np-lyrfs').onclick = lfOpen;
       $('#smkv-np-prev').onclick = aPrev;
       $('#smkv-np-next').onclick = () => aNext(true);
       $('#smkv-np-rep').onclick = () => { $('#smkv-arep').click(); drawNow(); };
@@ -2307,6 +2308,233 @@
       cur.classList.add('on');
       const sc = box.querySelector('.smkv-lyr-lines');
       if (Date.now() - LY.userScroll > 4000) sc.scrollTo({ top: cur.offsetTop - sc.clientHeight / 2 + cur.clientHeight / 2, behavior: force ? 'auto' : 'smooth' });
+    }
+
+    // ------------------------------------------------------------ full-screen lyrics (web only)
+    // ⛶ / L: the synced lyrics over the whole screen, in an effect style the listener picks (kept in
+    // this browser). Everything is drawn here — the server only sends the lyrics it already has.
+    // The bass (the player's analyser, when the song comes from this site) kicks the effects; Calm
+    // turns the movement down. Words get their time from enhanced LRC (<mm:ss.xx>) when it's there,
+    // else the line's time is shared out between them.
+    const LF_STYLES = [['punk', 'Pop-punk'], ['glitch', 'Glitch'], ['matrix', 'Matrix'], ['karaoke', 'Karaoke'], ['neon', 'Neon'], ['typewriter', 'Typewriter'], ['minimal', 'Minimal']];
+    const LF = { el: null, raf: 0, idx: -2, path: null, words: [], bass: 0, avg: 0, kickAt: 0, last: 0, rain: null, scr: null, hideT: 0,
+      calm: lsGet('lfCalm', !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)), bg: lsGet('lfBg', 'cover') };
+    const lfAllowed = () => { const a = (BR.me && BR.me.lyricStyles) || []; return a.length ? LF_STYLES.filter(([k]) => a.includes(k)) : LF_STYLES; };
+    const lfStyle = () => { const ok = lfAllowed(), s = lsGet('lfStyle', 'punk'); return ok.some(([k]) => k === s) ? s : ok[0][0]; };
+    const lfSeg = (txt, by) => { // words / letters, Thai included (no spaces between its words)
+      try { if (window.Intl && Intl.Segmenter) return [...new Intl.Segmenter(undefined, { granularity: by }).segment(txt)].map((x) => x.segment); } catch {}
+      return by === 'word' ? txt.split(/(\s+)/) : [...txt];
+    };
+    // a line's words with their times: [{w, t}], spaces kept as their own (t of the word before)
+    function lfWords(i) {
+      const l = LY.lines[i], next = LY.lines.slice(i + 1).find((x) => x.text);
+      const end = Math.min(next ? next.t : l.t + 6, l.t + 8);
+      const raw = l.text || '';
+      if (/<\d+:\d+(?:\.\d+)?>/.test(raw)) { // enhanced LRC
+        const out = []; let t = l.t;
+        for (const part of raw.split(/(<\d+:\d+(?:\.\d+)?>)/)) {
+          const m = part.match(/^<(\d+):(\d+(?:\.\d+)?)>$/);
+          if (m) { t = +m[1] * 60 + parseFloat(m[2]); continue; }
+          for (const w of lfSeg(part, 'word')) if (w) out.push({ w, t });
+        }
+        return { words: out, end, text: out.map((x) => x.w).join('') };
+      }
+      const segs = lfSeg(raw, 'word').filter((w) => w !== '');
+      const n = Math.max(1, segs.filter((w) => w.trim()).length), span = Math.max(0.3, (end - l.t) * 0.8);
+      let k = 0;
+      return { words: segs.map((w) => ({ w, t: l.t + (w.trim() ? (k++ / n) * span : Math.max(0, k - 1) / n * span) })), end, text: raw };
+    }
+    const lfClean = (s) => String(s || '').replace(/<\d+:\d+(?:\.\d+)?>/g, '');
+    async function lfLoad() { // the lyrics of what's playing, when the lyrics box hasn't fetched them
+      const path = A.cur && A.cur.path;
+      if (!path || LY.path === path && LY.data) return;
+      let d = LY.cache.get(path);
+      if (!d) { try { d = await api('lyrics', { path }); } catch { d = {}; } LY.cache.set(path, d); }
+      if (!A.cur || A.cur.path !== path) return;
+      LY.path = path; LY.data = d; LY.lines = d.synced ? parseLrc(d.synced) : []; LY.idx = -1;
+      LY.tr = d.tr && d.tr.synced ? parseLrc(d.tr.synced).map((l) => l.text) : [];
+      if (LY.tr.length !== LY.lines.length) LY.tr = [];
+      LY.mode = d.tr ? d.tr.mode || 'orig' : 'orig';
+    }
+    function lfOpen() {
+      if (LF.el || !A.cur || !feat('lyrics') || !feat('lyricsFull')) return;
+      const el = document.createElement('div');
+      el.id = 'smkv-lf';
+      el.innerHTML = `<div class="lf-bg"></div><canvas class="lf-cv"></canvas><div class="lf-fx"></div>
+        <div class="lf-stage"><div class="lf-prev"></div><div class="lf-line"></div><div class="lf-tr"></div><div class="lf-next"></div></div>
+        <div class="lf-bar"><div class="lf-song"></div><span class="lf-sp"></span>
+          <select class="lf-style" title="Style">${lfAllowed().map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select>
+          <select class="lf-bgsel" title="Behind the words"><option value="cover">Album cover</option><option value="dark">Dark</option><option value="bars">Spectrum</option></select>
+          <label title="Less movement: no shaking or flicker"><input type="checkbox" class="lf-calm"> Calm</label>
+          <button class="lf-pv" title="Previous">⏮</button><button class="lf-pp" title="Play/Pause (space)">⏯</button><button class="lf-nx" title="Next">⏭</button>
+          <button class="lf-x" title="Close (Esc / L)">✕</button></div>`;
+      document.body.appendChild(el);
+      LF.el = el; LF.idx = -2; LF.path = null; LF.rain = null;
+      const st = el.querySelector('.lf-style'), bg = el.querySelector('.lf-bgsel'), calm = el.querySelector('.lf-calm');
+      st.value = lfStyle(); bg.value = LF.bg; calm.checked = LF.calm;
+      st.onchange = () => { lsSet('lfStyle', st.value); LF.idx = -2; LF.rain = null; };
+      bg.onchange = () => { LF.bg = bg.value; lsSet('lfBg', LF.bg); lfBg(); };
+      calm.onchange = () => { LF.calm = calm.checked; lsSet('lfCalm', LF.calm); };
+      el.querySelector('.lf-pv').onclick = aPrev; el.querySelector('.lf-nx').onclick = () => aNext(true); el.querySelector('.lf-pp').onclick = aToggle;
+      el.querySelector('.lf-x').onclick = lfClose;
+      const wake = () => { el.classList.add('ui'); clearTimeout(LF.hideT); LF.hideT = setTimeout(() => el.classList.remove('ui'), 2500); };
+      el.addEventListener('mousemove', wake); el.addEventListener('touchstart', wake, { passive: true }); wake();
+      if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+      lfLoad().then(() => { LF.idx = -2; });
+      LF.raf = requestAnimationFrame(lfFrame);
+    }
+    function lfClose() {
+      if (!LF.el) return;
+      cancelAnimationFrame(LF.raf); LF.raf = 0; clearTimeout(LF.hideT);
+      if (document.fullscreenElement === LF.el) document.exitFullscreen().catch(() => {});
+      LF.el.remove(); LF.el = null;
+    }
+    document.addEventListener('fullscreenchange', () => { if (LF.el && !document.fullscreenElement && LF.wasFs) lfClose(); LF.wasFs = !!(LF.el && document.fullscreenElement === LF.el); });
+    document.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.target.closest && e.target.closest('input,select,textarea'))) return;
+      if (LF.el) {
+        if (e.key === 'Escape' || e.key === 'l' || e.key === 'L') { e.preventDefault(); e.stopPropagation(); lfClose(); }
+        else if (e.key === ' ') { e.preventDefault(); e.stopPropagation(); aToggle(); }
+        return;
+      }
+      if ((e.key === 'l' || e.key === 'L') && A.cur && !$('#smkv-watch').classList.contains('show') && feat('lyricsFull') && feat('lyrics')) { e.preventDefault(); lfOpen(); }
+    }, true);
+    function lfBg() {
+      const b = LF.el && LF.el.querySelector('.lf-bg'); if (!b) return;
+      const img = A.cur && A.cur.cover ? coverUrl(A.cur.cover) : '';
+      b.style.backgroundImage = LF.bg === 'cover' && img ? `url("${img}")` : 'none';
+      LF.el.dataset.bg = LF.bg;
+    }
+    // a new line: drawn by its style
+    function lfLine(i) {
+      const el = LF.el, style = lfStyle(), stage = el.querySelector('.lf-stage');
+      el.dataset.style = style;
+      const lineEl = el.querySelector('.lf-line'), trEl = el.querySelector('.lf-tr'), prevEl = el.querySelector('.lf-prev'), nextEl = el.querySelector('.lf-next');
+      const l = i >= 0 ? LY.lines[i] : null;
+      const tr = i >= 0 ? LY.tr[i] || '' : '';
+      const showTr = LY.mode === 'tr' && tr; // the translation in place of the words
+      const nextI = LY.lines.findIndex((x, k) => k > i && x.text);
+      nextEl.textContent = nextI >= 0 && (style === 'karaoke' || style === 'minimal') ? lfClean(LY.mode === 'tr' && LY.tr[nextI] ? LY.tr[nextI] : LY.lines[nextI].text) : '';
+      // the old line leaves
+      if (LF.drawn !== style) { prevEl.textContent = ''; lineEl.textContent = ''; LF.drawn = style; } // another style: start clean
+      if (style === 'typewriter') {
+        const old = lineEl.textContent.replace(/▌$/, ''); if (old) { const p = document.createElement('div'); p.textContent = old; prevEl.appendChild(p); while (prevEl.children.length > 5) prevEl.firstChild.remove(); }
+      } else prevEl.textContent = '';
+      stage.classList.remove('in'); void stage.offsetWidth; stage.classList.add('in');
+      trEl.textContent = LY.mode === 'both' && tr ? lfClean(tr) : '';
+      if (!l || !l.text) { LF.words = []; lineEl.innerHTML = l ? '<span class="lf-gap">♪</span>' : ''; return; }
+      const W = lfWords(i);
+      if (showTr) { // the translation's own words, shared over the line's time
+        const segs = lfSeg(lfClean(tr), 'word').filter((w) => w !== ''), n = Math.max(1, segs.length), span = Math.max(0.3, (W.end - l.t) * 0.8);
+        W.words = segs.map((w, k) => ({ w, t: l.t + (k / n) * span })); W.text = lfClean(tr);
+      }
+      LF.words = W.words; LF.line = W; LF.chars = null;
+      const PAL = ['#ff2d75', '#ffe600', '#19e3ff', '#a3ff12', '#ff7a00'];
+      if (style === 'punk') {
+        const tilt = LF.calm ? 0 : (Math.random() * 6 - 3);
+        lineEl.style.transform = `rotate(${tilt.toFixed(1)}deg)`;
+        lineEl.innerHTML = W.words.map((x, k) => x.w.trim() ? `<span class="w${k % 4 === 1 ? ' blk' : ''}" style="--c:${PAL[(i + k) % PAL.length]};--r:${LF.calm ? 0 : (Math.random() * 14 - 7).toFixed(1)}deg">${esc(x.w)}</span>` : ' ').join('');
+      } else if (style === 'karaoke' || style === 'minimal' || style === 'neon') {
+        lineEl.style.transform = '';
+        lineEl.innerHTML = W.words.map((x) => x.w.trim() ? `<span class="w">${esc(x.w)}</span>` : esc(x.w)).join('');
+      } else { // glitch, matrix, typewriter: letter by letter, drawn each frame
+        lineEl.style.transform = '';
+        LF.chars = lfSeg(W.text, 'grapheme'); LF.lineT = l.t; LF.lineEnd = W.end;
+        lineEl.dataset.text = W.text;
+        lineEl.textContent = '';
+      }
+    }
+    const LF_GLYPHS = 'アイウエオカキクケコサシスセソタチツテトナニヌネノ0123456789#$%&@ABCDEFXZ';
+    const lfRnd = () => LF_GLYPHS[Math.floor(Math.random() * LF_GLYPHS.length)];
+    function lfFrame(now) {
+      if (!LF.el) return;
+      LF.raf = requestAnimationFrame(lfFrame);
+      if (LF.last && now - LF.last < 30) return; // ~30 a second is plenty
+      const dt = LF.last ? Math.min(0.1, (now - LF.last) / 1000) : 0.03; LF.last = now;
+      const el = LF.el;
+      if (!A.cur) return lfClose();
+      // another song: its lyrics, its cover, its name
+      if (LF.path !== A.cur.path) {
+        LF.path = A.cur.path; LF.idx = -2; lfBg();
+        el.querySelector('.lf-song').innerHTML = `<b>${esc(A.cur.title || A.cur.name || '')}</b> <span>${esc(A.cur.artist || '')}</span>`;
+        lfLoad().then(() => { LF.idx = -2; });
+      }
+      // the bass, and a kick when it jumps
+      const an = !A.el.paused ? mpAudio() : null;
+      if (an) {
+        if (MP.ctx.state === 'suspended') MP.ctx.resume().catch(() => {});
+        an.getByteFrequencyData(MP.freq);
+        let b = 0; for (let k = 1; k < 9; k++) b += MP.freq[k];
+        LF.bass = LF.bass * 0.4 + (b / 8 / 255) * 0.6;
+      } else LF.bass *= 0.85;
+      LF.avg = LF.avg * 0.95 + LF.bass * 0.05;
+      const kick = !LF.calm && LF.bass > 0.45 && LF.bass > LF.avg * 1.25 && now - LF.kickAt > 220;
+      if (kick) { LF.kickAt = now; el.classList.remove('kick'); void el.offsetWidth; el.classList.add('kick'); }
+      el.style.setProperty('--bass', LF.calm ? 0.2 : LF.bass.toFixed(3));
+      // the line now
+      const t = aTime() + 0.05, style = lfStyle();
+      if (!LY.lines.length) {
+        if (LF.idx !== -3) { LF.idx = -3; el.dataset.style = style; el.querySelector('.lf-line').innerHTML = `<span class="lf-gap">${LY.data && LY.data.plain ? 'These lyrics aren’t synced to the song' : LY.data ? 'No lyrics for this song' : 'Looking for lyrics…'}</span>`; el.querySelector('.lf-tr').textContent = ''; }
+      } else {
+        let i = -1; for (let k = 0; k < LY.lines.length && LY.lines[k].t <= t; k++) i = k;
+        if (i !== LF.idx) { LF.idx = i; lfLine(i); }
+      }
+      const lineEl = el.querySelector('.lf-line');
+      // words as they're sung
+      if (style === 'punk' || style === 'karaoke' || style === 'minimal' || style === 'neon') {
+        const spans = lineEl.querySelectorAll('.w'); let k = 0;
+        LF.words.forEach((x) => { if (!x.w.trim()) return; const s = spans[k++]; if (!s) return;
+          if (style === 'karaoke') { const nx = LF.words.find((y) => y.t > x.t && y.w.trim()); const end = nx ? nx.t : (LF.line ? LF.line.end : x.t + 1); s.style.setProperty('--p', Math.max(0, Math.min(100, (t - x.t) / Math.max(0.15, end - x.t) * 100)).toFixed(1) + '%'); }
+          else s.classList.toggle('on', t >= x.t || style === 'minimal' || style === 'neon'); });
+      } else if (LF.chars && style !== 'punk') {
+        const n = LF.chars.length, span = Math.max(0.4, ((LF.lineEnd || LF.lineT + 3) - LF.lineT) * (style === 'typewriter' ? 0.7 : 0.35));
+        const done = Math.max(0, Math.min(n, Math.floor((t - LF.lineT) / span * n)));
+        if (style === 'typewriter') lineEl.innerHTML = esc(LF.chars.slice(0, done).join('')) + '<span class="cur">▌</span>';
+        else { // glitch / matrix: the rest still scrambled
+          const settled = LF.calm ? n : done, out = [];
+          for (let k = 0; k < n; k++) out.push(k < settled || !LF.chars[k].trim() ? esc(LF.chars[k]) : `<span class="sc">${lfRnd()}</span>`);
+          lineEl.innerHTML = out.join('');
+          if (style === 'glitch') lineEl.dataset.text = LF.chars.slice(0, settled).join('');
+        }
+      }
+      lfCanvas(style, dt);
+    }
+    // the drawn backgrounds: matrix rain, the neon grid, spectrum bars
+    function lfCanvas(style, dt) {
+      const cv = LF.el.querySelector('.lf-cv'), W = cv.clientWidth, H = cv.clientHeight;
+      if (!W || !H) return;
+      if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; LF.rain = null; }
+      const g = cv.getContext('2d');
+      if (style === 'matrix') {
+        const fs = 18, cols = Math.ceil(W / fs);
+        if (!LF.rain || LF.rain.length !== cols) { LF.rain = Array.from({ length: cols }, () => Math.random() * H / fs); g.fillStyle = '#000'; g.fillRect(0, 0, W, H); }
+        g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(0, 0, W, H);
+        g.font = fs + 'px monospace';
+        const sp = (LF.calm ? 0.25 : 0.6 + LF.bass * 1.6) * dt * 30;
+        for (let c = 0; c < cols; c++) {
+          const y = LF.rain[c] * fs;
+          g.fillStyle = Math.random() < 0.08 ? '#d8ffd8' : `rgba(0,${170 + Math.floor(LF.bass * 85)},70,0.9)`;
+          g.fillText(lfRnd(), c * fs, y);
+          LF.rain[c] = y > H && Math.random() > 0.97 ? 0 : LF.rain[c] + sp;
+        }
+        return;
+      }
+      g.clearRect(0, 0, W, H);
+      if (style === 'neon') { // synthwave: a sun, a moving grid
+        const hz = H * 0.62;
+        const sun = g.createLinearGradient(0, hz - H * 0.32, 0, hz); sun.addColorStop(0, 'rgba(255,214,0,.55)'); sun.addColorStop(1, 'rgba(255,0,140,.35)');
+        g.fillStyle = sun; g.beginPath(); g.arc(W / 2, hz, H * 0.26, Math.PI, 0); g.fill();
+        g.strokeStyle = `rgba(255,40,200,${0.35 + LF.bass * 0.5})`; g.lineWidth = 1.5;
+        LF.grid = ((LF.grid || 0) + dt * (LF.calm ? 0.15 : 0.5 + LF.bass)) % 1;
+        for (let k = 0; k < 14; k++) { const f = (k + LF.grid) / 14, y = hz + (H - hz) * f * f; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+        for (let k = -12; k <= 12; k++) { g.beginPath(); g.moveTo(W / 2 + k * 18, hz); g.lineTo(W / 2 + k * W / 6, H); g.stroke(); }
+        return;
+      }
+      if (LF.bg === 'bars' && MP.freq) {
+        const n = 64, bw = W / n;
+        for (let k = 0; k < n; k++) { const v = MP.freq[Math.floor(k * 180 / n) + 1] / 255, h = v * H * 0.45;
+          g.fillStyle = `hsla(${(k * 5 + 300) % 360},90%,60%,0.35)`; g.fillRect(k * bw + 1, H - h, bw - 2, h); }
+      }
     }
 
 
@@ -7609,6 +7837,76 @@ body.smkv-video-mode.smkv-audio-on #smkv-app{height:100vh}
 .smkv-lyrics{flex:1 1 320px;min-width:260px;max-width:520px;align-self:stretch;display:flex;flex-direction:column;background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.015));border:1px solid #1f242d;border-radius:16px;padding:6px 4px 8px;min-height:300px;max-height:min(62vh,460px)}
 .smkv-lyr-lines{flex:1;overflow-y:auto;padding:28% 18px 40%;scrollbar-width:none;-webkit-mask-image:linear-gradient(180deg,transparent,#000 18%,#000 80%,transparent);mask-image:linear-gradient(180deg,transparent,#000 18%,#000 80%,transparent)}
 .smkv-lyr-lines::-webkit-scrollbar{display:none}
+#smkv-lf{position:fixed;inset:0;z-index:60;background:#05060a;color:#fff;overflow:hidden;font-family:system-ui,'Segoe UI',sans-serif;cursor:none}
+#smkv-lf.ui{cursor:default}
+#smkv-lf .lf-bg{position:absolute;inset:-40px;background:center/cover no-repeat;filter:blur(34px) brightness(.38) saturate(1.3);transform:scale(calc(1.05 + var(--bass,0)*.06));transition:transform .12s}
+#smkv-lf .lf-cv{position:absolute;inset:0;width:100%;height:100%}
+#smkv-lf .lf-fx{position:absolute;inset:0;pointer-events:none}
+#smkv-lf .lf-stage{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:6vh 7vw;text-align:center}
+#smkv-lf .lf-line{font-size:clamp(28px,6.2vw,92px);font-weight:800;line-height:1.15;max-width:92vw;word-break:break-word}
+#smkv-lf .lf-tr{font-size:clamp(16px,2.6vw,36px);opacity:.75;margin-top:2.2vh;max-width:85vw}
+#smkv-lf .lf-next{font-size:clamp(16px,2.4vw,32px);opacity:.3;margin-top:5vh;font-weight:700}
+#smkv-lf .lf-prev{opacity:.35}
+#smkv-lf .lf-gap{opacity:.5}
+#smkv-lf .lf-bar{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;gap:10px;padding:14px 18px;background:linear-gradient(180deg,rgba(0,0,0,.7),transparent);opacity:0;transition:opacity .3s;font-size:14px;flex-wrap:wrap}
+#smkv-lf.ui .lf-bar{opacity:1}
+#smkv-lf .lf-bar .lf-sp{flex:1}
+#smkv-lf .lf-bar select,#smkv-lf .lf-bar button{background:rgba(20,22,28,.85);color:#e8ecf2;border:1px solid #3a4250;border-radius:6px;padding:5px 9px;font:inherit;cursor:pointer}
+#smkv-lf .lf-song span{opacity:.65;margin-left:6px}
+#smkv-lf.kick .lf-stage{animation:lf-kick .18s}
+@keyframes lf-kick{0%{transform:scale(1)}40%{transform:scale(1.035)}100%{transform:scale(1)}}
+/* pop-punk: words slam in, tilted, on torn colour blocks, halftone dots, the screen shakes on the drums */
+#smkv-lf[data-style=punk]{background:#111}
+#smkv-lf[data-style=punk] .lf-fx{background:radial-gradient(rgba(255,255,255,.09) 1.2px,transparent 1.6px) 0 0/9px 9px}
+#smkv-lf[data-style=punk] .lf-line{font-family:Impact,'Anton','Arial Black','Haettenschweiler',sans-serif;font-weight:900;text-transform:uppercase;letter-spacing:.01em;font-size:clamp(34px,8vw,128px);line-height:1.02}
+#smkv-lf[data-style=punk] .lf-line .w{display:inline-block;opacity:0;transform:scale(2.4) rotate(var(--r));margin:0 .08em;text-shadow:.06em .06em 0 #000,-.02em -.02em 0 var(--c)}
+#smkv-lf[data-style=punk] .lf-line .w.on{opacity:1;transform:rotate(var(--r));transition:transform .16s cubic-bezier(.2,1.6,.4,1),opacity .08s}
+#smkv-lf[data-style=punk] .lf-line .w.blk{background:var(--c);color:#111;padding:0 .14em;text-shadow:none;clip-path:polygon(2% 6%,98% 0,100% 92%,4% 100%,0 40%)}
+#smkv-lf[data-style=punk].kick .lf-stage{animation:lf-shake .2s}
+@keyframes lf-shake{0%,100%{transform:translate(0)}20%{transform:translate(-8px,4px) rotate(-.6deg)}40%{transform:translate(7px,-5px)}60%{transform:translate(-5px,-3px) rotate(.5deg)}80%{transform:translate(4px,5px)}}
+/* glitch: split colours, sliced, scrambled letters, scanlines */
+#smkv-lf[data-style=glitch]{background:#07070b}
+#smkv-lf[data-style=glitch] .lf-fx{background:repeating-linear-gradient(0deg,rgba(255,255,255,.05) 0 1px,transparent 1px 3px)}
+#smkv-lf[data-style=glitch] .lf-line{font-family:'Courier New',monospace;position:relative;letter-spacing:.02em}
+#smkv-lf[data-style=glitch] .lf-line::before,#smkv-lf[data-style=glitch] .lf-line::after{content:attr(data-text);position:absolute;inset:0;pointer-events:none}
+#smkv-lf[data-style=glitch] .lf-line::before{color:#ff004c;transform:translate(calc(-3px - var(--bass)*10px),0);clip-path:inset(10% 0 55% 0);animation:lf-g1 2.3s infinite steps(1)}
+#smkv-lf[data-style=glitch] .lf-line::after{color:#00e5ff;transform:translate(calc(3px + var(--bass)*10px),0);clip-path:inset(55% 0 8% 0);animation:lf-g2 1.7s infinite steps(1)}
+@keyframes lf-g1{0%{clip-path:inset(10% 0 55% 0)}30%{clip-path:inset(40% 0 30% 0)}60%{clip-path:inset(70% 0 5% 0)}80%{clip-path:inset(5% 0 80% 0)}}
+@keyframes lf-g2{0%{clip-path:inset(55% 0 8% 0)}25%{clip-path:inset(20% 0 60% 0)}55%{clip-path:inset(80% 0 2% 0)}85%{clip-path:inset(35% 0 40% 0)}}
+#smkv-lf[data-style=glitch] .sc{color:#7cf;opacity:.8}
+#smkv-lf[data-style=glitch].kick .lf-line{animation:lf-jit .15s steps(2)}
+@keyframes lf-jit{0%{transform:translate(6px,-2px) skewX(8deg)}50%{transform:translate(-6px,2px) skewX(-6deg)}100%{transform:none}}
+/* matrix: green, decoding from falling glyphs */
+#smkv-lf[data-style=matrix] .lf-bg{display:none}
+#smkv-lf[data-style=matrix] .lf-line{font-family:'Courier New',monospace;color:#b9ffc9;text-shadow:0 0 8px #00ff66,0 0 22px #00aa44;background:rgba(0,0,0,.55);padding:.15em .4em;border-radius:6px}
+#smkv-lf[data-style=matrix] .sc{color:#00ff66;opacity:.7}
+#smkv-lf[data-style=matrix] .lf-tr{color:#7dffa6;font-family:'Courier New',monospace}
+/* karaoke: each word fills as it's sung */
+#smkv-lf[data-style=karaoke] .lf-line .w{background:linear-gradient(90deg,#ffd84d var(--p,0%),rgba(255,255,255,.38) var(--p,0%));-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-stroke:.5px rgba(0,0,0,.25)}
+/* neon: glowing tubes over a synthwave grid */
+#smkv-lf[data-style=neon]{background:linear-gradient(180deg,#120024 0%,#2a0040 55%,#07000f 62%)}
+#smkv-lf[data-style=neon] .lf-bg{display:none}
+#smkv-lf[data-style=neon] .lf-stage{justify-content:flex-start;padding-top:16vh}
+#smkv-lf[data-style=neon] .lf-line{color:#fff;text-shadow:0 0 4px #fff,0 0 calc(10px + var(--bass)*30px) #ff2bd6,0 0 calc(24px + var(--bass)*40px) #ff2bd6,0 0 48px #7a00ff;animation:lf-flick 4s infinite}
+#smkv-lf[data-style=neon] .lf-tr{color:#7ff6ff;text-shadow:0 0 8px #00e5ff}
+@keyframes lf-flick{0%,19%,22%,62%,64%,100%{opacity:1}20%,63%{opacity:.55}}
+/* typewriter: a terminal, letter by letter, the lines before scrolling up */
+#smkv-lf[data-style=typewriter]{background:#0b0c0a}
+#smkv-lf[data-style=typewriter] .lf-bg{display:none}
+#smkv-lf[data-style=typewriter] .lf-fx{background:radial-gradient(ellipse at center,transparent 60%,rgba(0,0,0,.6)),repeating-linear-gradient(0deg,rgba(255,176,0,.04) 0 1px,transparent 1px 3px)}
+#smkv-lf[data-style=typewriter] .lf-stage{align-items:flex-start;text-align:left;justify-content:flex-end;padding-bottom:30vh}
+#smkv-lf[data-style=typewriter] .lf-line,#smkv-lf[data-style=typewriter] .lf-prev{font-family:'Courier New',monospace;color:#ffb000;text-shadow:0 0 6px rgba(255,176,0,.6);font-weight:700}
+#smkv-lf[data-style=typewriter] .lf-line{font-size:clamp(24px,4.4vw,64px)}
+#smkv-lf[data-style=typewriter] .lf-prev{font-size:clamp(16px,2.4vw,32px);opacity:.45;margin-bottom:2vh}
+#smkv-lf[data-style=typewriter] .cur{animation:lf-blink 1s steps(1) infinite}
+@keyframes lf-blink{50%{opacity:0}}
+/* minimal: big, clean, fading in */
+#smkv-lf[data-style=minimal] .lf-stage.in .lf-line{animation:lf-fade .55s ease-out}
+@keyframes lf-fade{from{opacity:0;filter:blur(10px);transform:translateY(18px)}to{opacity:1;filter:none;transform:none}}
+#smkv-lf[data-style=punk] .lf-stage.in .lf-tr,#smkv-lf[data-style=karaoke] .lf-stage.in .lf-line{animation:lf-fade .35s ease-out}
+#smkv-lf[data-bg=dark] .lf-bg{background-image:none!important}
+@media (prefers-reduced-motion:reduce){#smkv-lf *{animation-duration:.01s!important}}
+
 .smkv-lyr-lines p{margin:0;padding:7px 6px;font-size:21px;font-weight:700;line-height:1.3;color:rgba(255,255,255,.32);cursor:pointer;border-radius:8px;transition:color .25s,transform .25s;transform-origin:left center}
 .smkv-lyr-lines p:hover{color:rgba(255,255,255,.6)}
 .smkv-lyr-lines p.on{color:#fff;transform:scale(1.03)}

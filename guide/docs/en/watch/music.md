@@ -31,6 +31,22 @@ Songs an admin had translated also show **Original / Both / Translation** under 
 
 When an admin had a song's lyrics translated, **Original / Both / Translation** under them switch how they show (in the apps: 🌐 at the top of the lyrics) — for as long as the song plays; each song opens the way the admin set it. See [Subtitle translation → Song lyrics](../admin/subtitles.md#lyrics).
 
+## Lyrics on the whole screen {#lyrics-full}
+
+On the web, **⛶** next to 🎤 on *Now playing* (or **L** anywhere while a song plays) puts the synced lyrics on the whole screen, line by line as they're sung. Move the mouse for the bar at the top: the **style**, what's **behind the words** (the album cover, dark, or a spectrum), **Calm**, ⏮ ⏯ ⏭ and ✕. **Esc** or **L** closes it; space plays / pauses.
+
+| Style | What it does |
+|---|---|
+| **Pop-punk** | Words slam in one at a time, tilted, some on torn colour blocks, over halftone dots — the screen shakes on the drums |
+| **Glitch** | Letters scramble then settle, the colours split and slice, scanlines |
+| **Matrix** | Green glyphs rain behind; the line decodes out of them |
+| **Karaoke** | Each word fills with colour as it's sung; the next line waits below |
+| **Neon** | Glowing tubes that flicker, over a moving synthwave grid and sun |
+| **Typewriter** | Typed out letter by letter on an amber terminal; the lines before scroll up |
+| **Minimal** | Big and clean, each line fading in |
+
+The style is kept in this browser. The effects follow the music's bass (for songs from this server); **Calm** turns the shaking and flicker off (it starts on when your system asks for less motion). A translated song follows its Original / Both / Translation choice. Words get their own times from lyrics that have them (enhanced LRC); otherwise a line's time is shared out between its words. Everything is drawn by your browser. Admins can turn it off, or pick which styles listeners may use, under *Features → Full-screen lyrics*.
+
 ## Playlists
 
 Everyone can make their own playlists:
