@@ -453,6 +453,8 @@
       <label title="A Trailer button on films and series: the trailer on YouTube, found through TMDB"><input type="checkbox" name="trl"> Trailers</label>
       <label title="Play on… → a TV straight from a phone or the web, with no PC at home: the TV fetches the file from this server with a token for that one file (a few hours, read-only)"><input type="checkbox" name="tvc"> Play on TV without a PC</label>
       <label title="For those TVs, this server turns sound they can't play (DTS, TrueHD) into AC3 — the picture is copied, never re-encoded. Off: such files can only go through a PC at home"><input type="checkbox" name="tvconv"> …and convert their sound here</label>
+      <label title="Many TVs' players (LG's too) can't open https links: they say “Resource not found”. On: the TV gets a plain http link to the same port (this server answers http there too) — a link for one file, for 12 hours. Off: https like everything else"><input type="checkbox" name="tvhttp"> …give TVs an http link</label>
+      <label title="Optional: the address TVs fetch from, when it isn't the one the phone uses (e.g. http://192.168.1.10:8080 for a server at home). Empty: the phone's own address, over http"><span class="dim">TV address</span> <input name="tvbase" placeholder="(the phone's, over http)" style="width:220px"></label>
       <label title="People may make a playlist public: the others see it in Listen now → Playlists from others (only the songs from libraries they can open)"><input type="checkbox" name="pubpl"> Public playlists</label>
       <label title="People may put a picture or GIF of their own behind their music player (🎨 → Background)"><input type="checkbox" name="plbg"> Player backgrounds, up to <input type="number" name="plbgmb" min="1" max="50" style="width:52px"> MB</label>
       <span class="sp" style="flex:1"></span>
@@ -472,6 +474,7 @@
         <label>Into <input name="lang" list="st-langs" style="width:70px" placeholder="th"></label><datalist id="st-langs"></datalist>
         <label title="Subtitle lines sent in one request: more is faster and cheaper, fewer is steadier with small models">Lines per request <input type="number" name="batch" min="5" max="200" style="width:64px"></label>
         <label title="Lines just before each part, sent along so the translator follows the conversation (0: none)">Earlier lines for context <input type="number" name="context" min="0" max="60" style="width:58px"></label>
+        <label title="LLMs get the earlier lines with how they were translated (original ⇒ translation), so names, pronouns and how people speak stay the same from one part to the next. A little more text each part."><input type="checkbox" name="pairs"> with their translation</label>
         <label title="Tell the translator which film or series it is: title, genres, what it's about, the main cast and who they play (from TMDB) — so it knows who's talking and how they'd say it"><input type="checkbox" name="about"> Send the film's / series' details</label>
       </div>
       <div style="margin:4px 16px 0;font-weight:600">LLM API <span class="dim" style="font-weight:normal">— any OpenAI-compatible one</span></div>
@@ -1334,7 +1337,7 @@
       const ff = $('#feat-form'), fe = st.features;
       if (document.activeElement.form !== ff) {
         ff.lyrics.checked = fe.lyrics; ff.trick.checked = fe.trickplay; ff.req.checked = fe.requests; ff.trl.checked = fe.trailers !== false;
-        ff.tvc.checked = fe.tvCast !== false; ff.tvconv.checked = fe.tvConvert !== false; ff.tvconv.disabled = !ff.tvc.checked;
+        ff.tvc.checked = fe.tvCast !== false; ff.tvconv.checked = fe.tvConvert !== false; ff.tvconv.disabled = !ff.tvc.checked; ff.tvhttp.checked = fe.tvHttp !== false; ff.tvhttp.disabled = !ff.tvc.checked; ff.tvbase.value = fe.tvBase || '';
         ff.pubpl.checked = fe.publicPlaylists !== false;
         if (st.playerBg) { ff.plbg.checked = st.playerBg.on; ff.plbgmb.value = st.playerBg.maxMB; }
         const src = fe.lyricsSource || '';
@@ -1904,14 +1907,14 @@
   $('#tor-q').oninput = () => { pageReset('tor'); if (torData) renderTorrents(torData); };
   $('#feat-form').lsrc.onchange = (e) => { const f = e.target.form; f.lurl.hidden = f.lsrc.value !== 'custom'; if (!f.lurl.hidden) f.lurl.focus(); };
   $('#feat-form').lyrics.onchange = (e) => { e.target.form.lsrc.disabled = !e.target.checked; };
-  $('#feat-form').tvc.onchange = (e) => { e.target.form.tvconv.disabled = !e.target.checked; };
+  $('#feat-form').tvc.onchange = (e) => { e.target.form.tvconv.disabled = e.target.form.tvhttp.disabled = !e.target.checked; };
   $('#feat-form').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
     const src = f.lsrc.value === 'custom' ? f.lurl.value.trim() : f.lsrc.value;
     if (f.lsrc.value === 'custom' && !/^https?:\/\//.test(src)) return toast('Enter the server address (http:// or https://)');
     try {
-      renderMeta(await api('admin/settings', { method: 'POST', body: { lyrics: f.lyrics.checked, lyricsSource: src, trickplay: f.trick.checked, requests: f.req.checked, trailers: f.trl.checked, tvCast: f.tvc.checked, tvConvert: f.tvconv.checked, publicPlaylists: f.pubpl.checked, playerBgOn: f.plbg.checked, playerBgMaxMB: +f.plbgmb.value || 8 } }));
+      renderMeta(await api('admin/settings', { method: 'POST', body: { lyrics: f.lyrics.checked, lyricsSource: src, trickplay: f.trick.checked, requests: f.req.checked, trailers: f.trl.checked, tvCast: f.tvc.checked, tvConvert: f.tvconv.checked, tvHttp: f.tvhttp.checked, tvBase: f.tvbase.value, publicPlaylists: f.pubpl.checked, playerBgOn: f.plbg.checked, playerBgMaxMB: +f.plbgmb.value || 8 } }));
       document.activeElement.blur(); toast('Saved');
     } catch (x) { toast(x.message); }
   };
@@ -3209,7 +3212,7 @@
     let d; try { d = await api('admin/subtr'); } catch { return; }
     const f = $('#st-form');
     f.on.checked = d.on; f.side.checked = !d.noSidecars; f.srt.checked = d.writeSrt;
-    f.lang.value = d.lang; f.batch.value = d.batch; f.context.value = d.context; f.about.checked = d.about; f.apiUrl.value = d.apiUrl || ''; f.apiModel.value = d.apiModel || ''; f.pcModel.value = d.pcModel || ''; f.pcCtx.value = d.pcCtx || ''; f.notes.value = d.notes || '';
+    f.lang.value = d.lang; f.batch.value = d.batch; f.context.value = d.context; f.about.checked = d.about; f.pairs.checked = d.pairs !== false; f.apiUrl.value = d.apiUrl || ''; f.apiModel.value = d.apiModel || ''; f.pcModel.value = d.pcModel || ''; f.pcCtx.value = d.pcCtx || ''; f.notes.value = d.notes || '';
     f.apiVisionModel.value = d.apiVisionModel || ''; f.pcVisionModel.value = d.pcVisionModel || '';
     f.apiKey.value = ''; f.deeplKey.value = '';
     f.apiKey.placeholder = d.apiKeySet ? 'API key — saved (type to change)' : 'API key';
@@ -3222,7 +3225,7 @@
   $('#st-form').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target, body = { on: f.on.checked, noSidecars: !f.side.checked, writeSrt: f.srt.checked, lang: f.lang.value, batch: +f.batch.value || 40,
-      context: +f.context.value || 0, about: f.about.checked,
+      context: +f.context.value || 0, about: f.about.checked, pairs: f.pairs.checked,
       apiUrl: f.apiUrl.value, apiModel: f.apiModel.value, pcModel: f.pcModel.value, pcCtx: +f.pcCtx.value || 0, notes: f.notes.value, apiVisionModel: f.apiVisionModel.value, pcVisionModel: f.pcVisionModel.value };
     if (f.apiKey.value) body.apiKey = f.apiKey.value === '-' ? '' : f.apiKey.value;
     if (f.deeplKey.value) body.deeplKey = f.deeplKey.value === '-' ? '' : f.deeplKey.value;
@@ -3273,6 +3276,7 @@
           <label title="Also when it already has subtitles in that language (its own, a .srt beside it, or translated before — that translation is replaced)"><input type="checkbox" id="sd-redo"> translate anyway, even if it has them already</label></div>
         <div style="margin-top:10px"><b>Who is talking</b> <span class="dim">(videos — helps with ครับ/ค่ะ, ผม/ฉัน/กู, who's senior)</span><br>
           <label><input type="checkbox" id="sd-chars"> work out the characters first</label> <label><input type="checkbox" id="sd-rebuild"> make the sheet again</label> <button type="button" id="sd-sheet">👥 Characters…</button><br>
+          <label title="Before translating, the translator reads this video's whole script once and writes short notes: what happens, who is who to whom (whose father, sister, boss…), names. They go with every part. Kept per video; made again with “make the sheet again”."><input type="checkbox" id="sd-story" checked> read the whole story first</label> <label title="Also send the whole script with every part — the most context, but many more tokens (about one script's worth per part)."><input type="checkbox" id="sd-whole"> send the whole script with every part (many more tokens)</label><br>
           <select id="sd-voices" style="margin-top:6px;max-width:100%"><option value="">Don't listen to the voices</option>
             <option value="pitch">Listen on the server — a man's or a woman's voice, line by line</option>
             <option value="pc"${d.pc.voices ? '' : ' disabled'}>Your PC — who speaks when (pyannote / WhisperX)${d.pc.voices ? '' : d.pc.online ? ' (set its voices program on Delos Bridge)' : ' (not connected)'}</option></select>
@@ -3336,12 +3340,13 @@
       // DeepL takes no instructions: who's talking isn't listened to for it
       const engNow = () => (body.querySelector('input[name=eng]:checked') || {}).value;
       const voicesSel = body.querySelector('#sd-voices');
-      const deeplVoices = () => { if (!voicesSel) return; const d = engNow() === 'deepl'; voicesSel.disabled = d; voicesSel.title = d ? "DeepL can't use who's talking — the voices aren't listened to" : ''; };
+      const deeplVoices = () => { if (!voicesSel) return; const d = engNow() === 'deepl'; voicesSel.disabled = d; voicesSel.title = d ? "DeepL can't use who's talking — the voices aren't listened to" : ''; for (const x of ['#sd-story', '#sd-whole']) { const c = body.querySelector(x); if (c) c.disabled = d; } };
       body.querySelectorAll('input[name=eng]').forEach((r) => r.addEventListener('change', deeplVoices)); deeplVoices();
       const req = () => { const e = body.querySelector('input[name=eng]:checked'), src = body.querySelector('#sd-src').value;
         return { paths, title, engine: e && e.value, ocr: body.querySelector('#sd-ocr').value, source: src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value,
           redo: body.querySelector('#sd-redo').checked, lyricsMode: body.querySelector('#sd-mode').value,
-          voices: engNow() === 'deepl' ? '' : body.querySelector('#sd-voices').value, characters: body.querySelector('#sd-chars').checked, rebuild: body.querySelector('#sd-rebuild').checked }; };
+          voices: engNow() === 'deepl' ? '' : body.querySelector('#sd-voices').value, characters: body.querySelector('#sd-chars').checked, rebuild: body.querySelector('#sd-rebuild').checked,
+          story: engNow() !== 'deepl' && body.querySelector('#sd-story').checked, whole: engNow() !== 'deepl' && body.querySelector('#sd-whole').checked }; };
       body.querySelector('#sd-sheet').onclick = async () => {
         const sb = body.querySelector('#sd-sheetbox');
         let c; try { c = await api('admin/subtr/characters', { method: 'POST', body: { paths } }); } catch (x) { return toast(x.message); }

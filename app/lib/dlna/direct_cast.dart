@@ -433,6 +433,7 @@ class DirectCast extends ChangeNotifier {
     final tok = await api.tvToken(path);
     final tvt = '${tok['token'] ?? ''}';
     if (tvt.isEmpty) throw StateError("The server didn't give a TV token");
+    final base = '${tok['base'] ?? ''}'; // plain http for the TV, when the server says so
     if (conv && tok['convert'] == false) {
       throw StateError("This file's sound needs converting for the TV, and the server doesn't do that for TVs — play it through a PC at home");
     }
@@ -440,10 +441,10 @@ class DirectCast extends ChangeNotifier {
     final String uri, mime;
     if (conv) {
       final bad = s?.dlnaBadAudio ?? const ['dts', 'truehd'];
-      uri = api.tvStreamUrl(path, audio: idx, start: start > 5 ? start : 0, bad: bad, tvt: tvt);
+      uri = api.tvStreamUrl(path, audio: idx, start: start > 5 ? start : 0, bad: bad, tvt: tvt, base: base);
       mime = 'video/x-matroska';
     } else {
-      uri = api.tvRawUrl(path, tvt);
+      uri = api.tvRawUrl(path, tvt, base: base);
       mime = mimeOf(path);
     }
     final title = _label(lib, it, d);

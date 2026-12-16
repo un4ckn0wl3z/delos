@@ -91,3 +91,27 @@ func TestTVToken(t *testing.T) {
 		t.Errorf("revoked: %d", c)
 	}
 }
+
+// TVs get plain http on the same port when the phone talks https (many TVs can't open https).
+func TestTVBase(t *testing.T) {
+	dir := t.TempDir()
+	s := &Server{settings: NewSettingsStore(dir)}
+	r := httptest.NewRequest("POST", "https://delos.example:26480/api/tvtoken", nil)
+	if got := s.tvBase(r); got != "http://delos.example:26480" {
+		t.Fatalf("https: %q", got)
+	}
+	if got := s.tvBase(httptest.NewRequest("POST", "http://box:8080/api/tvtoken", nil)); got != "" {
+		t.Fatalf("http: %q", got)
+	}
+	st := s.settings.Get()
+	st.TVHTTPSOnly = true
+	s.settings.Set(st)
+	if got := s.tvBase(r); got != "" {
+		t.Fatalf("https only: %q", got)
+	}
+	st.TVBase = "http://192.168.1.10:8080"
+	s.settings.Set(st)
+	if got := s.tvBase(r); got != "http://192.168.1.10:8080" {
+		t.Fatalf("set: %q", got)
+	}
+}

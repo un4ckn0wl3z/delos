@@ -116,7 +116,7 @@ func (s *Server) handleTVToken(w http.ResponseWriter, r *http.Request) {
 				out[p] = s.makeTVToken(me, gen, p, exp)
 			}
 		}
-		writeJSON(w, 200, map[string]any{"tokens": out, "exp": exp.Unix(), "convert": !st.TVConvertOff})
+		writeJSON(w, 200, map[string]any{"tokens": out, "exp": exp.Unix(), "convert": !st.TVConvertOff, "base": s.tvBase(r)})
 		return
 	}
 	if b.Path == "" || !s.canOpen(me, b.Path) {
@@ -129,5 +129,20 @@ func (s *Server) handleTVToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	exp := time.Now().Add(tvTokenTTL)
-	writeJSON(w, 200, map[string]any{"token": s.makeTVToken(me, gen, b.Path, exp), "exp": exp.Unix(), "convert": !st.TVConvertOff})
+	writeJSON(w, 200, map[string]any{"token": s.makeTVToken(me, gen, b.Path, exp), "exp": exp.Unix(), "convert": !st.TVConvertOff, "base": s.tvBase(r)})
+}
+
+// tvBase: where the TV fetches the file from, when it isn't where the phone talks to the server.
+// Many TVs' players (LG's among them) can't open https links — "716 Resource not found" — so with
+// https on, TVs get plain http on the same port (served there too, tls.go), unless an admin says
+// otherwise. "" = the phone's own address.
+func (s *Server) tvBase(r *http.Request) string {
+	st := s.settings.Get()
+	if st.TVBase != "" {
+		return st.TVBase
+	}
+	if st.TVHTTPSOnly || !secureReq(r) || r.Host == "" {
+		return ""
+	}
+	return "http://" + r.Host
 }

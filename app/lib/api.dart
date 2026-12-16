@@ -501,16 +501,24 @@ class Api {
 
   String rawUrl(String path) => _u('raw', {'path': path, 'token': settings.token ?? ''}).toString();
 
-  /// A TV token for playing [path] on a TV straight from this device (tvcast.go): {token, exp, convert}.
+  /// A TV token for playing [path] on a TV straight from this device (tvcast.go): {token, exp, convert,
+  /// base}. base: where the TV fetches from when it isn't this app's address (plain http: many TVs
+  /// can't open https links), else empty.
   Future<Map> tvToken(String path) async => await _req('POST', 'tvtoken', body: {'path': path}) as Map;
 
+  /// A link for a TV: on [base] (from [tvToken]) when there is one, else on this app's address.
+  Uri _tv(String? base, String path, Map<String, String> q) {
+    if (base == null || base.isEmpty) return _u(path, q);
+    return Uri.parse(base.endsWith('/') ? base : '$base/').resolve('api/$path').replace(queryParameters: q);
+  }
+
   /// The file as it is, for a TV (with a TV token instead of this session).
-  String tvRawUrl(String path, String tvt) => _u('raw', {'path': path, 'tvt': tvt}).toString();
+  String tvRawUrl(String path, String tvt, {String? base}) => _tv(base, 'raw', {'path': path, 'tvt': tvt}).toString();
 
   /// For TVs (DLNA via this PC): video as it is, audio → AC3, Matroska with the subtitles, from [start].
   /// A TV's stream (DLNA): video copied, every audio track ([audio] first), those in [bad] as AC3.
   /// [tvt]: a TV token (Play on… straight from a phone) instead of this session's.
-  String tvStreamUrl(String path, {required int audio, required double start, List<String> bad = const ['dts', 'truehd'], String? tvt}) => _u('stream', {
+  String tvStreamUrl(String path, {required int audio, required double start, List<String> bad = const ['dts', 'truehd'], String? tvt, String? base}) => _tv(base, 'stream', {
         'path': path,
         'audio': '$audio',
         'aall': '1',

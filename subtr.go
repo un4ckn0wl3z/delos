@@ -51,6 +51,7 @@ type SubTrSettings struct {
 	PCCtx      int    `json:"pcCtx,omitempty"`   // Ollama's context length (num_ctx) sent with each request; 0 = Ollama's own setting
 	Batch      int    `json:"batch,omitempty"`   // lines per request, 0 = 40
 	Context    int    `json:"context,omitempty"` // earlier lines sent along, 0 = 15, -1 = none
+	NoPairs    bool   `json:"noPairs,omitempty"` // the earlier lines go without how they were translated
 	NoAbout    bool   `json:"noAbout,omitempty"` // don't send the film's / series' TMDB info
 	Notes      string `json:"notes,omitempty"`   // style, names to keep…
 	WriteSrt   bool   `json:"writeSrt,omitempty"`
@@ -358,6 +359,7 @@ type (
 	ctxKeySent    struct{} // func(system, user string): told what's sent
 	ctxKeyPreview struct{} // set: build the request, send nothing (errPreview)
 	ctxKeyLyrics  struct{} // set: these are song lyrics
+	ctxKeyPairs   struct{} // set: the earlier lines come with how they were translated
 )
 
 var errPreview = errors.New("preview")
@@ -381,11 +383,12 @@ type subTr struct {
 	pc      pcWorker // Delos Bridge on the admin's PC
 	browser pcWorker // an admin's open page (Tesseract)
 	sheets  sheetStore
+	stories sheetStore // story notes, per file (voices.go)
 	audio   audioFiles
 }
 
 func newSubTr(dataDir string) *subTr {
-	return &subTr{store: openTrStore(dataDir), pc: pcWorker{who: "your PC"}, browser: pcWorker{who: "the browser"}}
+	return &subTr{store: openTrStore(dataDir), pc: pcWorker{who: "your PC"}, browser: pcWorker{who: "the browser"}, stories: sheetStore{name: "stories.json"}}
 }
 
 func (t *subTr) update(f func(j *trJob)) {
@@ -451,7 +454,7 @@ func (s *Server) subtrAdmin() map[string]any {
 	files, tracks := s.subtr.store.count()
 	return map[string]any{
 		"on": !c.Off, "noSidecars": c.NoSidecars, "lang": c.lang(), "langs": langNames, "apiUrl": c.APIURL, "apiKeySet": c.APIKey != "", "apiModel": c.APIModel,
-		"deeplKeySet": c.DeepLKey != "", "pcModel": c.PCModel, "pcCtx": c.PCCtx, "batch": c.batch(), "context": c.context(), "about": !c.NoAbout, "notes": c.Notes, "writeSrt": c.WriteSrt,
+		"deeplKeySet": c.DeepLKey != "", "pcModel": c.PCModel, "pcCtx": c.PCCtx, "pairs": !c.NoPairs, "batch": c.batch(), "context": c.context(), "about": !c.NoAbout, "notes": c.Notes, "writeSrt": c.WriteSrt,
 		"engines":        map[string]bool{"api": c.APIURL != "" && c.APIModel != "", "deepl": c.DeepLKey != "", "pc": pcOn && c.PCModel != ""},
 		"ocr":            map[string]bool{"api": c.APIURL != "" && cmpOr(c.APIVisionModel, c.APIModel) != "", "pc": pcOn && c.PCVisionModel != "", "browser": true},
 		"apiVisionModel": c.APIVisionModel, "pcVisionModel": c.PCVisionModel,
@@ -462,7 +465,7 @@ func (s *Server) subtrAdmin() map[string]any {
 
 func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		On, NoSidecars, WriteSrt, About                          *bool
+		On, NoSidecars, WriteSrt, About, Pairs                   *bool
 		Lang, APIURL, APIKey, APIModel, DeepLKey, PCModel, Notes *string
 		APIVisionModel, PCVisionModel                            *string
 		Batch, Context, PCCtx                                    *int
@@ -529,6 +532,9 @@ func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 	if b.About != nil {
 		c.NoAbout = !*b.About
 	}
+	if b.Pairs != nil {
+		c.NoPairs = !*b.Pairs
+	}
 	if b.PCCtx != nil {
 		v := *b.PCCtx
 		if v != 0 && (v < 2048 || v > 262144) {
@@ -562,6 +568,7 @@ type trRun struct {
 	voices              string                                           // "" | pitch | pc: hints of who says each line (voices.go)
 	sheet, rebuild      bool                                             // the characters sheet first (made again when rebuild)
 	rebuilt             map[string]bool                                  // sheets made again in this job: once each, not per episode
+	story, whole        bool                                             // read the whole story first (notes kept per file) / send the whole script with every part
 	chat                func(context.Context, []chatMsg) (string, error) // nil for DeepL
 }
 
@@ -574,7 +581,9 @@ type subtrReq struct {
 	LyricsMode        string
 	Voices            string // "" | pitch | pc
 	Characters        bool   // write the characters sheet first (if there's none)
-	Rebuild           bool   // … even if there is one
+	Rebuild           bool   // … even if there is one (and the story notes)
+	Story             bool   // read the whole script first: notes on the story, who is who to whom, names
+	Whole             bool   // send the whole script with every part (many more tokens)
 }
 
 // subtrPrepare: the job a start (or a preview) asks for, and its files; code+message on a problem.
@@ -584,7 +593,7 @@ func (s *Server) subtrPrepare(b subtrReq, preview bool) (*trRun, []string, int, 
 		return nil, nil, 403, errors.New("subtitle translation is turned off (Settings → Subtitle translation)")
 	}
 	run := &trRun{lang: cmpOr(strings.ToLower(strings.TrimSpace(b.Lang)), c.lang()), engine: b.Engine, redo: b.Redo, choice: b.Source, c: c,
-		voices: b.Voices, sheet: b.Characters || b.Rebuild, rebuild: b.Rebuild}
+		voices: b.Voices, sheet: b.Characters || b.Rebuild, rebuild: b.Rebuild, story: b.Story, whole: b.Whole}
 	switch b.Voices {
 	case "", "pitch":
 	case "pc":
@@ -916,6 +925,29 @@ func (s *Server) translateFile(ctx context.Context, key string, run *trRun) (str
 			hint = append(hint, "The characters (who is who, how they speak to each other):\n"+sheet)
 		}
 	}
+	if (run.story || run.whole) && run.chat == nil {
+		s.subtr.logf("  story: DeepL can't read the whole story — translating without it")
+	} else if run.story || run.whole {
+		var lines []string
+		for _, i := range todo {
+			lines = append(lines, marked[i])
+		}
+		if run.story {
+			story, err := s.story(ctx, key, lines, run)
+			if err != nil {
+				if errors.Is(err, errPreview) || ctx.Err() != nil {
+					return "", err
+				}
+				s.subtr.logf("  story: %v — translating without it", err)
+			}
+			if story != "" {
+				hint = append(hint, "The story, read from the whole script (what happens, who is who to whom, names):\n"+story)
+			}
+		}
+		if run.whole {
+			hint = append(hint, "The whole script, for context only (don't translate it — only the lines you're sent):\n"+s.scriptFor(lines, run, s.index.aboutFile(key), "the whole script"))
+		}
+	}
 	if hints != nil {
 		hint = append(hint, hintNote)
 	}
@@ -933,10 +965,19 @@ func (s *Server) translateFile(ctx context.Context, key string, run *trRun) (str
 			in[n] = marked[i]
 		}
 		var ctxLines []string
+		pairs := run.chat != nil && !c.NoPairs // the earlier lines with how they were translated (LLMs)
 		for n := max(0, k-back); n < k; n++ {
-			ctxLines = append(ctxLines, marked[todo[n]])
+			l := marked[todo[n]]
+			if t := out[todo[n]]; pairs && t != "" {
+				l += "  ⇒  " + t
+			}
+			ctxLines = append(ctxLines, l)
 		}
-		res, err := translateSplit(ctx, eng, in, ctxLines, lang, notes, 0)
+		bctx := ctx
+		if pairs {
+			bctx = context.WithValue(ctx, ctxKeyPairs{}, true)
+		}
+		res, err := translateSplit(bctx, eng, in, ctxLines, lang, notes, 0)
 		if err != nil {
 			return "", err
 		}
@@ -1283,7 +1324,12 @@ func chatTranslate(ctx context.Context, chat func(context.Context, []chatMsg) (s
 	user := ""
 	if len(prev) > 0 {
 		p, _ := json.Marshal(prev)
-		user = "The lines just before, for context only (don't translate them): " + string(p) + "\n\n"
+		if ctx.Value(ctxKeyPairs{}) != nil {
+			user = "The lines just before, each with how it was translated (original ⇒ translation), for context only — don't translate them again; " +
+				"keep names, pronouns and how people speak to each other the same as there: " + string(p) + "\n\n"
+		} else {
+			user = "The lines just before, for context only (don't translate them): " + string(p) + "\n\n"
+		}
 	}
 	user += fmt.Sprintf("Translate these %d lines:\n%s", len(in), arr)
 	if err := sentTo(ctx, sys, user); err != nil {

@@ -1439,6 +1439,7 @@
             <button class="smkv-btn2" id="sd-setmode" title="Only change how the songs translated before show — nothing is translated">Set for these songs only</button></div>
           <div style="margin:0 0 10px"${music ? ' hidden' : ''}><b>Who is talking</b> <span class="smkv-dim2">(helps with ครับ/ค่ะ, ผม/ฉัน/กู, who's senior)</span><br>
             <label class="smkv-check"><input type="checkbox" id="sd-chars"> work out the characters first</label> <label class="smkv-check"><input type="checkbox" id="sd-rebuild"> make the sheet again</label> <button class="smkv-btn2" id="sd-sheet">👥 Characters…</button><br>
+            <label class="smkv-check" title="Before translating, the translator reads this video's whole script once and writes short notes: what happens, who is who to whom (whose father, sister, boss…), names. They go with every part. Kept per video; made again with “make the sheet again”."><input type="checkbox" id="sd-story" checked> read the whole story first</label> <label class="smkv-check" title="Also send the whole script with every part — the most context, but many more tokens (about one script's worth per part)."><input type="checkbox" id="sd-whole"> send the whole script with every part (many more tokens)</label><br>
             <select id="sd-voices" style="margin-top:6px;max-width:100%"><option value="">Don't listen to the voices</option>
               <option value="pitch">Listen on the server — a man's or a woman's voice, line by line</option>
               <option value="pc"${d.pc.voices ? '' : ' disabled'}>Your PC — who speaks when (pyannote / WhisperX)${d.pc.voices ? '' : d.pc.online ? ' (set its voices program on Delos Bridge)' : ' (not connected)'}</option></select>
@@ -1463,12 +1464,13 @@
         // DeepL takes no instructions: who's talking isn't listened to for it
         const engNow = () => (body.querySelector('input[name=sd-eng]:checked') || {}).value;
         const voicesSel = body.querySelector('#sd-voices');
-        const deeplVoices = () => { if (!voicesSel) return; const d = engNow() === 'deepl'; voicesSel.disabled = d; voicesSel.title = d ? "DeepL can't use who's talking — the voices aren't listened to" : ''; };
+        const deeplVoices = () => { if (!voicesSel) return; const d = engNow() === 'deepl'; voicesSel.disabled = d; voicesSel.title = d ? "DeepL can't use who's talking — the voices aren't listened to" : ''; for (const x of ['#sd-story', '#sd-whole']) { const c = body.querySelector(x); if (c) c.disabled = d; } };
         body.querySelectorAll('input[name=sd-eng]').forEach((r) => r.addEventListener('change', deeplVoices)); deeplVoices();
         const req = (ep) => { const e = body.querySelector('input[name=sd-eng]:checked'), src = body.querySelector('#sd-src').value;
           return { lib: o.lib || '', show: o.show || '', paths: ep ? [ep.path] : o.paths || [], title: ep ? `${o.title} — ${epName(ep)}` : o.title, engine: e && e.value, ocr: music ? '' : body.querySelector('#sd-ocr').value,
             source: !music && src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked, lyricsMode: music ? body.querySelector('#sd-mode').value : '',
-            voices: music || engNow() === 'deepl' ? '' : body.querySelector('#sd-voices').value, characters: !music && body.querySelector('#sd-chars').checked, rebuild: !music && body.querySelector('#sd-rebuild').checked }; };
+            voices: music || engNow() === 'deepl' ? '' : body.querySelector('#sd-voices').value, characters: !music && body.querySelector('#sd-chars').checked, rebuild: !music && body.querySelector('#sd-rebuild').checked,
+            story: !music && engNow() !== 'deepl' && !!(body.querySelector('#sd-story') || {}).checked, whole: !music && engNow() !== 'deepl' && !!(body.querySelector('#sd-whole') || {}).checked }; };
         // the characters sheet of this film / series: read it, fix it
         body.querySelector('#sd-sheet').onclick = async () => {
           const sb = body.querySelector('#sd-sheetbox');

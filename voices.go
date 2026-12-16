@@ -366,6 +366,7 @@ type charSheet struct {
 
 type sheetStore struct {
 	mu   sync.Mutex
+	name string // the file in data/subtr ("" = characters.json)
 	file string
 	m    map[string]charSheet
 }
@@ -376,7 +377,7 @@ func (st *sheetStore) load(dataDir string) {
 	if st.m != nil {
 		return
 	}
-	st.file = filepath.Join(dataDir, "subtr", "characters.json")
+	st.file = filepath.Join(dataDir, "subtr", cmpOr(st.name, "characters.json"))
 	st.m = map[string]charSheet{}
 	if b, err := os.ReadFile(st.file); err == nil {
 		json.Unmarshal(b, &st.m)
@@ -420,24 +421,7 @@ func (s *Server) characters(ctx context.Context, key string, lines []string, run
 		return "", nil
 	}
 	about := s.index.aboutFile(key)
-	// the whole script, cut to fit what the model can take: 60 000 characters, or — on the PC with
-	// a context length set — what fits in it besides the instructions, the details and the answer
-	limit, cut := 60000, 0
-	if run.engine == "pc" && run.c.PCCtx > 0 {
-		limit = min(limit, max(3000, (run.c.PCCtx-1500)*3-len(about))) // ~3 characters a token
-	}
-	var script strings.Builder
-	for i, l := range lines {
-		if script.Len() > limit {
-			script.WriteString("…\n")
-			cut = len(lines) - i
-			break
-		}
-		script.WriteString(strings.ReplaceAll(l, "\n", " / ") + "\n")
-	}
-	if cut > 0 {
-		s.subtr.logf("  characters: from the first %d of %d lines (the rest doesn't fit the context length)", len(lines)-cut, len(lines))
-	}
+	script := s.scriptFor(lines, run, about, "characters")
 	sys := "You help translate a film or TV episode into " + langName(run.lang) + ". From its details and its script, write a short sheet of the characters who speak, one line each: " +
 		"name — man or woman — age and role — who they are to the others (senior / junior, family, friends, boss…) — how they speak and are spoken to in " + langName(run.lang) +
 		": the pronouns and polite words for each important pair (for Thai e.g. ผม/ฉัน/กู/หนู, คุณ/นาย/แก/พี่/น้อง, ครับ/ค่ะ/คะ/นะ). At most 25 lines; plain text, no preamble."
@@ -448,7 +432,7 @@ func (s *Server) characters(ctx context.Context, key string, lines []string, run
 	if about != "" {
 		user = "Details:\n" + about + "\n\n"
 	}
-	user += "Script:\n" + script.String()
+	user += "Script:\n" + script
 	if err := sentTo(ctx, sys, user); err != nil {
 		return "", err
 	}
@@ -473,6 +457,73 @@ func (s *Server) characters(ctx context.Context, key string, lines []string, run
 		run.rebuilt = map[string]bool{}
 	}
 	run.rebuilt[k] = true
+	return out, nil
+}
+
+// scriptFor: the script, one line each, cut to fit what the model can take: 60 000 characters, or —
+// on the PC with a context length set — what fits in it besides the instructions, the details and
+// the answer. what: for the log.
+func (s *Server) scriptFor(lines []string, run *trRun, about, what string) string {
+	limit, cut := 60000, 0
+	if run.engine == "pc" && run.c.PCCtx > 0 {
+		limit = min(limit, max(3000, (run.c.PCCtx-1500)*3-len(about))) // ~3 characters a token
+	}
+	var script strings.Builder
+	for i, l := range lines {
+		if script.Len() > limit {
+			script.WriteString("…\n")
+			cut = len(lines) - i
+			break
+		}
+		script.WriteString(strings.ReplaceAll(l, "\n", " / ") + "\n")
+	}
+	if cut > 0 {
+		s.subtr.logf("  %s: from the first %d of %d lines (the rest doesn't fit the context length)", what, len(lines)-cut, len(lines))
+	}
+	return script.String()
+}
+
+// story: notes on this file's story, read from its whole script by the chat translator — what
+// happens, who is who to whom, names — sent with every part, so a line is translated knowing the
+// whole film / episode. Kept per file (data/subtr/stories.json); made again with "make them again".
+func (s *Server) story(ctx context.Context, key string, lines []string, run *trRun) (string, error) {
+	s.subtr.stories.load(s.cfg.DataDir)
+	k := "file:" + key
+	if c, ok := s.subtr.stories.get(k); ok && !run.rebuild {
+		return c.Text, nil
+	}
+	about := s.index.aboutFile(key)
+	script := s.scriptFor(lines, run, about, "story")
+	sys := "You help translate a film or TV episode into " + langName(run.lang) + ". Read its details and its whole script, then write notes for the translator, in English, plain text, no preamble, at most 300 words: " +
+		"1) what happens, in 5 to 10 sentences; 2) who is who to whom, by name — family (whose father, mother, son, sister…), couples, friends, bosses, rivals — and who is older or senior; " +
+		"3) names, places and words that come back, with how to write them in " + langName(run.lang) + "."
+	if run.voices != "" {
+		sys += " Each script line starts with «…» from the sound: S1, S2… is the same voice all through (when known), m = a man's voice, f = a woman's, nothing = not sure."
+	}
+	user := ""
+	if about != "" {
+		user = "Details:\n" + about + "\n\n"
+	}
+	user += "Script:\n" + script
+	if err := sentTo(ctx, sys, user); err != nil {
+		return "", err
+	}
+	s.subtr.update(func(j *trJob) { j.Phase = "story" })
+	s.subtr.logf("  story: reading the whole script…")
+	out, err := run.chat(ctx, []chatMsg{{Role: "system", Content: sys}, {Role: "user", Content: user}})
+	if err != nil {
+		if run.engine == "pc" && strings.Contains(strings.ToLower(err.Error()), "context length") {
+			err = fmt.Errorf("%w — the script is too long for the model as set up: set a bigger context length in Ollama on your PC, or under Settings → Subtitle translation", err)
+		}
+		return "", err
+	}
+	if i := strings.LastIndex(out, "</think>"); i >= 0 {
+		out = out[i+8:]
+	}
+	out = strings.TrimSpace(out)
+	if out != "" {
+		s.subtr.stories.put(k, charSheet{Text: out, At: time.Now().Unix(), By: run.model, Lang: run.lang})
+	}
 	return out, nil
 }
 

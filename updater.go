@@ -297,6 +297,10 @@ type ServerSettings struct {
 	TVCastOff bool `json:"tvCastOff,omitempty"`
 	// …and this server turning sound a TV can't play (DTS, TrueHD) into AC3 for it (light work).
 	TVConvertOff bool `json:"tvConvertOff,omitempty"`
+	// …and the link the TV gets is https like everything else (off = plain http on the same port:
+	// many TVs' players can't open https). TVBase: the address TVs use instead (http://host:port).
+	TVHTTPSOnly bool   `json:"tvHttpsOnly,omitempty"`
+	TVBase      string `json:"tvBase,omitempty"`
 	// Apps older than MinClient may not use this server (minclient.go) — while MinClientOn.
 	MinClientOn bool `json:"minClientOn,omitempty"`
 	// Users may make their playlists public (playlists.go).
@@ -464,6 +468,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		Trailers         *bool                    `json:"trailers"`
 		TVCast           *bool                    `json:"tvCast"`
 		TVConvert        *bool                    `json:"tvConvert"`
+		TVHTTP           *bool                    `json:"tvHttp"`
+		TVBase           *string                  `json:"tvBase"`
 		MinClientOn      *bool                    `json:"minClientOn"`
 		LogKeepDays      *int                     `json:"logKeepDays"`
 		DecorOn          *bool                    `json:"decorOn"`
@@ -596,6 +602,16 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.TVConvert != nil {
 		cur.TVConvertOff = !*b.TVConvert
+	}
+	if b.TVHTTP != nil {
+		cur.TVHTTPSOnly = !*b.TVHTTP
+	}
+	if b.TVBase != nil {
+		v := strings.TrimRight(strings.TrimSpace(*b.TVBase), "/")
+		if v != "" && !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
+			v = "http://" + v
+		}
+		cur.TVBase = v
 	}
 	if b.PublicPlaylists != nil {
 		cur.PublicPlaylistsOff = !*b.PublicPlaylists
@@ -878,7 +894,7 @@ func (s *Server) adminSettings() map[string]any {
 	return map[string]any{"autoUpdate": cur.AutoUpdate, "tmdbKeySet": cur.TMDBKey != "", "tmdbLang": cur.TMDBLang, "rtorrent": cur.RTorrent, "userLibRoot": s.userLibRoot(),
 		"seed": s.seedSettings(),
 		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff,
-			"tvCast": !cur.TVCastOff, "tvConvert": !cur.TVConvertOff, "publicPlaylists": !cur.PublicPlaylistsOff},
+			"tvCast": !cur.TVCastOff, "tvConvert": !cur.TVConvertOff, "tvHttp": !cur.TVHTTPSOnly, "tvBase": cur.TVBase, "publicPlaylists": !cur.PublicPlaylistsOff},
 		"chat": map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
 		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(), "minClient": s.minClientStatus(), "decor": s.decorAdmin(), "splash": s.splashAdmin(), "playerBg": map[string]any{"on": !cur.PlayerBgOff, "maxMB": playerBgMaxMB(cur.PlayerBgMaxMB)},
 		"webhooks": s.webhookSettings()}

@@ -14,7 +14,7 @@ Delos can translate a film's or a series' subtitles into another language **ahea
 
 - **Into** — the language to translate into (`th` Thai by default; `en`, `ja`, `zh`, `vi`…).
 - **Lines per request** — how many subtitle lines go in one request (40). More is faster; fewer is steadier with small models.
-- **Earlier lines for context** — the lines just before each part go along (15), so the translator follows the conversation. 0 sends none.
+- **Earlier lines for context** — the lines just before each part go along (15), so the translator follows the conversation. 0 sends none. **…with their translation** (on): LLMs get them with how they were translated (*original ⇒ translation*), so names, pronouns and how people speak stay the same from one part to the next.
 - **Send the film's / series' details** — the translator is told which film or episode it is, from TMDB: title, genres, what it's about, the episode's title and story, and the main cast with who they play. That's how it knows who is talking to whom — which matters a lot for Thai (ครับ/ค่ะ, ฉัน/กู, คุณ/แก). On by default.
 - **Notes for the translator** — anything that helps: *keep names in English*, *casual Thai*, how a show's names are written. LLMs and your PC use them; DeepL gets them as context.
 - **Vision model** (LLM API and your PC) — the model that reads [picture subtitles](#picture-subtitles); it has to take images. For the API, empty means the translating model.
@@ -55,6 +55,10 @@ The **★ main** one is first in the players (it's the one picked for someone wh
 Subtitles don't say who speaks, so a translator has to guess whether a line is a man's or a woman's (ครับ / ค่ะ), and who is senior to whom (ผม / กู, คุณ / แก). Two optional helps, under **Who is talking** in the translate box:
 
 **Work out the characters first** — before translating, the translator reads the whole script once (with the film's details from TMDB) and writes a short **sheet**: each character, man or woman, their role, who they are to the others and how they speak to each other in the target language. Every request then carries the sheet, so the pronouns stay the same all through. A series keeps **one sheet for all its episodes** (made from the first episode translated); **make the sheet again** writes it anew — once, from the first episode of the job; the others use the new sheet. **👥 Characters…** shows the sheet — fix what's wrong (or write one yourself) and **Save the sheet**. One more request per film or series; DeepL can't write one.
+
+**Read the whole story first** (on) — before translating, the translator reads this video's whole script once and writes short notes: what happens, who is who to whom (whose father, sister, boss…), names and how to write them. The notes go with every part, so each line is translated knowing the whole film or episode. Kept per video; **make the sheet again** makes them again too. One more request per video.
+
+**Send the whole script with every part** (off) — the most context: every part also carries the whole script. Many more tokens (about one script's worth per part) — for models with a long context, such as cloud ones. Neither works with DeepL.
 
 **Listen to the voices** — each line gets a hint of who says it, sent as `«S1·m»` in front of the line (the translator is told to use it and leave it out):
 
