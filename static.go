@@ -28,6 +28,11 @@ var staticFiles = map[string]string{ // URL path → embedded file
 	"/tls":                   "web/tls.html",
 	"/emoji.json":            "web/emoji.json",
 	"/ocr.js":                "web/ocr.js",
+	// full-screen lyrics' metal styles (app.js): free fonts (SIL OFL, licences beside them), Latin only
+	"/fonts/UnifrakturMaguntia.woff2":   "web/fonts/UnifrakturMaguntia.woff2",
+	"/fonts/MetalMania.woff2":           "web/fonts/MetalMania.woff2",
+	"/fonts/UnifrakturMaguntia-OFL.txt": "web/fonts/UnifrakturMaguntia-OFL.txt",
+	"/fonts/MetalMania-OFL.txt":         "web/fonts/MetalMania-OFL.txt",
 }
 
 type staticEntry struct {
@@ -50,6 +55,10 @@ func staticType(name string) string {
 		return "application/manifest+json"
 	case ".png":
 		return "image/png"
+	case ".woff2":
+		return "font/woff2"
+	case ".txt":
+		return "text/plain; charset=utf-8"
 	case ".json":
 		return "application/json; charset=utf-8"
 	}

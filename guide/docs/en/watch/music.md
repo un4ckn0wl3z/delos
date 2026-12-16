@@ -44,8 +44,11 @@ On the web, **⛶** next to 🎤 on *Now playing* (or **L** anywhere while a son
 | **Neon** | Glowing tubes that flicker, over a moving synthwave grid and sun |
 | **Typewriter** | Typed out letter by letter on an amber terminal; the lines before scroll up |
 | **Minimal** | Big and clean, each line fading in |
+| **Blood** | Dark red lettering; blood splatters on the drums and on each line, drips running down, a red flash on the hits |
+| **Cult** | Pale blackletter by candlelight, word by word out of the dark; a slow ritual circle of runes, fog, embers rising |
+| **Doom** | An old horror reel: sepia, grain, scratches, the light breathing; heavy blackletter lines that come in slowly |
 
-The style is kept in this browser. The effects follow the music's bass (for songs from this server); **Calm** turns the shaking and flicker off (it starts on when your system asks for less motion). A translated song follows its Original / Both / Translation choice. Words get their own times from lyrics that have them (enhanced LRC); otherwise a line's time is shared out between its words. Everything is drawn by your browser. Admins can turn it off, or pick which styles listeners may use, under *Features → Full-screen lyrics*.
+The style is kept in this browser. The effects follow the music's bass (for songs from this server); **Calm** turns the shaking and flicker off (it starts on when your system asks for less motion). A translated song follows its Original / Both / Translation choice. Words get their own times from lyrics that have them (enhanced LRC); otherwise a line's time is shared out between its words. Everything is drawn by your browser. The metal styles' lettering is two free fonts kept on the server (*UnifrakturMaguntia* and *Metal Mania*, SIL Open Font License); lines in other scripts, Thai included, use your system's font. Admins can turn it off, or pick which styles listeners may use, under *Features → Full-screen lyrics*.
 
 ## Playlists
 

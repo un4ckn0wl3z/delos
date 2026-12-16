@@ -23,7 +23,7 @@ import (
 )
 
 // lyricStyles: the full-screen lyrics styles on the web (web/app.js, LF_STYLES).
-var lyricStyles = map[string]bool{"punk": true, "glitch": true, "matrix": true, "karaoke": true, "neon": true, "typewriter": true, "minimal": true}
+var lyricStyles = map[string]bool{"punk": true, "glitch": true, "matrix": true, "karaoke": true, "neon": true, "typewriter": true, "minimal": true, "blood": true, "cult": true, "doom": true}
 
 type Lyrics struct {
 	Synced  string `json:"synced,omitempty"` // LRC: "[mm:ss.xx] line"

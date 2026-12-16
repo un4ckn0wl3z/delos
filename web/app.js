@@ -2316,7 +2316,17 @@
     // The bass (the player's analyser, when the song comes from this site) kicks the effects; Calm
     // turns the movement down. Words get their time from enhanced LRC (<mm:ss.xx>) when it's there,
     // else the line's time is shared out between them.
-    const LF_STYLES = [['punk', 'Pop-punk'], ['glitch', 'Glitch'], ['matrix', 'Matrix'], ['karaoke', 'Karaoke'], ['neon', 'Neon'], ['typewriter', 'Typewriter'], ['minimal', 'Minimal']];
+    const LF_STYLES = [['punk', 'Pop-punk'], ['glitch', 'Glitch'], ['matrix', 'Matrix'], ['karaoke', 'Karaoke'], ['neon', 'Neon'], ['typewriter', 'Typewriter'], ['minimal', 'Minimal'],
+      ['blood', 'Blood'], ['cult', 'Cult'], ['doom', 'Doom']];
+    // the metal styles' lettering: free fonts kept on this server (web/fonts, SIL OFL), loaded when first used
+    function lfFonts() {
+      if (LF.fonts || !window.FontFace || !document.fonts) return;
+      LF.fonts = true;
+      for (const [fam, file] of [['DelosFraktur', 'UnifrakturMaguntia.woff2'], ['DelosMetal', 'MetalMania.woff2']]) {
+        const f = new FontFace(fam, `url(${new URL('fonts/' + file, BASE).href})`);
+        f.load().then((x) => document.fonts.add(x)).catch(() => {});
+      }
+    }
     const LF = { el: null, raf: 0, idx: -2, path: null, words: [], bass: 0, avg: 0, kickAt: 0, last: 0, rain: null, scr: null, hideT: 0,
       calm: lsGet('lfCalm', !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)), bg: lsGet('lfBg', 'cover') };
     const lfAllowed = () => { const a = (BR.me && BR.me.lyricStyles) || []; return a.length ? LF_STYLES.filter(([k]) => a.includes(k)) : LF_STYLES; };
@@ -2369,10 +2379,11 @@
           <button class="lf-pv" title="Previous">⏮</button><button class="lf-pp" title="Play/Pause (space)">⏯</button><button class="lf-nx" title="Next">⏭</button>
           <button class="lf-x" title="Close (Esc / L)">✕</button></div>`;
       document.body.appendChild(el);
-      LF.el = el; LF.idx = -2; LF.path = null; LF.rain = null;
+      LF.el = el; LF.idx = -2; LF.path = null; LF.rain = null; LF.splats = []; LF.drips = []; LF.embers = [];
+      lfFonts();
       const st = el.querySelector('.lf-style'), bg = el.querySelector('.lf-bgsel'), calm = el.querySelector('.lf-calm');
       st.value = lfStyle(); bg.value = LF.bg; calm.checked = LF.calm;
-      st.onchange = () => { lsSet('lfStyle', st.value); LF.idx = -2; LF.rain = null; };
+      st.onchange = () => { lsSet('lfStyle', st.value); LF.idx = -2; LF.rain = null; LF.splats = []; LF.drips = []; LF.embers = []; };
       bg.onchange = () => { LF.bg = bg.value; lsSet('lfBg', LF.bg); lfBg(); };
       calm.onchange = () => { LF.calm = calm.checked; lsSet('lfCalm', LF.calm); };
       el.querySelector('.lf-pv').onclick = aPrev; el.querySelector('.lf-nx').onclick = () => aNext(true); el.querySelector('.lf-pp').onclick = aToggle;
@@ -2434,9 +2445,10 @@
         const tilt = LF.calm ? 0 : (Math.random() * 6 - 3);
         lineEl.style.transform = `rotate(${tilt.toFixed(1)}deg)`;
         lineEl.innerHTML = W.words.map((x, k) => x.w.trim() ? `<span class="w${k % 4 === 1 ? ' blk' : ''}" style="--c:${PAL[(i + k) % PAL.length]};--r:${LF.calm ? 0 : (Math.random() * 14 - 7).toFixed(1)}deg">${esc(x.w)}</span>` : ' ').join('');
-      } else if (style === 'karaoke' || style === 'minimal' || style === 'neon') {
+      } else if (style === 'karaoke' || style === 'minimal' || style === 'neon' || style === 'blood' || style === 'cult' || style === 'doom') {
         lineEl.style.transform = '';
         lineEl.innerHTML = W.words.map((x) => x.w.trim() ? `<span class="w">${esc(x.w)}</span>` : esc(x.w)).join('');
+        if (style === 'blood') LF.dripLine = true; // blood runs down from the new words
       } else { // glitch, matrix, typewriter: letter by letter, drawn each frame
         lineEl.style.transform = '';
         LF.chars = lfSeg(W.text, 'grapheme'); LF.lineT = l.t; LF.lineEnd = W.end;
@@ -2469,7 +2481,7 @@
       } else LF.bass *= 0.85;
       LF.avg = LF.avg * 0.95 + LF.bass * 0.05;
       const kick = !LF.calm && LF.bass > 0.45 && LF.bass > LF.avg * 1.25 && now - LF.kickAt > 220;
-      if (kick) { LF.kickAt = now; el.classList.remove('kick'); void el.offsetWidth; el.classList.add('kick'); }
+      if (kick) { LF.kickAt = now; el.classList.remove('kick'); void el.offsetWidth; el.classList.add('kick'); LF.kicked = true; }
       el.style.setProperty('--bass', LF.calm ? 0.2 : LF.bass.toFixed(3));
       // the line now
       const t = aTime() + 0.05, style = lfStyle();
@@ -2481,11 +2493,11 @@
       }
       const lineEl = el.querySelector('.lf-line');
       // words as they're sung
-      if (style === 'punk' || style === 'karaoke' || style === 'minimal' || style === 'neon') {
+      if (style === 'punk' || style === 'karaoke' || style === 'minimal' || style === 'neon' || style === 'blood' || style === 'cult' || style === 'doom') {
         const spans = lineEl.querySelectorAll('.w'); let k = 0;
         LF.words.forEach((x) => { if (!x.w.trim()) return; const s = spans[k++]; if (!s) return;
           if (style === 'karaoke') { const nx = LF.words.find((y) => y.t > x.t && y.w.trim()); const end = nx ? nx.t : (LF.line ? LF.line.end : x.t + 1); s.style.setProperty('--p', Math.max(0, Math.min(100, (t - x.t) / Math.max(0.15, end - x.t) * 100)).toFixed(1) + '%'); }
-          else s.classList.toggle('on', t >= x.t || style === 'minimal' || style === 'neon'); });
+          else s.classList.toggle('on', t >= x.t || style === 'minimal' || style === 'neon' || style === 'doom'); });
       } else if (LF.chars && style !== 'punk') {
         const n = LF.chars.length, span = Math.max(0.4, ((LF.lineEnd || LF.lineT + 3) - LF.lineT) * (style === 'typewriter' ? 0.7 : 0.35));
         const done = Math.max(0, Math.min(n, Math.floor((t - LF.lineT) / span * n)));
@@ -2520,6 +2532,9 @@
         return;
       }
       g.clearRect(0, 0, W, H);
+      if (style === 'blood') return lfBlood(g, W, H, dt);
+      if (style === 'cult') return lfCult(g, W, H, dt);
+      if (style === 'doom') return lfDoom(g, W, H);
       if (style === 'neon') { // synthwave: a sun, a moving grid
         const hz = H * 0.62;
         const sun = g.createLinearGradient(0, hz - H * 0.32, 0, hz); sun.addColorStop(0, 'rgba(255,214,0,.55)'); sun.addColorStop(1, 'rgba(255,0,140,.35)');
@@ -2535,6 +2550,85 @@
         for (let k = 0; k < n; k++) { const v = MP.freq[Math.floor(k * 180 / n) + 1] / 255, h = v * H * 0.45;
           g.fillStyle = `hsla(${(k * 5 + 300) % 360},90%,60%,0.35)`; g.fillRect(k * bw + 1, H - h, bw - 2, h); }
       }
+    }
+
+    // blood: splatters on the drums (and on each new line), fading; drips running down from the words
+    function lfSplat(x, y, size) {
+      const drops = [];
+      for (let k = 0, n = 10 + Math.floor(Math.random() * 14); k < n; k++) {
+        const a = Math.random() * Math.PI * 2, d = size * (0.8 + Math.random() * 2.4);
+        drops.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d * 0.8, r: size * (0.06 + Math.random() * 0.22) });
+      }
+      LF.splats.push({ x, y, r: size * (0.55 + Math.random() * 0.4), drops, a: 0.95, tone: 110 + Math.floor(Math.random() * 70) });
+      if (LF.splats.length > 14) LF.splats.shift();
+      for (let k = 0; k < 2; k++) LF.drips.push({ x: x + (Math.random() - 0.5) * size, y: y + size * 0.3, len: 0, max: 40 + Math.random() * 160, w: 2 + Math.random() * 4, a: 0.9 });
+    }
+    function lfBlood(g, W, H, dt) {
+      if (LF.kicked || LF.dripLine) {
+        const line = LF.el.querySelector('.lf-line').getBoundingClientRect();
+        if (LF.kicked && (!LF.calm)) lfSplat(Math.random() * W, Math.random() * H, 30 + Math.random() * 60 + LF.bass * 40);
+        if (LF.dripLine && line.width) {
+          if (LF.calm || Math.random() < 0.7) lfSplat(line.left + Math.random() * line.width, line.top + line.height * Math.random(), 22 + Math.random() * 30);
+          for (let k = 0, n = 3 + Math.floor(line.width / 160); k < n; k++)
+            LF.drips.push({ x: line.left + Math.random() * line.width, y: line.bottom - 6, len: 0, max: 30 + Math.random() * 220, w: 2 + Math.random() * 5, a: 0.95 });
+        }
+        LF.kicked = false; LF.dripLine = false;
+      }
+      for (const sp of LF.splats) {
+        sp.a -= dt * 0.12;
+        g.fillStyle = `rgba(${sp.tone},0,0,${Math.max(0, sp.a)})`;
+        g.beginPath(); g.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2); g.fill();
+        for (const d of sp.drops) { g.beginPath(); g.arc(d.x, d.y, d.r, 0, Math.PI * 2); g.fill(); }
+      }
+      LF.splats = LF.splats.filter((x) => x.a > 0);
+      for (const d of LF.drips) {
+        d.len = Math.min(d.max, d.len + dt * (25 + d.w * 6)); if (d.len >= d.max) d.a -= dt * 0.25;
+        g.fillStyle = `rgba(140,0,0,${Math.max(0, d.a)})`;
+        g.fillRect(d.x - d.w / 2, d.y, d.w, d.len);
+        g.beginPath(); g.arc(d.x, d.y + d.len, d.w * 0.9, 0, Math.PI * 2); g.fill();
+      }
+      LF.drips = LF.drips.filter((x) => x.a > 0).slice(-60);
+    }
+    // cult: a slow ritual circle with runes, fog drifting, embers rising
+    const LF_RUNES = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ';
+    function lfCult(g, W, H, dt) {
+      LF.rot = ((LF.rot || 0) + dt * (LF.calm ? 0.03 : 0.08 + LF.bass * 0.25)) % (Math.PI * 2);
+      const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.42 * (1 + (LF.calm ? 0 : LF.bass * 0.04));
+      const glow = 0.18 + LF.bass * 0.45;
+      g.save(); g.translate(cx, cy); g.rotate(LF.rot);
+      g.strokeStyle = `rgba(190,30,20,${glow})`; g.lineWidth = 2;
+      g.shadowColor = 'rgba(255,60,20,.8)'; g.shadowBlur = 12 + LF.bass * 30;
+      for (const f of [1, 0.86]) { g.beginPath(); g.arc(0, 0, R * f, 0, Math.PI * 2); g.stroke(); }
+      g.beginPath(); // a seven-pointed star, drawn in one line
+      for (let k = 0; k <= 7; k++) { const a = -Math.PI / 2 + k * (3 * 2 * Math.PI / 7), p = [Math.cos(a) * R * 0.84, Math.sin(a) * R * 0.84]; k ? g.lineTo(...p) : g.moveTo(...p); }
+      g.stroke();
+      g.shadowBlur = 0; g.fillStyle = `rgba(210,60,40,${glow + 0.1})`; g.font = `${Math.round(R * 0.08)}px serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      for (let k = 0; k < 24; k++) { const a = k / 24 * Math.PI * 2; g.save(); g.rotate(a); g.fillText(LF_RUNES[k % LF_RUNES.length], 0, -R * 0.93); g.restore(); }
+      g.restore();
+      // fog: big soft grey blobs, drifting
+      LF.fog = (LF.fog || 0) + dt * 0.04;
+      for (let k = 0; k < 5; k++) {
+        const x = (Math.sin(LF.fog + k * 1.7) * 0.5 + 0.5) * W, y = H * (0.55 + 0.4 * Math.cos(LF.fog * 0.7 + k)), r = Math.max(W, H) * 0.35;
+        const f = g.createRadialGradient(x, y, 0, x, y, r); f.addColorStop(0, 'rgba(120,110,110,.10)'); f.addColorStop(1, 'rgba(120,110,110,0)');
+        g.fillStyle = f; g.fillRect(0, 0, W, H);
+      }
+      // embers
+      if (LF.embers.length < (LF.calm ? 25 : 70)) LF.embers.push({ x: Math.random() * W, y: H + 10, v: 20 + Math.random() * 50, r: 1 + Math.random() * 2.2, ph: Math.random() * 6 });
+      for (const e of LF.embers) {
+        e.y -= e.v * dt * (1 + LF.bass); e.x += Math.sin(e.y / 40 + e.ph) * 0.6; e.ph += dt;
+        g.fillStyle = `rgba(255,${120 + Math.floor(Math.random() * 60)},40,${Math.min(1, e.y / H + 0.2)})`;
+        g.beginPath(); g.arc(e.x, e.y, e.r, 0, Math.PI * 2); g.fill();
+      }
+      LF.embers = LF.embers.filter((e) => e.y > -10);
+    }
+    // doom: an old horror reel — grain, scratches, the light breathing
+    function lfDoom(g, W, H) {
+      for (let k = 0; k < 420; k++) { const v = Math.random() < 0.5 ? 0 : 255; g.fillStyle = `rgba(${v},${v},${v},${0.05 + Math.random() * 0.07})`; g.fillRect(Math.random() * W, Math.random() * H, 1.5, 1.5); }
+      if (!LF.calm) {
+        if (Math.random() < 0.35) { g.fillStyle = 'rgba(255,240,210,.10)'; g.fillRect(Math.random() * W, 0, 1, H); }
+        if (Math.random() < 0.12) { g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(Math.random() * W, 0, 2, H); }
+        LF.el.style.setProperty('--flick', (0.86 + Math.random() * 0.14 - LF.bass * 0.1).toFixed(3));
+      } else LF.el.style.setProperty('--flick', 1);
     }
 
 
@@ -7914,6 +8008,38 @@ body.smkv-video-mode.smkv-audio-on #smkv-app{height:100vh}
 #smkv-lf[data-style=minimal] .lf-stage.in .lf-line{animation:lf-fade .55s ease-out}
 @keyframes lf-fade{from{opacity:0;filter:blur(10px);transform:translateY(18px)}to{opacity:1;filter:none;transform:none}}
 #smkv-lf[data-style=punk] .lf-stage.in .lf-tr,#smkv-lf[data-style=karaoke] .lf-stage.in .lf-line{animation:lf-fade .35s ease-out}
+
+/* blood: dark red lettering, splatters on the drums, drips, a red flash */
+#smkv-lf[data-style=blood]{background:#0c0101}
+#smkv-lf[data-style=blood] .lf-bg{filter:blur(30px) brightness(.25) saturate(.6) sepia(.6) hue-rotate(-30deg)}
+#smkv-lf[data-style=blood] .lf-fx{background:radial-gradient(ellipse at center,transparent 45%,rgba(0,0,0,.85))}
+#smkv-lf[data-style=blood] .lf-line{font-family:DelosMetal,Impact,'Arial Black',sans-serif;font-weight:400;color:#c40c0c;text-shadow:0 2px 0 #3a0000,0 0 18px rgba(255,0,0,.35);font-size:clamp(34px,7.4vw,118px);letter-spacing:.02em}
+#smkv-lf[data-style=blood] .lf-line .w{display:inline-block;opacity:0;transform:scale(1.25);filter:blur(2px)}
+#smkv-lf[data-style=blood] .lf-line .w.on{opacity:1;transform:none;filter:none;transition:all .14s ease-out}
+#smkv-lf[data-style=blood] .lf-tr{color:#ff6b6b}
+#smkv-lf[data-style=blood].kick .lf-fx{animation:lf-red .3s ease-out}
+@keyframes lf-red{0%{background-color:rgba(180,0,0,.35)}100%{background-color:transparent}}
+#smkv-lf[data-style=blood].kick .lf-stage{animation:lf-shake .2s}
+/* cult: blackletter, pale as bone, candlelight, out of the dark */
+#smkv-lf[data-style=cult]{background:#030203}
+#smkv-lf[data-style=cult] .lf-bg{filter:blur(40px) brightness(.18) grayscale(.8)}
+#smkv-lf[data-style=cult] .lf-fx{background:radial-gradient(ellipse at center,transparent 35%,rgba(0,0,0,.9))}
+#smkv-lf[data-style=cult] .lf-line{font-family:DelosFraktur,'Old English Text MT',serif;font-weight:400;color:#e9e1d2;font-size:clamp(34px,7vw,112px);text-shadow:0 0 6px rgba(255,150,60,.5),0 0 calc(14px + var(--bass)*30px) rgba(255,80,20,.45);animation:lf-candle 3.2s infinite}
+#smkv-lf[data-style=cult] .lf-line .w{display:inline-block;opacity:0;filter:blur(8px);transform:translateY(10px)}
+#smkv-lf[data-style=cult] .lf-line .w.on{opacity:1;filter:none;transform:none;transition:all .7s ease-out}
+#smkv-lf[data-style=cult] .lf-tr{font-family:Georgia,serif;font-style:italic;color:#b9a98f}
+@keyframes lf-candle{0%,100%{opacity:1}45%{opacity:.88}50%{opacity:.97}72%{opacity:.9}}
+/* doom: an old horror reel — sepia, grain, scratches, the light breathing, a heavy title card */
+#smkv-lf[data-style=doom]{background:#120d08}
+#smkv-lf[data-style=doom] .lf-bg{filter:blur(18px) sepia(1) brightness(.35) contrast(1.2)}
+#smkv-lf[data-style=doom] .lf-stage{filter:brightness(var(--flick,1)) sepia(.5)}
+#smkv-lf[data-style=doom] .lf-fx{background:radial-gradient(ellipse at center,transparent 40%,rgba(0,0,0,.9))}
+#smkv-lf[data-style=doom] .lf-line{font-family:DelosFraktur,'Times New Roman',serif;color:#e8d9b8;font-size:clamp(36px,7.6vw,124px);text-shadow:0 3px 0 #000,0 0 24px rgba(0,0,0,.9);letter-spacing:.02em}
+#smkv-lf[data-style=doom] .lf-stage.in .lf-line{animation:lf-slow 1.6s ease-out}
+@keyframes lf-slow{from{opacity:0;transform:scale(1.08)}to{opacity:1;transform:none}}
+#smkv-lf[data-style=doom].kick .lf-stage{animation:lf-jolt .25s}
+@keyframes lf-jolt{0%,100%{transform:none}30%{transform:translateY(-6px)}60%{transform:translateY(3px)}}
+#smkv-lf[data-style=doom] .lf-tr{color:#cdb98f;font-family:Georgia,serif}
 #smkv-lf[data-bg=dark] .lf-bg{background-image:none!important}
 @media (prefers-reduced-motion:reduce){#smkv-lf *{animation-duration:.01s!important}}
 
