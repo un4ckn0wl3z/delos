@@ -125,7 +125,8 @@ func TestSameSite(t *testing.T) {
 	for u, want := range map[string]bool{
 		o + "/api/raw?path=x":                       true,
 		"https://media.example.com/api/raw":         false, // another port
-		"http://media.example.com:26480/api/raw":    false,
+		"http://media.example.com:26480/api/raw":    true,  // the same port over plain http (links for TVs)
+		"http://media.example.com/api/raw":          false,
 		"https://user@media.example.com:26480/x":    false,
 		"https://media.example.com:26480.evil.com/": false,
 	} {

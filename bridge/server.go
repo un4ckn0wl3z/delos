@@ -234,10 +234,23 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 // sameSite: u is an address on the site o ("https://host:port") — the only place a page may
-// point a TV at.
+// point a TV at. Plain http on the same host and port counts too: Delos answers both there, and
+// gives TVs http links (many TVs can't open https).
 func sameSite(u, o string) bool {
 	x, err := url.Parse(u)
-	return err == nil && (x.Scheme == "https" || x.Scheme == "http") && x.User == nil && strings.ToLower(x.Scheme+"://"+x.Host) == o
+	if err != nil || (x.Scheme != "https" && x.Scheme != "http") || x.User != nil {
+		return false
+	}
+	y, err := url.Parse(o)
+	return err == nil && strings.EqualFold(hostPort(x), hostPort(y))
+}
+
+// hostPort: host:port, with the scheme's own port when there's none.
+func hostPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return u.Host
+	}
+	return u.Hostname() + map[string]string{"https": ":443", "http": ":80"}[u.Scheme]
 }
 
 func (s *Server) tvAction(w http.ResponseWriter, r *http.Request, origin string) {

@@ -6931,7 +6931,9 @@
     function tvbAdopt(t, st) {
       let u;
       try { u = new URL(st.uri); } catch (_) { return null; }
-      if (u.origin !== location.origin || !u.searchParams.get('tvt') || !u.searchParams.get('path')) return null;
+      // ours: this server's address (the TV may have been given it over plain http — tvBase), or the TV address set
+      const ours = [new URL(BASE).host, location.host, lsGet('tvHost', '')].filter(Boolean);
+      if (!ours.includes(u.host) || !u.searchParams.get('tvt') || !u.searchParams.get('path')) return null;
       const id = tvbDev(t.id), path = u.searchParams.get('path'), live = u.pathname.endsWith('/stream');
       const c = TVB.now[id] = { uri: st.uri, path, title: path.split('/').pop(), sub: '', kind: 'video', dur: st.duration || 0, audios: [], audio: +u.searchParams.get('audio') || 0,
         live, offset: live ? +u.searchParams.get('start') || 0 : 0, starting: false, lastPos: 0, saved: Date.now() };
@@ -6949,6 +6951,13 @@
       return '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:dlna="urn:schemas-dlna-org:metadata-1-0/">'
         + `<item id="delos" parentID="0" restricted="1"><dc:title>${tvbX(title)}</dc:title><upnp:class>${cls}</upnp:class>`
         + `<res protocolInfo="http-get:*:${mime}:${feat}"${!live && d > 0 ? ` duration="${hms}"` : ''}>${tvbX(uri)}</res></item></DIDL-Lite>`;
+    }
+    // where the TV fetches from: the server's TV address when it gives one (plain http — many TVs can't open
+    // https links: "716 Resource not found"), else this site's
+    function tvbBase(tok) {
+      if (!tok || !tok.base) return BASE;
+      try { lsSet('tvHost', new URL(tok.base).host); } catch (_) {}
+      return tok.base.endsWith('/') ? tok.base : tok.base + '/';
     }
     const TVB_MIME = { mkv: 'video/x-matroska', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', avi: 'video/x-msvideo', webm: 'video/webm', ts: 'video/mp2t', m2ts: 'video/mp2t',
       wmv: 'video/x-ms-wmv', mpg: 'video/mpeg', mpeg: 'video/mpeg', flac: 'audio/flac', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav' };
@@ -6968,12 +6977,13 @@
       let start = pos;
       if (start == null || start < 0) { const p = await api('progress', { path }).catch(() => null); start = (p && p.pos) || 0; }
       const q = new URLSearchParams({ path, tvt: tok.token });
+      const tvb = tvbBase(tok);
       let uri, mime;
       if (conv) {
         Object.entries({ v: 'copy', fmt: 'mkv', audio: String(idx), aall: '1', abad: bad.join(','), start: String(start > 5 ? start : 0), acodec: 'ac3' }).forEach(([k, val]) => q.set(k, val));
-        uri = new URL('api/stream?' + q, BASE).href; mime = 'video/x-matroska';
+        uri = new URL('api/stream?' + q, tvb).href; mime = 'video/x-matroska';
       } else {
-        uri = new URL('api/raw?' + q, BASE).href; mime = TVB_MIME[(path.split('.').pop() || '').toLowerCase()] || 'video/x-matroska';
+        uri = new URL('api/raw?' + q, tvb).href; mime = TVB_MIME[(path.split('.').pop() || '').toLowerCase()] || 'video/x-matroska';
       }
       const id = tvbDev(t.id);
       TVB.now[id] = { uri, path, title: x.title, sub: x.sub, kind: x.kind, image: x.image, dur: x.dur || (info && info.duration) || 0, audios: tracks.map((a, i) => a.title || a.language || 'Track ' + (i + 1)),
@@ -6995,7 +7005,7 @@
       for (const p of paths) {
         const it = by.get(p), tk = tok.tokens && tok.tokens[p];
         if (!tk) continue;
-        const uri = new URL('api/raw?' + new URLSearchParams({ path: p, tvt: tk }), BASE).href;
+        const uri = new URL('api/raw?' + new URLSearchParams({ path: p, tvt: tk }), tvbBase(tok)).href;
         const title = (it && (it.title || it.name)) || p.split('/').pop(), dur = (it && +it.duration) || 0;
         queue.push({ path: p, uri, title, sub: it ? [it.albumArtist || it.artist, it.album].filter(Boolean).join(' — ') : '', dur,
           meta: tvbDidl(title, 'music', uri, TVB_MIME[(p.split('.').pop() || '').toLowerCase()] || 'audio/mpeg', false, dur) });
