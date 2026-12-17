@@ -616,7 +616,7 @@ type trRun struct {
 	redo                bool
 	eng                 translateFunc
 	rd                  *picReader
-	choice, fallback    *srcChoice                                       // the job's pick, and what to use where a file hasn't got it
+	choice, fallback    *srcChoice // the job's pick, and what to use where a file hasn't got it
 	c                   SubTrSettings
 	lyricsMode          string                                           // songs: how they show by default (orig | both | tr); "" = keep / orig
 	voices              string                                           // "" | pitch | pc: hints of who says each line (voices.go)
