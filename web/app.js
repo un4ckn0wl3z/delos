@@ -1444,7 +1444,8 @@
               <option value="pitch">Listen on the server — a man's or a woman's voice, line by line</option>
               <option value="pc"${d.pc.voices ? '' : ' disabled'}>Your PC — who speaks when (pyannote / WhisperX)${d.pc.voices ? '' : d.pc.online ? ' (set its voices program on Delos Bridge)' : ' (not connected)'}</option></select>
             <div id="sd-sheetbox"></div></div>
-          <div style="margin:0 0 10px"${music ? ' hidden' : ''}><b>Translate from</b><br><select id="sd-src" style="margin-top:4px;max-width:100%"><option value="">The best one (English first)</option></select></div>
+          <div style="margin:0 0 10px"${music ? ' hidden' : ''}><b>Translate from</b><br><select id="sd-src" style="margin-top:4px;max-width:100%"><option value="">The best one (English first)</option></select>
+            <div id="sd-fbw" hidden style="margin-top:6px" title="An episode without the track above uses this one instead (e.g. Japanese where there's no English). Picked file by file below wins over both"><span class="smkv-dim2">If an episode hasn't got it:</span> <select id="sd-fb" style="max-width:100%"><option value="">skip that episode</option></select></div></div>
           <div style="margin:0 0 10px"${music ? ' hidden' : ''}><b>Picture subtitles</b> <span class="smkv-dim2">(PGS / VobSub — when there are no text ones, or one is picked above)</span><br>
             <select id="sd-ocr" style="margin-top:4px;max-width:100%"><option value="">Skip those videos</option>
               <option value="api"${d.ocr.api ? '' : ' disabled'}>Read with the LLM API${d.apiVisionModel || d.apiModel ? ' · ' + esc(d.apiVisionModel || d.apiModel) : ' (not set up)'}</option>
@@ -1468,7 +1469,7 @@
         body.querySelectorAll('input[name=sd-eng]').forEach((r) => r.addEventListener('change', deeplVoices)); deeplVoices();
         const req = (ep) => { const e = body.querySelector('input[name=sd-eng]:checked'), src = body.querySelector('#sd-src').value;
           return { lib: o.lib || '', show: o.show || '', paths: ep ? [ep.path] : o.paths || [], title: ep ? `${o.title} — ${epName(ep)}` : o.title, engine: e && e.value, ocr: music ? '' : body.querySelector('#sd-ocr').value,
-            source: !music && src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked, lyricsMode: music ? body.querySelector('#sd-mode').value : '',
+            source: !music && src ? JSON.parse(src) : null, fallback: !music && src && fbv() ? JSON.parse(fbv()) : null, lang: body.querySelector('#sd-lang').value, redo: body.querySelector('#sd-redo').checked, lyricsMode: music ? body.querySelector('#sd-mode').value : '',
             voices: music || engNow() === 'deepl' ? '' : body.querySelector('#sd-voices').value, characters: !music && body.querySelector('#sd-chars').checked, rebuild: !music && body.querySelector('#sd-rebuild').checked,
             story: !music && engNow() !== 'deepl' && !!(body.querySelector('#sd-story') || {}).checked, whole: !music && engNow() !== 'deepl' && !!(body.querySelector('#sd-whole') || {}).checked }; };
         // the characters sheet of this film / series: read it, fix it
@@ -1497,7 +1498,28 @@
         };
         // the tracks to translate from (one film: its own; a series: those of its first episodes)
         // the series' episodes, one row each: what it has been translated into, 👁 and 🌐 for it alone
-        let done = {}, epSeason = o.season, jobRunning = false;
+        let done = {}, epSeason = o.season, jobRunning = false, pins = {};
+        const fbv = () => { const f = body.querySelector('#sd-fb'); return f ? f.value : ''; };
+        // a track, as it reads in the pickers
+        const trKind = (t) => t.extra === 'file' ? '.srt file' : t.extra === 'ocr' ? 'read from pictures' : (t.text || /^(subrip|ass|ssa|webvtt|mov_text|srt|text)$/i.test(t.codec || '')) ? t.codec : /pgs/i.test(t.codec) ? 'picture (PGS)' : t.codec === 'dvd_subtitle' ? 'picture (VobSub)' : 'picture';
+        const trVal = (t) => JSON.stringify({ index: t.index, lang: t.language != null ? t.language : t.lang, title: t.title || '', codec: t.codec, extra: t.extra || '' });
+        const trName = (t, num) => `${num ? t.index + 1 + '. ' : ''}${esc(((t.language != null ? t.language : t.lang) || 'und').toUpperCase())}${t.title ? ' · ' + esc(t.title) : ''} · ${esc(trKind(t))}${t.forced ? ' · forced' : ''}`;
+        // the track to translate one episode from, picked for it alone (kept on the server; wins over the choice above)
+        async function epFrom(selEl) {
+          const p = selEl.closest('tr').dataset.p;
+          if (selEl.dataset.loaded) return;
+          selEl.dataset.loaded = '1';
+          let d; try { d = await apiPost('admin/subtr/sources', { paths: [p] }); } catch (x) { return toast(x.message); }
+          const cur = pins[p] ? trVal(pins[p]) : '';
+          selEl.innerHTML = `<option value="">as above</option>${d.tracks.map((t) => `<option value="${esc(trVal(t))}"${trVal(t) === cur ? ' selected' : ''}>${trName(t, true)}</option>`).join('')}`;
+          if (!d.tracks.length) selEl.insertAdjacentHTML('beforeend', '<option disabled>(no subtitles in it)</option>');
+        }
+        async function epPin(selEl) {
+          const p = selEl.closest('tr').dataset.p, v = selEl.value;
+          try { await apiPost('admin/subtr/pin', { path: p, source: v ? JSON.parse(v) : null }); } catch (x) { return toast(x.message); }
+          if (v) pins[p] = JSON.parse(v); else delete pins[p];
+          toast(v ? 'This episode will be translated from that one' : 'This episode follows the choice above', 2200);
+        }
         // several translations into a language are kept (one per translator + model); the ★ main one
         // (an admin's pick, else the newest) comes first in the players and is the .srt next to the video
         const who = (t) => t.model || ({ deepl: 'DeepL', pc: 'your PC', api: 'LLM API' }[t.engine] || t.engine);
@@ -1528,8 +1550,9 @@
           const lang = body.querySelector('#sd-lang').value.trim().toLowerCase();
           const rows = o.eps.filter((e) => e.season === epSeason);
           epsBox.innerHTML = `${seasons.length > 1 ? `<select id="sd-epseason" style="margin-top:6px">${seasons.map((n) => `<option value="${n}"${n === epSeason ? ' selected' : ''}>${n ? 'Season ' + n : 'No season'}</option>`).join('')}</select>` : ''}
-            <table class="smkv-intro-t"><tr><th>Episode</th><th>Translated <span class="smkv-dim2" style="font-weight:normal">(☆: make it the main one)</span></th><th></th></tr>${rows.map((e) => { const tr = done[e.path] || [];
+            <table class="smkv-intro-t"><tr><th>Episode</th><th title="The subtitles to translate this episode from — “as above” follows the choice at the top; a pick here is kept for next time">From</th><th>Translated <span class="smkv-dim2" style="font-weight:normal">(☆: make it the main one)</span></th><th></th></tr>${rows.map((e) => { const tr = done[e.path] || [];
               return `<tr data-p="${esc(e.path)}"><td>${esc(epName(e))}${e.episodeTitle ? `<div class="smkv-dim2">${esc(e.episodeTitle)}</div>` : ''}</td>
+                <td><select class="sd-ep-src" style="max-width:170px">${pins[e.path] ? `<option value="${esc(trVal(pins[e.path]))}" selected>📌 ${trName(pins[e.path], true)}</option><option value="">as above</option>` : '<option value="">as above</option><option value="" disabled>(click to see its subtitles)</option>'}</select></td>
                 <td>${tr.length ? tr.map((t) => { const m = isMain(tr, t), mark = m ? (several(tr, t.lang) ? '★' : '✓') : `<a href="#" data-main="${esc(t.id)}" title="Make this the main ${esc(t.lang.toUpperCase())} one">☆</a>`;
                   return `<div${t.lang === lang ? '' : ' class="smkv-dim2"'} title="${esc(trTip(t))}">${mark} ${esc(t.lang.toUpperCase())} · ${esc(who(t))}</div>`; }).join('') : '<span class="smkv-dim2">—</span>'}</td>
                 <td style="white-space:nowrap"><button class="smkv-btn2 sd-ep-pv" title="See what would be sent for this episode — nothing is sent">👁</button> <button class="smkv-btn2 sd-ep-go" title="Translate this episode only — kept beside other translators' ones; made again by the same translator and model only with “translate anyway”"${first ? '' : ' disabled'}>🌐 Translate</button></td></tr>`; }).join('')}</table>`;
@@ -1539,17 +1562,23 @@
           epsBox.querySelectorAll('.sd-ep-pv').forEach((b) => { b.onclick = () => preview(epOf(b)); });
           epsBox.querySelectorAll('.sd-ep-go').forEach((b) => { b.onclick = () => start(epOf(b)); });
           epsBox.querySelectorAll('[data-main]').forEach((a) => { a.onclick = (ev) => { ev.preventDefault(); trDo('main', epOf(a).path, a.dataset.main); }; });
+          epsBox.querySelectorAll('.sd-ep-src').forEach((x) => { x.onfocus = x.onmousedown = x.onmouseenter = () => epFrom(x); x.onchange = () => epPin(x); });
           busyEps();
         }
         const loadDone = () => apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.show ? [] : o.paths || [] }).then((s) => { done = s.done || {}; drawEps(); drawMade(); }).catch(() => {});
         if (epsBox) { drawEps(); body.querySelector('#sd-lang').addEventListener('input', drawEps); }
         if (!music) apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.paths || [] }).then((s) => {
-          done = s.done || {}; drawEps(); drawMade();
-          const kind = (t) => t.extra === 'file' ? '.srt file' : t.extra === 'ocr' ? 'read from pictures' : t.text ? t.codec : /pgs/i.test(t.codec) ? 'picture (PGS)' : t.codec === 'dvd_subtitle' ? 'picture (VobSub)' : 'picture';
+          done = s.done || {}; pins = s.pins || {}; drawEps(); drawMade();
           const sel = body.querySelector('#sd-src');
           if (!sel) return;
-          sel.insertAdjacentHTML('beforeend', s.tracks.map((t) => `<option value="${esc(JSON.stringify({ index: t.index, lang: t.language, title: t.title, codec: t.codec, extra: t.extra || '' }))}">${s.files === 1 ? t.index + 1 + '. ' : ''}${esc((t.language || 'und').toUpperCase())}${t.title ? ' · ' + esc(t.title) : ''} · ${esc(kind(t))}${t.forced ? ' · forced' : ''}${s.files > 1 && t.in < s.looked ? ` — in ${t.in} of the first ${s.looked}` : ''}</option>`).join(''));
-          if (s.files > 1) sel.title = `Each of the ${s.files} episodes uses its track like this one (same language, title and kind)`;
+          const opts = s.tracks.map((t) => `<option value="${esc(trVal(t))}">${trName(t, s.files === 1)}${s.files > 1 && t.in < s.looked ? ` — in ${t.in} of the first ${s.looked}` : ''}</option>`).join('');
+          sel.insertAdjacentHTML('beforeend', opts);
+          if (s.files > 1) {
+            sel.title = `Each of the ${s.files} episodes uses its track like this one (same language, title and kind)`;
+            body.querySelector('#sd-fb').insertAdjacentHTML('beforeend', opts);
+            const fbw = body.querySelector('#sd-fbw'), showFb = () => { fbw.hidden = !sel.value; };
+            sel.addEventListener('change', showFb); showFb();
+          }
         }).catch(() => {});
         const st = body.querySelector('#sd-st'), go = body.querySelector('#sd-go'), stop = body.querySelector('#sd-stop');
         const isMine = (j) => j && (o.show ? j.lib === o.lib && j.show === o.show : j.title === o.title);

@@ -149,17 +149,50 @@ func mainOf(tracks []trTrack, lang string) int {
 }
 
 type trStore struct {
-	mu  sync.Mutex
-	dir string
-	m   map[string][]trTrack // "<lib>/<rel>" → tracks
+	mu   sync.Mutex
+	dir  string
+	m    map[string][]trTrack // "<lib>/<rel>" → tracks
+	pins map[string]srcChoice // "<lib>/<rel>" → the track an admin picked to translate it from (sources.json)
 }
 
 func openTrStore(dataDir string) *trStore {
-	st := &trStore{dir: filepath.Join(dataDir, "subtr"), m: map[string][]trTrack{}}
+	st := &trStore{dir: filepath.Join(dataDir, "subtr"), m: map[string][]trTrack{}, pins: map[string]srcChoice{}}
 	if b, err := os.ReadFile(filepath.Join(st.dir, "index.json")); err == nil {
 		json.Unmarshal(b, &st.m)
 	}
+	if b, err := os.ReadFile(filepath.Join(st.dir, "sources.json")); err == nil {
+		json.Unmarshal(b, &st.pins)
+	}
 	return st
+}
+
+// pin: the track picked for this file, if one was.
+func (st *trStore) pin(key string) (srcChoice, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	c, ok := st.pins[key]
+	return c, ok
+}
+
+// setPin picks the track to translate a file from (nil: back to the job's choice).
+func (st *trStore) setPin(key string, c *srcChoice) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if c == nil {
+		delete(st.pins, key)
+	} else {
+		st.pins[key] = *c
+	}
+	st.savePinsLocked()
+}
+
+func (st *trStore) savePinsLocked() {
+	os.MkdirAll(st.dir, 0o755)
+	b, _ := json.MarshalIndent(st.pins, "", " ")
+	tmp := filepath.Join(st.dir, "sources.json.tmp")
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		os.Rename(tmp, filepath.Join(st.dir, "sources.json"))
+	}
 }
 
 func (st *trStore) file(id string) string { return filepath.Join(st.dir, id+".vtt") }
@@ -292,6 +325,16 @@ func (st *trStore) move(mv func(string) (string, bool)) {
 	if changed {
 		st.saveLocked()
 	}
+	pinned := false // the picked tracks follow their files too
+	for k, v := range st.pins {
+		if n, ok := mv(k); ok {
+			delete(st.pins, k)
+			st.pins[n], pinned = v, true
+		}
+	}
+	if pinned {
+		st.savePinsLocked()
+	}
 }
 
 // forget: files deleted — their translations go too.
@@ -310,6 +353,16 @@ func (st *trStore) forget(key string) {
 	}
 	if changed {
 		st.saveLocked()
+	}
+	pinned := false
+	for k := range st.pins {
+		if k == key || strings.HasPrefix(k, key+"/") {
+			delete(st.pins, k)
+			pinned = true
+		}
+	}
+	if pinned {
+		st.savePinsLocked()
 	}
 }
 
@@ -428,6 +481,7 @@ func (s *Server) subtrRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/subtr/tracks", s.adminOnly(s.handleSubtrTracks))
 	mux.HandleFunc("POST /api/admin/subtr/remove", s.adminOnly(s.handleSubtrRemove))
 	mux.HandleFunc("POST /api/admin/subtr/main", s.adminOnly(s.handleSubtrMain))
+	mux.HandleFunc("POST /api/admin/subtr/pin", s.adminOnly(s.handleSubtrPin))
 	mux.HandleFunc("GET /api/admin/subtr/lines", s.adminOnly(s.handleSubtrLines))
 	mux.HandleFunc("POST /api/admin/subtr/lines", s.adminOnly(s.handleSubtrLinesSave))
 	mux.HandleFunc("POST /api/admin/subtr/workertoken", s.adminOnly(s.handleWorkerToken))
@@ -562,7 +616,7 @@ type trRun struct {
 	redo                bool
 	eng                 translateFunc
 	rd                  *picReader
-	choice              *srcChoice
+	choice, fallback    *srcChoice                                       // the job's pick, and what to use where a file hasn't got it
 	c                   SubTrSettings
 	lyricsMode          string                                           // songs: how they show by default (orig | both | tr); "" = keep / orig
 	voices              string                                           // "" | pitch | pc: hints of who says each line (voices.go)
@@ -578,6 +632,7 @@ type subtrReq struct {
 	Lang, Engine, OCR string
 	Redo              bool
 	Source            *srcChoice // nil: the best one
+	Fallback          *srcChoice // a file without the Source one: this one instead (several files)
 	LyricsMode        string
 	Voices            string // "" | pitch | pc
 	Characters        bool   // write the characters sheet first (if there's none)
@@ -592,7 +647,7 @@ func (s *Server) subtrPrepare(b subtrReq, preview bool) (*trRun, []string, int, 
 	if c.Off {
 		return nil, nil, 403, errors.New("subtitle translation is turned off (Settings → Subtitle translation)")
 	}
-	run := &trRun{lang: cmpOr(strings.ToLower(strings.TrimSpace(b.Lang)), c.lang()), engine: b.Engine, redo: b.Redo, choice: b.Source, c: c,
+	run := &trRun{lang: cmpOr(strings.ToLower(strings.TrimSpace(b.Lang)), c.lang()), engine: b.Engine, redo: b.Redo, choice: b.Source, fallback: b.Fallback, c: c,
 		voices: b.Voices, sheet: b.Characters || b.Rebuild, rebuild: b.Rebuild, story: b.Story, whole: b.Whole}
 	switch b.Voices {
 	case "", "pitch":
@@ -812,12 +867,26 @@ func (s *Server) translateFile(ctx context.Context, key string, run *trRun) (str
 		}
 	}
 	src, pi := -1, -1
+	// the track to start from: the one picked for this very file, else the job's pick (one file: that
+	// one; several: the one like it in each), else the job's fallback, else the best one
+	why := ""
+	if p, ok := s.subtr.store.pin(key); ok {
+		p.single = true
+		if i := p.find(info.Subs); i >= 0 {
+			choice, why = &p, " (picked for this file)"
+		} else {
+			s.subtr.logf("  the subtitles picked for this file (%s) aren't in it any more — using the job's choice", p.label())
+		}
+	}
+	if choice != nil && why == "" && choice.find(info.Subs) < 0 && run.fallback != nil && run.fallback.find(info.Subs) >= 0 {
+		choice, why = run.fallback, " (the fallback)"
+	}
 	if choice != nil {
-		// the track the admin picked (one file: that one; several: the one like it in each)
 		i := choice.find(info.Subs)
 		if i < 0 {
 			return "no subtitles like the ones chosen (" + choice.label() + ")", nil
 		}
+
 		if info.Subs[i].Text {
 			src = i
 		} else if o := ocrOf(info.Subs, info.Subs[i].Language); o >= 0 {
@@ -872,7 +941,7 @@ func (s *Server) translateFile(ctx context.Context, key string, run *trRun) (str
 			label += " · " + from.Title
 		}
 	}
-	s.subtr.logf("%s — from %s, %d lines", filepath.Base(abs), label, len(cues))
+	s.subtr.logf("%s — from %s%s, %d lines", filepath.Base(abs), label, why, len(cues))
 	// the words of each cue; empty ones (just styling) stay as they are
 	text := make([]string, len(cues))
 	var todo []int
@@ -1147,6 +1216,25 @@ func (s *Server) handleSubtrRemove(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	log.Printf("subtitles: %s removed the %s translation of %s", userOf(r), gone.Lang, key)
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// POST /api/admin/subtr/pin {path, source} — the track to translate this one file from, kept for
+// every later job (it wins over the job's choice); source null = back to the job's choice
+func (s *Server) handleSubtrPin(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Path   string
+		Source *srcChoice
+	}
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	key := strings.Trim(b.Path, "/")
+	if _, _, _, err := s.libDir(key); err != nil || key == "" {
+		httpErr(w, 404, "no such file")
+		return
+	}
+	s.subtr.store.setPin(key, b.Source)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -2149,7 +2237,17 @@ func (s *Server) handleSubtrSources(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"files": len(files), "looked": looked, "tracks": out, "done": done})
+	pins := map[string]srcChoice{} // the tracks picked file by file
+	for _, key := range files {
+		if p, ok := s.subtr.store.pin(key); ok {
+			pins[key] = p
+		}
+	}
+	list := files // which they are, to pick file by file (Files tab)
+	if len(list) > 500 {
+		list = list[:500]
+	}
+	writeJSON(w, 200, map[string]any{"files": len(files), "looked": looked, "tracks": out, "done": done, "pins": pins, "list": list})
 }
 
 // ---------------------------------------------------------------- song lyrics

@@ -42,6 +42,9 @@ Choose **who translates** (a translator that isn't set up, or a PC that isn't co
 
 **Translate from** — *The best one* picks, for each video, its best **text** subtitles — the file's own or a `.srt` beside it — **English first**, a plain one before *SDH* / hearing-impaired, never *forced*; picture subtitles only when there's nothing else. Or pick a track yourself: for one film the list is its tracks; for a series it's the tracks of its first episodes, and each episode uses its own track like the one picked (same language, title and kind — *in 3 of the first 4* says some episodes don't have it; those are skipped). A picture track that was read before starts from the words read.
 
+- **If an episode hasn't got it** (several videos, once a track is picked) — a second choice for the episodes without the first: say *ENG · subrip*, and *JPN · subrip* where there's no English. Without it, those episodes are skipped.
+- **One episode, its own subtitles** — in a series' **Episodes** list (or **File by file** in 📁 Files, with several files ticked), **From** shows that one video's tracks: pick one and it's kept on the server — this video is translated from it every time, ahead of the choice above and the fallback (📌 marks it; *as above* takes it off). The log says which one each video was translated from, and why.
+
 It skips a video that already has subtitles in that language — its own, or a `.srt` beside it — or that the same translator and model translated before. Tick **translate anyway, even if it has them already** to translate it all the same.
 
 ### Several translations into one language {#several}

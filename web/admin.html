@@ -3283,7 +3283,9 @@
             <option value="pitch">Listen on the server — a man's or a woman's voice, line by line</option>
             <option value="pc"${d.pc.voices ? '' : ' disabled'}>Your PC — who speaks when (pyannote / WhisperX)${d.pc.voices ? '' : d.pc.online ? ' (set its voices program on Delos Bridge)' : ' (not connected)'}</option></select>
           <div id="sd-sheetbox"></div></div>
-        <div style="margin-top:10px"><b>Translate from</b> <span class="dim">(videos)</span><br><select id="sd-src" style="margin-top:4px;max-width:100%"><option value="">The best one (English first)</option></select></div>
+        <div style="margin-top:10px"><b>Translate from</b> <span class="dim">(videos)</span><br><select id="sd-src" style="margin-top:4px;max-width:100%"><option value="">The best one (English first)</option></select>
+          <div id="sd-fbw" hidden style="margin-top:6px" title="A file without the track above uses this one instead (e.g. Japanese where there's no English). A pick file by file wins over both"><span class="dim">If a file hasn't got it:</span> <select id="sd-fb" style="max-width:100%"><option value="">skip that file</option></select></div>
+          <details id="sd-pf" hidden style="margin-top:6px"><summary style="cursor:pointer">File by file <span class="dim">— pick the subtitles for any of them (kept for next time)</span></summary><div id="sd-pfl" style="max-height:260px;overflow:auto;margin-top:6px"></div></details></div>
         ${ocrSelect(d)}
         <div style="margin-top:10px"><b>Songs: show the lyrics as</b> <span class="dim">(their default — listeners can switch while they listen)</span><br>
           <select id="sd-mode" style="margin-top:4px;max-width:100%"><option value="orig">The original</option><option value="both">Original with the translation under each line</option><option value="tr">Only the translation</option></select></div>
@@ -3344,8 +3346,8 @@
       const voicesSel = body.querySelector('#sd-voices');
       const deeplVoices = () => { if (!voicesSel) return; const d = engNow() === 'deepl'; voicesSel.disabled = d; voicesSel.title = d ? "DeepL can't use who's talking — the voices aren't listened to" : ''; for (const x of ['#sd-story', '#sd-whole']) { const c = body.querySelector(x); if (c) c.disabled = d; } };
       body.querySelectorAll('input[name=eng]').forEach((r) => r.addEventListener('change', deeplVoices)); deeplVoices();
-      const req = () => { const e = body.querySelector('input[name=eng]:checked'), src = body.querySelector('#sd-src').value;
-        return { paths, title, engine: e && e.value, ocr: body.querySelector('#sd-ocr').value, source: src ? JSON.parse(src) : null, lang: body.querySelector('#sd-lang').value,
+      const req = () => { const e = body.querySelector('input[name=eng]:checked'), src = body.querySelector('#sd-src').value, fb = body.querySelector('#sd-fb').value;
+        return { paths, title, engine: e && e.value, ocr: body.querySelector('#sd-ocr').value, source: src ? JSON.parse(src) : null, fallback: src && fb ? JSON.parse(fb) : null, lang: body.querySelector('#sd-lang').value,
           redo: body.querySelector('#sd-redo').checked, lyricsMode: body.querySelector('#sd-mode').value,
           voices: engNow() === 'deepl' ? '' : body.querySelector('#sd-voices').value, characters: body.querySelector('#sd-chars').checked, rebuild: body.querySelector('#sd-rebuild').checked,
           story: engNow() !== 'deepl' && body.querySelector('#sd-story').checked, whole: engNow() !== 'deepl' && body.querySelector('#sd-whole').checked }; };
@@ -3382,7 +3384,33 @@
   // the subtitle tracks to translate from (one file: its own; several: those of the first few)
   async function srcOptions(sel, what) {
     let d; try { d = await api('admin/subtr/sources', { method: 'POST', body: what }); } catch { return; }
-    const kind = (t) => t.extra === 'file' ? '.srt file' : t.extra === 'ocr' ? 'read from pictures' : t.text ? t.codec : /pgs/i.test(t.codec) ? 'picture (PGS)' : t.codec === 'dvd_subtitle' ? 'picture (VobSub)' : 'picture';
+    const kind = (t) => t.extra === 'file' ? '.srt file' : t.extra === 'ocr' ? 'read from pictures' : (t.text || /^(subrip|ass|ssa|webvtt|mov_text|srt|text)$/i.test(t.codec || '')) ? t.codec : /pgs/i.test(t.codec) ? 'picture (PGS)' : t.codec === 'dvd_subtitle' ? 'picture (VobSub)' : 'picture';
+    const val = (t) => JSON.stringify({ index: t.index, lang: t.language != null ? t.language : t.lang, title: t.title || '', codec: t.codec, extra: t.extra || '' });
+    const name = (t, num) => `${num ? t.index + 1 + '. ' : ''}${esc(((t.language != null ? t.language : t.lang) || 'und').toUpperCase())}${t.title ? ' · ' + esc(t.title) : ''} · ${esc(kind(t))}${t.forced ? ' · forced' : ''}`;
+    // several files: a fallback for those without the pick, and a pick for any one of them (kept on the server, wins over both)
+    const box = sel.closest('div'), fbw = box.querySelector('#sd-fbw'), pf = box.querySelector('#sd-pf');
+    if (d.files > 1 && fbw) {
+      box.querySelector('#sd-fb').insertAdjacentHTML('beforeend', d.tracks.map((t) => `<option value="${esc(val(t))}">${name(t, false)}</option>`).join(''));
+      const show = () => { fbw.hidden = !sel.value; }; sel.addEventListener('change', show); show();
+      const pins = d.pins || {};
+      pf.hidden = false;
+      box.querySelector('#sd-pfl').innerHTML = (d.list || []).map((p) => `<div class="fm-row" data-p="${esc(p)}" style="display:flex;gap:8px;align-items:center;padding:3px 0"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(p)}">${esc(p.split('/').pop())}</span>
+        <select class="sd-pf-src" style="max-width:200px">${pins[p] ? `<option value="${esc(val(pins[p]))}" selected>📌 ${name(pins[p], true)}</option><option value="">as above</option>` : '<option value="">as above</option><option value="" disabled>(click to see its subtitles)</option>'}</select></div>`).join('');
+      box.querySelectorAll('.sd-pf-src').forEach((x) => {
+        const p = x.closest('[data-p]').dataset.p;
+        x.onfocus = x.onmousedown = x.onmouseenter = async () => {
+          if (x.dataset.loaded) return; x.dataset.loaded = '1';
+          let e; try { e = await api('admin/subtr/sources', { method: 'POST', body: { paths: [p] } }); } catch (err) { return toast(err.message); }
+          const cur = pins[p] ? val(pins[p]) : '';
+          x.innerHTML = `<option value="">as above</option>${e.tracks.map((t) => `<option value="${esc(val(t))}"${val(t) === cur ? ' selected' : ''}>${name(t, true)}</option>`).join('')}${e.tracks.length ? '' : '<option disabled>(no subtitles in it)</option>'}`;
+        };
+        x.onchange = async () => {
+          try { await api('admin/subtr/pin', { method: 'POST', body: { path: p, source: x.value ? JSON.parse(x.value) : null } }); } catch (err) { return toast(err.message); }
+          if (x.value) pins[p] = JSON.parse(x.value); else delete pins[p];
+          toast(x.value ? 'This file will be translated from that one' : 'This file follows the choice above');
+        };
+      });
+    }
     sel.insertAdjacentHTML('beforeend', d.tracks.map((t) => `<option value="${esc(JSON.stringify({ index: t.index, lang: t.language, title: t.title, codec: t.codec, extra: t.extra || '' }))}">${d.files === 1 ? t.index + 1 + '. ' : ''}${esc((t.language || 'und').toUpperCase())}${t.title ? ' · ' + esc(t.title) : ''} · ${esc(kind(t))}${t.forced ? ' · forced' : ''}${d.files > 1 && t.in < d.looked ? ` — in ${t.in} of the first ${d.looked}` : ''}</option>`).join(''));
     if (d.files > 1) sel.title = `Each of the ${d.files} files uses its track like this one (same language, title and kind)`;
   }
