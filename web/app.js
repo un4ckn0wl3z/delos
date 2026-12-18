@@ -1457,7 +1457,7 @@
               <option value="pc"${d.ocr.pc ? '' : ' disabled'}>Read on your PC${d.pcVisionModel ? ' · ' + esc(d.pcVisionModel) : ' (choose its vision model in Admin → Settings)'}${d.pc.online ? '' : ' (not connected)'}</option>
               <option value="browser">Read in this browser (Tesseract, free — keep this box open)</option></select></div>
           <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><label>Into <input id="sd-lang" value="${esc(d.lang)}" style="width:70px" title="${esc(Object.entries(d.langs || {}).map(([c, n]) => c + ' ' + n).join(', '))}"></label>
-            <label class="smkv-check" title="Also when it already has subtitles in that language (its own, a .srt beside it, or translated before — that translation is replaced)"><input type="checkbox" id="sd-redo"> translate anyway, even if it has them already</label>
+            <label class="smkv-check" title="Also when it already has subtitles in that language (its own, a .srt beside it, or translated before — by the same translator and model: kept as a new version, v2…, unless that’s turned off in Settings)"><input type="checkbox" id="sd-redo"> translate anyway, even if it has them already</label>
             <span style="flex:1"></span><button class="smkv-btn2" id="sd-prev" title="See what would be sent to the translator for the first ${music ? 'song' : 'file'} — nothing is sent"${first ? '' : ' disabled'}>👁 Preview</button><button class="smkv-btn2" id="sd-stop" hidden>Cancel</button><button class="smkv-primary" id="sd-go"${first ? '' : ' disabled'}>Translate</button></div>
           <div id="sd-pv"></div>
 
@@ -1527,7 +1527,11 @@
         }
         // several translations into a language are kept (one per translator + model); the ★ main one
         // (an admin's pick, else the newest) comes first in the players and is the .srt next to the video
-        const who = (t) => t.model || ({ deepl: 'DeepL', pc: 'your PC', api: 'LLM API' }[t.engine] || t.engine);
+        const who = (t) => (t.model || ({ deepl: 'DeepL', pc: 'your PC', api: 'LLM API' }[t.engine] || t.engine)) + (t.vl || '');
+        // the same translator and model more than once: v1, v2… (translated again, kept beside)
+        const vers = (all) => { for (const tr of Object.values(all || {})) for (const t of tr) {
+          const n = tr.filter((x) => !x.kind && x.lang === t.lang && x.engine === t.engine && (x.model || '') === (t.model || '')).length;
+          t.vl = !t.kind && n > 1 ? ' · v' + Math.max(t.ver || 1, 1) : ''; } return all || {}; };
         const mainOf = (tr, lang) => { let b = -1; tr.forEach((t, i) => { if (t.lang !== lang) return;
           if (b < 0 || (t.main && !tr[b].main) || (!tr[b].main && !t.main && t.at > tr[b].at)) b = i; }); return b; };
         const isMain = (tr, t) => tr[mainOf(tr, t.lang)] === t;
@@ -1570,10 +1574,10 @@
           epsBox.querySelectorAll('.sd-ep-src').forEach((x) => { x.onfocus = x.onmousedown = x.onmouseenter = () => epFrom(x); x.onchange = () => epPin(x); });
           busyEps();
         }
-        const loadDone = () => apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.show ? [] : o.paths || [] }).then((s) => { done = s.done || {}; drawEps(); drawMade(); }).catch(() => {});
+        const loadDone = () => apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.show ? [] : o.paths || [] }).then((s) => { done = vers(s.done); drawEps(); drawMade(); }).catch(() => {});
         if (epsBox) { drawEps(); body.querySelector('#sd-lang').addEventListener('input', drawEps); }
         if (!music) apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.paths || [] }).then((s) => {
-          done = s.done || {}; pins = s.pins || {}; drawEps(); drawMade();
+          done = vers(s.done); pins = s.pins || {}; drawEps(); drawMade();
           const sel = body.querySelector('#sd-src');
           if (!sel) return;
           const opts = s.tracks.map((t) => `<option value="${esc(trVal(t))}">${trName(t, s.files === 1)}${s.files > 1 && t.in < s.looked ? ` — in ${t.in} of the first ${s.looked}` : ''}</option>`).join('');
@@ -1653,6 +1657,9 @@
             ${eng('api', 'Speech-to-text API', t.api, t.api ? '· ' + esc(t.apiModel) : '· not set up')}</div>
           <div style="margin:0 0 10px"><b>Language spoken</b><br><select id="st-lang" style="margin-top:4px;max-width:100%"><option value="">${t.lang ? 'As in Settings (' + esc(t.lang) + ')' : 'Work it out from the sound'}</option>${langs.map(([c, n]) => `<option value="${esc(c)}">${esc(n)} (${esc(c)})</option>`).join('')}</select>
             <div class="smkv-dim2" style="margin-top:3px">Saying it is better: a quiet start or a song can make it guess wrong.</div></div>
+          <div style="margin:0 0 10px"${t.prompt ? '' : ' hidden'}><b>Words to listen for</b> <span class="smkv-dim2">(names, made-up words — spelt as you want them)</span><br>
+            <input id="st-hints" placeholder="Saiyan, Kamehameha, Planet Vegeta" style="margin-top:4px;width:100%;box-sizing:border-box">
+            <div class="smkv-dim2" style="margin-top:3px">With English sound, the title and the characters' names (TMDB, 👥 Characters) are given by themselves; each 10-minute part also gets the end of the one before.</div></div>
           <div id="st-sndw" style="margin:0 0 10px" hidden><b>Sound track</b> <span class="smkv-dim2">(kept for this video; who is talking is heard in it too)</span><br><select id="st-snd" style="margin-top:4px;max-width:100%"></select></div>
           <div style="margin:0 0 10px"><label class="smkv-check" title="Your PC also works out who speaks when (pyannote, as for translations). It's kept for this video, so translating it later knows who is talking (ครับ/ค่ะ…) without listening again."><input type="checkbox" id="st-dia"${t.pc ? '' : ' disabled'}> who is talking too <span class="smkv-dim2">(your PC only — helps translating it later)</span></label><br>
             <label class="smkv-check" title="Skip the videos that have any subtitles already (their own, a .srt beside them, or translated)"><input type="checkbox" id="st-bare" checked> only videos without subtitles</label><br>
@@ -1665,7 +1672,7 @@
         const engChanged = () => { dia.disabled = engNow() !== 'pc'; if (dia.disabled) dia.checked = false; };
         body.querySelectorAll('input[name=st-eng]').forEach((r) => r.addEventListener('change', engChanged)); engChanged();
         const req = (ep) => ({ transcribe: true, lib: o.lib || '', show: o.show || '', paths: ep ? [ep.path] : o.paths || [], title: '🎙 ' + (ep ? `${o.title} — ${epName(ep)}` : o.title),
-          engine: engNow(), spoken: body.querySelector('#st-lang').value, diarize: dia.checked, bare: !ep && body.querySelector('#st-bare').checked, redo: body.querySelector('#st-redo').checked });
+          engine: engNow(), spoken: body.querySelector('#st-lang').value, diarize: dia.checked, bare: !ep && body.querySelector('#st-bare').checked, redo: body.querySelector('#st-redo').checked, hints: body.querySelector('#st-hints').value });
         let heard = {}, sounds = {}, epSeason = o.season, jobRunning = false;
         // which sound track to listen to: by itself (one in the language spoken, else the default one,
         // else the first) or picked for the video — kept on the server

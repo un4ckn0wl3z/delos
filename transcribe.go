@@ -143,13 +143,17 @@ func (s *Server) transcribeFile(ctx context.Context, key string, run *trRun) (st
 	if len(info.Audio) > 1 {
 		s.subtr.logf("  sound: %s (%s)", soundName(info.Audio, track), why)
 	}
+	hint := s.sttHint(key, cmpOr(run.spoken, c.STTLang), run)
+	if hint != "" {
+		s.subtr.logf("  hints for the listener: %s", clip(hint, 160))
+	}
 	s.subtr.update(func(j *trJob) { j.Phase = "listening" })
 	var res *sttResult
 	switch run.engine {
 	case "pc":
-		res, err = s.sttPC(ctx, abs, track, run)
+		res, err = s.sttPC(ctx, abs, track, hint, run)
 	case "api":
-		res, err = s.sttAPI(ctx, key, abs, st, track, info.Duration, run)
+		res, err = s.sttAPI(ctx, key, abs, st, track, info.Duration, hint, run)
 	default:
 		return "", errors.New("who listens: pc or api")
 	}
@@ -157,7 +161,7 @@ func (s *Server) transcribeFile(ctx context.Context, key string, run *trRun) (st
 		return "", err
 	}
 	lang := langCode(cmpOr(res.Language, run.spoken))
-	cues := sttCues(res, c.sttLine())
+	cues := sttCues(dropEchoes(res, hint), c.sttLine())
 	if len(cues) == 0 {
 		return "no words heard in it", nil
 	}
@@ -194,7 +198,7 @@ func (s *Server) voicesCache(key, abs string, st os.FileInfo) string {
 }
 
 // sttPC: Delos Bridge's transcribe program, on the sound it fetches.
-func (s *Server) sttPC(ctx context.Context, abs string, track int, run *trRun) (*sttResult, error) {
+func (s *Server) sttPC(ctx context.Context, abs string, track int, hint string, run *trRun) (*sttResult, error) {
 	if on, _, _ := s.subtr.pc.state(); !on {
 		return nil, errors.New("your PC isn't connected (Delos Bridge)")
 	}
@@ -212,10 +216,18 @@ func (s *Server) sttPC(ctx context.Context, abs string, track int, run *trRun) (
 	if run.diarize {
 		args = append(args, "--diarize")
 	}
+	plain := args
+	if hint != "" {
+		args = append(args[:len(args):len(args)], "--prompt="+hint)
+	}
 	s.subtr.logf("  your PC is listening to it (%s)…", c.sttModelPC())
 	id := s.subtr.audio.add(abs, track)
 	defer s.subtr.audio.remove(id)
 	out, err := s.subtr.pc.do(ctx, &pcTask{Kind: "transcribe", Audio: id, Args: args, timeout: 4 * time.Hour})
+	if err != nil && hint != "" && strings.Contains(err.Error(), "--prompt") { // an older delos-transcribe.py
+		s.subtr.logf("  your PC's delos-transcribe.py takes no hints — listening without them (update it from Delos's guide)")
+		out, err = s.subtr.pc.do(ctx, &pcTask{Kind: "transcribe", Audio: id, Args: plain, timeout: 4 * time.Hour})
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +241,7 @@ func (s *Server) sttPC(ctx context.Context, abs string, track int, run *trRun) (
 // sttAPI: the sound in parts of up to 10 minutes (about 2.4 MB each), one request each. Each part
 // heard is kept until the whole file is done, so a job stopped half way (cancelled, an error, a
 // restart) carries on from there; an API that says to wait (429: its limit) is waited for.
-func (s *Server) sttAPI(ctx context.Context, key, abs string, st os.FileInfo, track int, dur float64, run *trRun) (*sttResult, error) {
+func (s *Server) sttAPI(ctx context.Context, key, abs string, st os.FileInfo, track int, dur float64, hint string, run *trRun) (*sttResult, error) {
 	c := run.c
 	if c.STTAPIURL == "" || c.STTAPIKey == "" {
 		return nil, errors.New("set up the speech-to-text API first (Settings → Subtitles from audio)")
@@ -271,7 +283,7 @@ func (s *Server) sttAPI(ctx context.Context, key, abs string, st os.FileInfo, tr
 				break
 			}
 			s.subtr.logf("  the API is listening: part %d of %d…", i+1, n)
-			r, err = s.sttAsk(ctx, c, lang, snd)
+			r, err = s.sttAsk(ctx, c, lang, partHint(hint, all, run.c.STTNoPrompt), snd)
 			if err != nil {
 				return nil, err
 			}
@@ -305,6 +317,100 @@ func (s *Server) sttAPI(ctx context.Context, key, abs string, st os.FileInfo, tr
 	return all, nil
 }
 
+// sttHint: words for the listener to expect — those typed in the box, and (sound in English
+// only: names in another script or spelling would pull it the wrong way) the title, the
+// characters TMDB lists, and the names in the 👥 characters sheet. Whisper reads about 200 tokens.
+func (s *Server) sttHint(key, lang string, run *trRun) string {
+	if run.c.STTNoPrompt {
+		return ""
+	}
+	var parts []string
+	seen := map[string]bool{}
+	var names []string
+	addName := func(n string) {
+		n = strings.TrimSpace(n)
+		if n == "" || len(n) > 40 || seen[strings.ToLower(n)] {
+			return
+		}
+		seen[strings.ToLower(n)] = true
+		names = append(names, n)
+	}
+	if lang == "en" {
+		title, roles := s.index.sttNames(key)
+		if title != "" {
+			parts = append(parts, title+".")
+		}
+		for _, r := range roles {
+			addName(r)
+		}
+		s.subtr.sheets.load(s.cfg.DataDir)
+		if sh, ok := s.subtr.sheets.get(s.sheetKey(key)); ok {
+			for _, l := range strings.Split(sh.Text, "\n") { // "Broly — man — …": the name before the first dash
+				l = strings.TrimLeft(l, "-•* ")
+				n, _, ok := strings.Cut(l, " — ")
+				if !ok {
+					n, _, ok = strings.Cut(l, " - ")
+				}
+				if n = strings.TrimSpace(n); ok && n != "" && utf8.RuneCountInString(n) <= 30 {
+					addName(n)
+				}
+			}
+		}
+	}
+	for _, w := range strings.FieldsFunc(run.hints, func(r rune) bool { return r == ',' || r == '\n' || r == ';' }) {
+		addName(w)
+	}
+	if len(names) > 0 {
+		parts = append(parts, strings.Join(names, ", ")+".")
+	}
+	h := strings.Join(parts, " ")
+	if r := []rune(h); len(r) > 600 {
+		h = string(r[:600])
+		if i := strings.LastIndex(h, ","); i > 0 {
+			h = h[:i] + "."
+		}
+	}
+	return h
+}
+
+// partHint: for a part after the first, the end of what was heard before it too, so it carries on
+// in the same way (names spelt the same, the sentence that was cut).
+func partHint(hint string, before *sttResult, off bool) string {
+	if off || len(before.Segments) == 0 {
+		return hint
+	}
+	var tail []string
+	n := 0
+	for i := len(before.Segments) - 1; i >= 0 && n < 300; i-- {
+		t := strings.TrimSpace(before.Segments[i].Text)
+		tail = append([]string{t}, tail...)
+		n += len(t)
+	}
+	prev := strings.Join(tail, " ")
+	if r := []rune(prev); len(r) > 300 {
+		prev = string(r[len(r)-300:])
+	}
+	return strings.TrimSpace(hint + " " + prev)
+}
+
+// dropEchoes: Whisper sometimes says its hint back over silence or music — those stretches go.
+func dropEchoes(r *sttResult, hint string) *sttResult {
+	if hint == "" || r == nil {
+		return r
+	}
+	low := strings.ToLower(hint)
+	out := *r
+	out.Segments = nil
+	for _, sg := range r.Segments {
+		t := strings.ToLower(strings.TrimSpace(sg.Text))
+		if utf8.RuneCountInString(t) >= 12 && strings.Contains(low, strings.TrimRight(t, ".!?")) {
+			continue
+		}
+		out.Segments = append(out.Segments, sg)
+	}
+	return &out
+}
+
 // sttPartsDir: where the parts heard of a file are kept until it's done (same file, sound track,
 // API, model and language only); parts left from a week ago are cleared.
 func (s *Server) sttPartsDir(key string, st os.FileInfo, track int, url, model, lang string) string {
@@ -322,10 +428,10 @@ func (s *Server) sttPartsDir(key string, st os.FileInfo, track int, url, model, 
 
 // sttAsk: one part to the API; told to wait (429, its limit), it waits as long as it says and
 // asks again; a server error or a dropped line is tried again a few times.
-func (s *Server) sttAsk(ctx context.Context, c SubTrSettings, lang string, snd []byte) (*sttResult, error) {
+func (s *Server) sttAsk(ctx context.Context, c SubTrSettings, lang, prompt string, snd []byte) (*sttResult, error) {
 	fails := 0
 	for waits := 0; ; {
-		r, err := sttRequest(ctx, c, lang, snd)
+		r, err := sttRequest(ctx, c, lang, prompt, snd)
 		if err == nil || ctx.Err() != nil {
 			return r, err
 		}
@@ -401,7 +507,7 @@ func (s *Server) sttAudioPart(ctx context.Context, abs string, track int, at, le
 var sttClient = &http.Client{Timeout: 10 * time.Minute}
 
 // sttRequest: POST {url}/audio/transcriptions (OpenAI-compatible), with the times of the words.
-func sttRequest(ctx context.Context, c SubTrSettings, lang string, snd []byte) (*sttResult, error) {
+func sttRequest(ctx context.Context, c SubTrSettings, lang, prompt string, snd []byte) (*sttResult, error) {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	fw, _ := mw.CreateFormFile("file", "part.mp3")
@@ -413,6 +519,9 @@ func sttRequest(ctx context.Context, c SubTrSettings, lang string, snd []byte) (
 	mw.WriteField("temperature", "0")
 	if lang != "" {
 		mw.WriteField("language", lang)
+	}
+	if prompt != "" {
+		mw.WriteField("prompt", prompt)
 	}
 	mw.Close()
 	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(c.STTAPIURL, "/")+"/audio/transcriptions", &body)
@@ -553,4 +662,44 @@ func iabs(x int) int {
 		return -x
 	}
 	return x
+}
+
+// sttNames: the film's or series' title and the characters TMDB lists for it (for the listener).
+func (ix *Indexer) sttNames(key string) (string, []string) {
+	lib, rel, _ := strings.Cut(key, "/")
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+	li := ix.libs[lib]
+	if li == nil {
+		return "", nil
+	}
+	it := li.Items[rel]
+	if it == nil {
+		return "", nil
+	}
+	var title string
+	var cast []Person
+	if sh := li.Shows[it.Show]; it.Show != "" && sh != nil {
+		title, cast = sh.Title, sh.Cast
+	} else if m := li.Movies[it.MovieID]; it.MovieID != 0 && m != nil {
+		title, cast = m.Title, m.Cast
+	} else {
+		title = it.Title
+	}
+	var roles []string
+	for _, p := range cast {
+		if len(roles) == 20 {
+			break
+		}
+		r := p.Role
+		if i := strings.Index(r, "("); i >= 0 {
+			r = r[:i] // "Son Goku (voice)"
+		}
+		for _, n := range strings.Split(r, "/") { // "Goku / Kakarot"
+			if n = strings.TrimSpace(n); n != "" && !strings.EqualFold(n, "himself") && !strings.EqualFold(n, "herself") {
+				roles = append(roles, n)
+			}
+		}
+	}
+	return title, roles
 }

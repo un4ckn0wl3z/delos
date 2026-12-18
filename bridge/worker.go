@@ -275,6 +275,8 @@ func safeArgs(in []string) []string {
 	var out []string
 	for i := 0; i < len(in); i++ {
 		switch a := in[i]; {
+		case strings.HasPrefix(a, "--prompt=") && plainText(a[len("--prompt="):]): // words to expect: one argument, no shell
+			out = append(out, a)
 		case sw[a]:
 			out = append(out, a)
 		case flags[a] && i+1 < len(in) && plainArg(in[i+1]):
@@ -283,6 +285,19 @@ func safeArgs(in []string) []string {
 		}
 	}
 	return out
+}
+
+// plainText: a hint for the listener — one line of text, not too long.
+func plainText(v string) bool {
+	if v == "" || len(v) > 2000 {
+		return false
+	}
+	for _, r := range v {
+		if r < ' ' || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func plainArg(v string) bool {

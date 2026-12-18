@@ -93,6 +93,7 @@ def run_faster_whisper(a):
         word_timestamps=True,
         beam_size=5,
         condition_on_previous_text=False,  # fewer runaway repeats
+        initial_prompt=a.prompt or None,  # names spelt right
     )
     out = []
     for s in segs:
@@ -115,6 +116,8 @@ def run_whisperx(a):
     opts = {}
     if a.no_vad:
         opts["vad_options"] = {"vad_onset": 0.0, "vad_offset": 0.0}
+    if a.prompt:
+        opts["asr_options"] = {"initial_prompt": a.prompt}
     model = whisperx.load_model(a.model, a.device, compute_type=ct, language=a.language or None, **opts)
     res = model.transcribe(audio, batch_size=16)
     lang = res.get("language") or a.language
@@ -137,12 +140,15 @@ def main():
     ap.add_argument("--model", default="large-v3-turbo", help="large-v3, large-v3-turbo, medium, small…")
     ap.add_argument("--language", default="", help="the language spoken (en, ja…); empty: heard")
     ap.add_argument("--no-vad", action="store_true", help="keep music and silence in (Whisper tends to make words up there)")
+    ap.add_argument("--prompt", default="", help="words to expect: names, the film's title (Delos sends them)")
     ap.add_argument("--diarize", action="store_true", help="who is talking too (pyannote; needs a Hugging Face token)")
     ap.add_argument("--hf-token", default=os.environ.get("HF_TOKEN", ""), help="Hugging Face token (or HF_TOKEN), for --diarize")
     ap.add_argument("--device", default="", help="cuda / cpu (default: cuda when there is one)")
     ap.add_argument("--compute-type", default="", help="float16 / int8_float16 / int8 (default: float16 on cuda, int8 on cpu)")
     ap.add_argument("audio")
-    a = ap.parse_args()
+    a, unknown = ap.parse_known_args()  # options a newer Delos sends: not a reason to fail
+    if unknown:
+        log(f"delos-transcribe: ignoring {' '.join(x.split('=')[0] for x in unknown)}")
     a.device = device_auto(a.device)
 
     if a.engine == "whisperx":

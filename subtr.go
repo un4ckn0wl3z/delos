@@ -47,13 +47,14 @@ type SubTrSettings struct {
 	APIKey     string `json:"apiKey,omitempty"`
 	APIModel   string `json:"apiModel,omitempty"`
 	DeepLKey   string `json:"deeplKey,omitempty"`
-	PCModel    string `json:"pcModel,omitempty"` // Ollama model on the admin's PC
-	PCCtx      int    `json:"pcCtx,omitempty"`   // Ollama's context length (num_ctx) sent with each request; 0 = Ollama's own setting
-	Batch      int    `json:"batch,omitempty"`   // lines per request, 0 = 40
-	Context    int    `json:"context,omitempty"` // earlier lines sent along, 0 = 15, -1 = none
-	NoPairs    bool   `json:"noPairs,omitempty"` // the earlier lines go without how they were translated
-	NoAbout    bool   `json:"noAbout,omitempty"` // don't send the film's / series' TMDB info
-	Notes      string `json:"notes,omitempty"`   // style, names to keep…
+	PCModel    string `json:"pcModel,omitempty"`    // Ollama model on the admin's PC
+	PCCtx      int    `json:"pcCtx,omitempty"`      // Ollama's context length (num_ctx) sent with each request; 0 = Ollama's own setting
+	Batch      int    `json:"batch,omitempty"`      // lines per request, 0 = 40
+	Context    int    `json:"context,omitempty"`    // earlier lines sent along, 0 = 15, -1 = none
+	NoPairs    bool   `json:"noPairs,omitempty"`    // the earlier lines go without how they were translated
+	NoVersions bool   `json:"noVersions,omitempty"` // translating again (same translator, model) replaces it, no v2
+	NoAbout    bool   `json:"noAbout,omitempty"`    // don't send the film's / series' TMDB info
+	Notes      string `json:"notes,omitempty"`      // style, names to keep…
 	WriteSrt   bool   `json:"writeSrt,omitempty"`
 	// picture subtitles (PGS / VobSub) are read first: the model that reads them ("" = the
 	// translating one), for the API and for the PC
@@ -69,6 +70,7 @@ type SubTrSettings struct {
 	STTAPIURL   string `json:"sttApiUrl,omitempty"`  // OpenAI-compatible, …/v1
 	STTAPIKey   string `json:"sttApiKey,omitempty"`
 	STTAPIModel string `json:"sttApiModel,omitempty"` // whisper-1, whisper-large-v3…
+	STTNoPrompt bool   `json:"sttNoPrompt,omitempty"` // don't give the listener hints (names, the part before)
 }
 
 func (c SubTrSettings) lang() string { return cmpOr(strings.ToLower(strings.TrimSpace(c.Lang)), "th") }
@@ -111,6 +113,7 @@ type trTrack struct {
 	Kind   string `json:"kind,omitempty"` // "" = a translation, "ocr" = picture subtitles read as text, "lyrics" = a song's
 	Mode   string `json:"mode,omitempty"` // lyrics: how the song shows by default (orig | both | tr)
 	Main   bool   `json:"main,omitempty"` // the language's ★ main translation, picked by an admin (none picked: the newest)
+	Ver    int    `json:"ver,omitempty"`  // made again by the same translator and model: 2, 3… (0: the first)
 	// lines an admin fixed by hand (subedit.go), by start time in ms → the text ("" = taken out);
 	// kept when the same translator and model translate it again
 	Edits map[string]string `json:"edits,omitempty"`
@@ -123,6 +126,16 @@ func (t trTrack) sameSet(o trTrack) bool {
 		return false
 	}
 	return t.Kind != "" || (t.Engine == o.Engine && t.Model == o.Model)
+}
+
+// trVersion: "" alone, " · v2" (" · v1" for the first) when the same translator and model made more.
+func trVersion(all []trTrack, t trTrack) string {
+	for _, o := range all {
+		if o.ID != t.ID && o.Kind == "" && t.Kind == "" && o.sameSet(t) {
+			return fmt.Sprintf(" · v%d", max(t.Ver, 1))
+		}
+	}
+	return ""
 }
 
 // translator: who made it, as people see it ("DeepL", "gemma4:26b").
@@ -264,6 +277,19 @@ func (st *trStore) list(key string) []trTrack {
 }
 
 // put keeps a translation: it replaces the one in its set (sameSet), and keeps that one's ★.
+// add keeps a track beside the others (a new version of a translation).
+func (st *trStore) add(key string, t trTrack, vtt []byte) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	os.MkdirAll(st.dir, 0o755)
+	if err := os.WriteFile(st.fileOf(t), vtt, 0o644); err != nil {
+		return err
+	}
+	st.m[key] = append(st.m[key], t)
+	st.saveLocked()
+	return nil
+}
+
 func (st *trStore) put(key string, t trTrack, vtt []byte) (old *trTrack, err error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -271,9 +297,16 @@ func (st *trStore) put(key string, t trTrack, vtt []byte) (old *trTrack, err err
 	if err := os.WriteFile(st.fileOf(t), vtt, 0o644); err != nil {
 		return nil, err
 	}
+	// the one it replaces: the newest version of the same set (the older ones stay)
+	at := -1
+	for i, x := range st.m[key] {
+		if x.sameSet(t) && (at < 0 || max(x.Ver, 1) >= max(st.m[key][at].Ver, 1)) {
+			at = i
+		}
+	}
 	list := st.m[key][:0:0]
-	for _, x := range st.m[key] {
-		if x.sameSet(t) {
+	for i, x := range st.m[key] {
+		if i == at {
 			x := x
 			old = &x
 			t.Main = x.Main
@@ -573,25 +606,25 @@ func (s *Server) subtrAdmin() map[string]any {
 	files, tracks := s.subtr.store.count()
 	return map[string]any{
 		"on": !c.Off, "noSidecars": c.NoSidecars, "lang": c.lang(), "langs": langNames, "apiUrl": c.APIURL, "apiKeySet": c.APIKey != "", "apiModel": c.APIModel,
-		"deeplKeySet": c.DeepLKey != "", "pcModel": c.PCModel, "pcCtx": c.PCCtx, "pairs": !c.NoPairs, "batch": c.batch(), "context": c.context(), "about": !c.NoAbout, "notes": c.Notes, "writeSrt": c.WriteSrt,
+		"deeplKeySet": c.DeepLKey != "", "pcModel": c.PCModel, "pcCtx": c.PCCtx, "pairs": !c.NoPairs, "versions": !c.NoVersions, "batch": c.batch(), "context": c.context(), "about": !c.NoAbout, "notes": c.Notes, "writeSrt": c.WriteSrt,
 		"engines":        map[string]bool{"api": c.APIURL != "" && c.APIModel != "", "deepl": c.DeepLKey != "", "pc": pcOn && c.PCModel != ""},
 		"ocr":            map[string]bool{"api": c.APIURL != "" && cmpOr(c.APIVisionModel, c.APIModel) != "", "pc": pcOn && c.PCVisionModel != "", "browser": true},
 		"apiVisionModel": c.APIVisionModel, "pcVisionModel": c.PCVisionModel,
 		"pc": map[string]any{"online": pcOn, "models": models, "seen": seen, "voices": pcOn && s.subtr.pc.hasVoices(), "transcribe": pcOn && s.subtr.pc.hasTranscribe()},
 		"stt": map[string]any{"on": !c.STTOff, "model": c.sttModelPC(), "lang": c.STTLang, "vad": !c.STTNoVAD, "maxLine": c.sttLine(), "srt": !c.STTNoSrt,
-			"apiUrl": c.STTAPIURL, "apiKeySet": c.STTAPIKey != "", "apiModel": c.sttModelAPI(), "api": c.STTAPIURL != "" && c.STTAPIKey != "", "pc": pcOn && s.subtr.pc.hasTranscribe()},
+			"prompt": !c.STTNoPrompt, "apiUrl": c.STTAPIURL, "apiKeySet": c.STTAPIKey != "", "apiModel": c.sttModelAPI(), "api": c.STTAPIURL != "" && c.STTAPIKey != "", "pc": pcOn && s.subtr.pc.hasTranscribe()},
 		"job": job, "kept": map[string]int{"files": files, "tracks": tracks},
 	}
 }
 
 func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		On, NoSidecars, WriteSrt, About, Pairs                   *bool
+		On, NoSidecars, WriteSrt, About, Pairs, Versions         *bool
 		Lang, APIURL, APIKey, APIModel, DeepLKey, PCModel, Notes *string
 		APIVisionModel, PCVisionModel                            *string
 		Batch, Context, PCCtx                                    *int
 		STT                                                      *struct {
-			On, VAD, Srt                          *bool
+			On, VAD, Srt, Prompt                  *bool
 			Model, Lang, APIURL, APIKey, APIModel *string
 			MaxLine                               *int
 		}
@@ -661,6 +694,9 @@ func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 	if b.Pairs != nil {
 		c.NoPairs = !*b.Pairs
 	}
+	if b.Versions != nil {
+		c.NoVersions = !*b.Versions
+	}
 	if b.PCCtx != nil {
 		v := *b.PCCtx
 		if v != 0 && (v < 2048 || v > 262144) {
@@ -681,6 +717,9 @@ func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if x.Srt != nil {
 			c.STTNoSrt = !*x.Srt
+		}
+		if x.Prompt != nil {
+			c.STTNoPrompt = !*x.Prompt
 		}
 		if x.Model != nil {
 			c.STTModel = strings.TrimSpace(*x.Model)
@@ -725,6 +764,7 @@ type trRun struct {
 	rebuilt                   map[string]bool                                  // sheets made again in this job: once each, not per episode
 	story, whole              bool                                             // read the whole story first (notes kept per file) / send the whole script with every part
 	chat                      func(context.Context, []chatMsg) (string, error) // nil for DeepL
+	hints                     string                                           // transcribe: words to listen for, from the box
 	transcribe, diarize, bare bool                                             // subtitles from the sound instead (transcribe.go); who is talking too
 	spoken                    string                                           // … the language spoken, "" = the setting's / heard
 }
@@ -746,6 +786,7 @@ type subtrReq struct {
 	Spoken            string // … the language spoken ("" = the setting's, or heard)
 	Diarize           bool   // … and who is talking (the PC's program)
 	Bare              bool   // … only videos with no subtitles at all
+	Hints             string // … words to listen for (names, made-up words)
 }
 
 // subtrPrepare: the job a start (or a preview) asks for, and its files; code+message on a problem.
@@ -755,7 +796,7 @@ func (s *Server) subtrPrepare(b subtrReq, preview bool) (*trRun, []string, int, 
 		if c.STTOff {
 			return nil, nil, 403, errors.New("subtitles from the sound are turned off (Settings → Subtitles from audio)")
 		}
-		run := &trRun{engine: b.Engine, redo: b.Redo, c: c, transcribe: true, diarize: b.Diarize && b.Engine == "pc", spoken: langCode(b.Spoken), bare: b.Bare}
+		run := &trRun{engine: b.Engine, redo: b.Redo, c: c, transcribe: true, diarize: b.Diarize && b.Engine == "pc", spoken: langCode(b.Spoken), bare: b.Bare, hints: strings.TrimSpace(b.Hints)}
 		switch b.Engine {
 		case "pc":
 			if !preview {
@@ -998,6 +1039,9 @@ func (s *Server) translateFile(ctx context.Context, key string, run *trRun) (str
 					// another translator's (or model's) is kept beside this one: not a reason to skip
 					for _, m := range mine {
 						if m.ID == t.Ref && m.Engine == engine && m.Model == model {
+							if c := s.settings.Get().SubTr; !c.NoVersions {
+								return "already translated by " + m.translator() + " (tick “translate anyway” for a new version)", nil
+							}
 							return "already translated by " + m.translator(), nil
 						}
 					}
@@ -1203,12 +1247,30 @@ func (s *Server) translateFile(ctx context.Context, key string, run *trRun) (str
 		}
 	}
 	t := trTrack{ID: fmt.Sprintf("%x%04x", time.Now().UnixNano(), rand.IntN(0x10000)), Lang: lang, From: label, Engine: engine, Model: model, Lines: len(done), At: time.Now().Unix()}
-	// lines fixed by hand in the one this replaces stay as they were fixed
+	// made before by the same translator and model: a new version beside it (v2, v3…), or (versions
+	// off) in its place; the lines fixed by hand in the newest one stay as they were fixed
+	var last *trTrack
 	for _, o := range s.subtr.store.list(key) {
-		if o.sameSet(t) && len(o.Edits) > 0 {
-			done, t.Edits = keepEdits(done, o.Edits)
-			t.Lines = len(done)
+		if o.sameSet(t) && (last == nil || max(o.Ver, 1) > max(last.Ver, 1)) {
+			o := o
+			last = &o
 		}
+	}
+	if last != nil && len(last.Edits) > 0 {
+		done, t.Edits = keepEdits(done, last.Edits)
+		t.Lines = len(done)
+	}
+	if last != nil && !c.NoVersions {
+		t.Ver = max(last.Ver, 1) + 1
+		if err := s.subtr.store.add(key, t, writeVTT(done)); err != nil {
+			return "", err
+		}
+		s.subtr.logf("  kept as v%d, beside the one made before", t.Ver)
+		s.syncSrt(key, abs, lang, c.WriteSrt)
+		return "", nil
+	}
+	if last != nil {
+		t.Ver = last.Ver
 	}
 	old, err := s.subtr.store.put(key, t, writeVTT(done))
 	if err != nil {

@@ -96,3 +96,34 @@ func TestSoundTrack(t *testing.T) {
 		t.Error(n, w)
 	}
 }
+
+// The hints: the title and characters (English sound only), the sheet's names, the box's words.
+func TestSTTHint(t *testing.T) {
+	ix := &Indexer{libs: map[string]*LibIndex{"main": {
+		Items:  map[string]*Item{"Broly.mkv": {MovieID: 7}},
+		Movies: map[int]*MovieMeta{7: {Title: "Dragon Ball Super: Broly", Cast: []Person{{Name: "Masako Nozawa", Role: "Son Goku / Kakarot (voice)"}, {Name: "x", Role: "Vegeta"}}}},
+	}}}
+	s := &Server{index: ix, cfg: Config{DataDir: t.TempDir()}, subtr: &subTr{store: openTrStore(t.TempDir())}}
+	s.subtr.sheets.load(s.cfg.DataDir)
+	s.subtr.sheets.put(s.sheetKey("main/Broly.mkv"), charSheet{Text: "Broly — man — Saiyan\nVegeta — man — prince\nWho is the father: Paragus"})
+	run := &trRun{hints: "Saiyan, Kamehameha"}
+	if h := s.sttHint("main/Broly.mkv", "en", run); h != "Dragon Ball Super: Broly. Son Goku, Kakarot, Vegeta, Broly, Saiyan, Kamehameha." {
+		t.Error(h)
+	}
+	if h := s.sttHint("main/Broly.mkv", "ja", run); h != "Saiyan, Kamehameha." {
+		t.Error("ja:", h)
+	}
+	run.c.STTNoPrompt = true
+	if h := s.sttHint("main/Broly.mkv", "en", run); h != "" {
+		t.Error("off:", h)
+	}
+	// each part after the first: the end of the one before; and the hint said back is dropped
+	r := &sttResult{Segments: []sttSeg{{Text: "Where is Kakarot?"}}}
+	if p := partHint("Broly.", r, false); p != "Broly. Where is Kakarot?" {
+		t.Error(p)
+	}
+	d := dropEchoes(&sttResult{Segments: []sttSeg{{Text: "Son Goku, Kakarot, Vegeta"}, {Text: "Run!"}}}, "Dragon Ball. Son Goku, Kakarot, Vegeta, Broly.")
+	if len(d.Segments) != 1 || d.Segments[0].Text != "Run!" {
+		t.Error(d.Segments)
+	}
+}

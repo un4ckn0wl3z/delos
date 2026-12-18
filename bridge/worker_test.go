@@ -155,8 +155,8 @@ func TestRunVoices(t *testing.T) {
 // Only Delos's own options reach the transcribe program, with plain values.
 func TestSafeArgs(t *testing.T) {
 	got := strings.Join(safeArgs([]string{"--model", "large-v3-turbo", "--language", "ja", "--diarize", "--no-vad",
-		"--model", "-x", "--exec", "rm", "--language", "en;rm -rf", "--hf-token", "x"}), " ")
-	if got != "--model large-v3-turbo --language ja --diarize --no-vad" {
+		"--model", "-x", "--exec", "rm", "--language", "en;rm -rf", "--hf-token", "x", "--prompt=Goku, Vegeta; it's \"Broly\".", "--prompt=a\nb"}), " ")
+	if got != `--model large-v3-turbo --language ja --diarize --no-vad --prompt=Goku, Vegeta; it's "Broly".` {
 		t.Fatal(got)
 	}
 }

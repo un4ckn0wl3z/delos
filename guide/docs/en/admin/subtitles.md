@@ -49,7 +49,7 @@ It skips a video that already has subtitles in that language — its own, or a `
 
 ### Several translations into one language {#several}
 
-Each translator and model keeps its own: translate with your PC's `gemma4:26b`, then with DeepL, and the video has both — **Translated · gemma4:26b** and **Translated · DeepL** in the players' 💬 menu. Translating again with the same translator and model replaces only that one.
+Each translator and model keeps its own: translate with your PC's `gemma4:26b`, then with DeepL, and the video has both — **Translated · gemma4:26b** and **Translated · DeepL** in the players' 💬 menu. Translating again with the same translator and model (tick **translate anyway**) keeps the new one beside the old as a new version — **Translated · gemma4:26b · v2** — so you can compare them; remove the ones you don't want with ✕. Lines you fixed by hand in the newest one are carried into the new version. To have a new one replace the newest instead, turn off **Keep versions (v1, v2…)** in Settings → Subtitle translation.
 
 The **★ main** one is first in the players (it's the one picked for someone who wants that language) and is the `.srt` next to the video. Until you pick, the newest is the main one. To pick, click **☆** next to it: in the box of a film, in a series' **Episodes** list, or in **📁 Files**. Saving a video for offline keeps all of them.
 
@@ -99,6 +99,7 @@ In the box:
 - **who is talking too** (your PC only) — also works out who speaks when, with pyannote. That's kept for the video: translating it later with *Your PC — who speaks when* uses it straight away (ครับ/ค่ะ, ผม/ฉัน) without listening again.
 - **only videos without subtitles** — skips the ones that have any (their own, a .srt beside them, or translated). The 🎙 next to one episode does that episode whatever it has.
 - **make them again** — replaces the track made before.
+- **Words to listen for** — names and made-up words, spelt as you want them (*Saiyan, Kamehameha*). With English sound the title and the characters' names are given by themselves too (from TMDB and the [👥 characters sheet](#who-is-talking)), and with the API each 10-minute part also gets the end of the one before, so names stay spelt the same and a cut sentence carries on. Whisper reads it as a hint, not as instructions; if hint words turn up where nobody talks, turn off **Give hints** in Settings.
 - **Sound track** (a video with several, e.g. a Thai dub and the Japanese original) — **by itself** listens to the one in the language spoken (as said in the box or in Settings), else the one marked default, else the first. Pick one to keep it for that video; for a series, in the **Sound** column of the episodes. *Who is talking* is heard in the same track, for translations too. The log says which was used (`sound: 2. JPN · ac3 5.1 (its language)`).
 
 With the API, each 10-minute part heard is kept until the video is done: stopped half way (cancelled, an error, a restart), it carries on from that part next time. When the API says to wait (its limit — e.g. Groq's free 30 minutes of sound an hour), Delos waits as long as it says and goes on by itself; the box shows until when.

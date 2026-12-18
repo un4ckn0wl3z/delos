@@ -179,7 +179,7 @@ func (s *Server) extraSubs(key, abs string) []extraSub {
 		if t.Kind == "lyrics" {
 			continue
 		}
-		kind, title := "translated", "Translated · "+t.translator()
+		kind, title := "translated", "Translated · "+t.translator()+trVersion(tracks, t)
 		if t.Kind == "ocr" {
 			kind, title = "ocr", "Read from pictures"
 			if t.Model != "" {
