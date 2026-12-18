@@ -38,6 +38,7 @@ func (s *Server) fileRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/files/rename", s.adminOnly(s.handleFilesRename))
 	mux.HandleFunc("POST /api/admin/files/mkdir", s.adminOnly(s.handleFilesMkdir))
 	mux.HandleFunc("POST /api/admin/files/delete", s.adminOnly(s.handleFilesDelete))
+	mux.HandleFunc("POST /api/admin/files/addtrack", s.adminOnly(s.handleFilesAddTrack))
 }
 
 // libDir: "<lib>" or "<lib>/<rel>" → the library and an absolute path inside it (files or
@@ -276,7 +277,8 @@ func (s *Server) handleFilesList(w http.ResponseWriter, r *http.Request) {
 
 type fileJob struct {
 	ID       int64    `json:"id"`
-	Phase    string   `json:"phase"` // moving | copying | done | failed
+	Phase    string   `json:"phase"`          // moving | copying | adding | done | failed
+	What     string   `json:"what,omitempty"` // "" = moving, "add" = a track put into a video (addtrack.go)
 	Total    int64    `json:"total"`
 	Done     int64    `json:"done"`
 	Current  string   `json:"current,omitempty"`

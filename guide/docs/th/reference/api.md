@@ -103,3 +103,12 @@ POST   /api/requests/{id}/status     {"status":"pending|approved|declined|availa
 
 !!! note
     นี่คือสรุปเฉพาะคำสั่งที่ใช้บ่อย ไม่ใช่สัญญาที่ตายตัว — API เติบโตไปพร้อมกับ Delos ดูโค้ดได้ที่ [repository](https://github.com/un4ckn0wl3z/delos)
+
+```
+GET  /api/upload/list?path=lib/rel   (admins, FTP "upload") the libraries, or a folder's folders and files
+POST /api/upload/mkdir {dir, name}
+POST /api/upload/start {dir, name, size, overwrite} → {id, have, chunk}   have: bytes already there (carry on)
+PUT  /api/upload/chunk?id=&off= (bytes, up to chunk) → {have}   409 {have} when off isn't where it got to
+POST /api/upload/finish {id} → {path} · POST /api/upload/cancel {id}
+POST /api/admin/files/addtrack {video, file, lang, title, delay (s), default, keep, remove}   a sound / subtitle file into the video (ffmpeg copy into .mkv); progress in /api/admin/files/job ("what":"add")
+```

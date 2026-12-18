@@ -483,6 +483,7 @@
       if (BR.me && !guest()) html += a('#/watchlist', '⭐ Watchlist', cur.startsWith('#/watchlist'), WL.keys.size || '') + a('#/u/' + encodeURIComponent(BR.me.user), '👤 My profile', cur === '#/u/' + encodeURIComponent(BR.me.user));
       if (feat('requests') && BR.me) html += a('#/requests', '🙋 Requests', cur.startsWith('#/requests'), BR.rqOpen || '');
       if (canDownload()) html += a('#/downloads', '⬇ Downloads', cur.startsWith('#/downloads'));
+      if (BR.me && BR.me.upload) html += a('#/upload', '⬆ Upload', cur.startsWith('#/upload'));
       if (BR.me && BR.me.discordInvite) html += `<a href="${esc(BR.me.discordInvite)}" target="_blank" rel="noopener"${tip('💬 Join our Discord')}>${lbl('💬 Join our Discord')}</a>`;
       if (BR.me && !guest()) html += `<a href="#" class="smkv-getapp"${tip('📲 Get the app')}>${lbl('📲 Get the app')}</a>`;
       if (installWay()) html += `<a href="#" class="smkv-installnav"${tip('📲 Install app')}>${lbl('📲 Install app')}</a>`;
@@ -662,6 +663,7 @@
           return await musicView('_all', parts[1], parts[2]);
         }
         if (parts[0] === 'downloads') return await downloadsView();
+        if (parts[0] === 'upload') return await uploadView(parts.slice(1).join('/'));
         if (parts[0] === 'ranking') return await rankingView(parts[1] || 'month');
         if (parts[0] === 'u') return await profileView(parts[1] || BR.me.user);
         if (parts[0] === 'watchlist') return await watchlistView();
@@ -3156,6 +3158,79 @@
         },
       };
     }
+    // ⬆ Upload (upload.go, web/upload.js): admins, and users with FTP access "upload" — into the
+    // libraries they can see, as over FTP (they may replace only what they uploaded themselves)
+    async function uploadView(path) {
+      setToolbar('', null);
+      toolbar.querySelector('#smkv-q').style.display = 'none'; $('#smkv-rawbtn').hidden = true;
+      if (!BR.me || !BR.me.upload) { view.innerHTML = '<div class="smkv-dim">Uploading needs FTP access “upload” — ask an admin.</div>'; return; }
+      if (!window.DelosUpload) await new Promise((ok) => { const x = document.createElement('script'); x.src = new URL('upload.js', BASE).href; x.onload = ok; x.onerror = ok; document.head.appendChild(x); });
+      const top = await api('upload/list');
+      if (!path && top.libs.length === 1) path = top.libs[0].id;
+      const d = path ? await api('upload/list?path=' + encodeURIComponent(path)) : null;
+      const parts = path ? path.split('/') : [];
+      const libName = (id) => (top.libs.find((l) => l.id === id) || {}).name || id;
+      const go = (p) => { location.hash = '#/upload' + (p ? '/' + p.split('/').map(encodeURIComponent).join('/') : ''); };
+      view.innerHTML = `<h2 class="smkv-pageh">⬆ Upload</h2>
+        <div class="smkv-dim2" style="margin:-4px 0 12px">Into the libraries you can see, as over FTP: you can replace only what you uploaded yourself.${top.maxMB ? ` Files up to ${fmtSize(top.maxMB * 1048576)}.` : ''} A file that stopped half way carries on when you send it again.</div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+          <span><a href="#/upload" data-p="">Libraries</a>${parts.map((x, i) => ` / <a href="#" data-p="${esc(parts.slice(0, i + 1).join('/'))}">${esc(i ? x : libName(x))}</a>`).join('')}</span>
+          <span style="flex:1"></span>
+          ${d ? '<button class="smkv-btn2" id="up-mk">＋ New folder</button><label class="smkv-primary" style="cursor:pointer">⬆ Choose files<input type="file" id="up-f" multiple hidden></label>' : ''}</div>
+        <div id="up-rows"></div>
+        <div id="up-drop" style="border:1px dashed #3a4456;border-radius:10px;padding:6px 10px;min-height:120px">
+          ${!d ? top.libs.map((l) => `<div style="padding:6px 0"><a href="#" data-p="${esc(l.id)}">📚 ${esc(l.name)}</a> <span class="smkv-dim2">${esc(l.type)}</span></div>`).join('') || '<div class="smkv-dim">No library you can upload into.</div>'
+            : (d.entries.map((e) => e.dir ? `<div style="padding:5px 0"><a href="#" data-p="${esc(path + '/' + e.name)}">📁 ${esc(e.name)}</a></div>`
+              : `<div style="padding:5px 0" class="smkv-dim2">📄 ${esc(e.name)} · ${fmtSize(e.size)}${e.mine ? ' · yours' : ''}</div>`).join('') || '<div class="smkv-dim2" style="padding:6px 0">Empty folder</div>')
+              + `<div class="smkv-dim2" style="padding:8px 0 2px">Drop files here, or ⬆ Choose files.${d.free ? ' ' + fmtSize(d.free) + ' free on this disk.' : ''}</div>`}</div>`;
+      view.querySelectorAll('[data-p]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); go(a.dataset.p); }; });
+      if (!d) return;
+      const rows = view.querySelector('#up-rows');
+      async function send(files) {
+        if (!window.DelosUpload) return toast("Couldn't load the uploader");
+        for (const f of files) {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;gap:10px;align-items:center;font-size:13px;padding:4px 0';
+          row.innerHTML = `<span style="flex:0 1 45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">⬆ ${esc(f.name)}</span><span class="smkv-pbar" style="position:relative;flex:1;height:6px;border-radius:3px"><i style="width:0"></i></span><span class="smkv-dim2" data-t style="min-width:140px;text-align:right">waiting…</span><button class="smkv-btn2" title="Stop — sending it again carries on">✕</button>`;
+          rows.appendChild(row); f._row = row;
+        }
+        for (const f of files) {
+          const row = f._row, bar = row.querySelector('i'), txt = row.querySelector('[data-t]'), ac = new AbortController();
+          row.querySelector('button').onclick = () => ac.abort();
+          let t0 = 0, b0 = 0;
+          const attempt = async (overwrite) => {
+            try {
+              await window.DelosUpload.send(BASE, f, path, { overwrite, signal: ac.signal, onProgress: (s, t) => {
+                if (!t0) { t0 = Date.now(); b0 = s; }
+                bar.style.width = (t ? s / t * 100 : 100) + '%'; const sec = (Date.now() - t0) / 1000;
+                txt.textContent = `${fmtSize(s)} / ${fmtSize(t)}${sec > 2 && s > b0 ? ' · ' + fmtSize((s - b0) / sec) + '/s' : ''}`; } });
+              txt.textContent = '✓ ' + fmtSize(f.size); row.querySelector('button').remove();
+            } catch (x) {
+              if (x.name === 'AbortError') { txt.textContent = 'stopped'; return; }
+              if (x.status === 409 && /there already/.test(x.message) && !overwrite) {
+                if (confirm(`“${f.name}” is there already. Replace it?`)) return attempt(true);
+                txt.textContent = 'skipped — there already'; return;
+              }
+              txt.textContent = '✗ ' + x.message;
+            }
+          };
+          await attempt(false);
+        }
+        toast('Done — the library picks the new files up in a minute', 3500);
+        if (location.hash.startsWith('#/upload')) { const keep = rows; await uploadView(path); view.querySelector('#up-rows').replaceWith(keep); }
+      }
+      view.querySelector('#up-f').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) send(fs); };
+      const drop = view.querySelector('#up-drop');
+      drop.ondragover = (e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); drop.style.borderColor = '#4f8cff'; } };
+      drop.ondragleave = () => { drop.style.borderColor = '#3a4456'; };
+      drop.ondrop = (e) => { e.preventDefault(); drop.style.borderColor = '#3a4456'; const fs = [...e.dataTransfer.files]; if (fs.length) send(fs); };
+      view.querySelector('#up-mk').onclick = async () => {
+        const n = prompt('New folder name'); if (!n) return;
+        try { await apiPost('upload/mkdir', { dir: path, name: n }); } catch (x) { return toast(x.message); }
+        go(path + '/' + n.trim());
+      };
+    }
+
     async function downloadsView() {
       setToolbar('', null);
       toolbar.querySelector('#smkv-q').style.display = 'none'; $('#smkv-rawbtn').hidden = true;

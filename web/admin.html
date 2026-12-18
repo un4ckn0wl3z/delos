@@ -227,8 +227,9 @@
       <div class="add" style="border-top:none;display:flex;flex-direction:row;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 16px;font-size:13px">
         <select id="fm-lib"></select><div id="fm-crumbs" style="flex:1;min-width:200px"></div>
         <span class="dim" id="fm-sel"></span>
-        <button id="fm-mkdir">＋ New folder</button><button id="fm-ren" disabled>✎ Rename</button><button id="fm-move" disabled>➜ Move to…</button><button id="fm-tr" disabled title="Translate the subtitles of the videos picked (folders: every video inside)">🌐 Subtitles…</button><button id="fm-stt" disabled title="Make subtitles from the sound of the videos picked (folders: every video inside)" hidden>🎙 From audio…</button><button id="fm-del" class="danger" disabled>🗑 Delete</button>
+        <button id="fm-mkdir">＋ New folder</button><button id="fm-ren" disabled>✎ Rename</button><button id="fm-move" disabled>➜ Move to…</button><button id="fm-tr" disabled title="Translate the subtitles of the videos picked (folders: every video inside)">🌐 Subtitles…</button><button id="fm-up" hidden title="Upload files into this folder (or drop them on the list)">⬆ Upload</button><button id="fm-add" disabled title="Put a sound or subtitle file into the video picked, as one of its own tracks">＋ Add track…</button><input type="file" id="fm-upf" multiple hidden><button id="fm-stt" disabled title="Make subtitles from the sound of the videos picked (folders: every video inside)" hidden>🎙 From audio…</button><button id="fm-del" class="danger" disabled>🗑 Delete</button>
       </div>
+      <div id="fm-ups" style="margin:0 16px"></div>
       <table id="fm-table"></table>
       <div id="fm-pager" style="padding:8px 16px"></div>
     </div>
@@ -627,6 +628,8 @@
       <label class="dim" title="The data connections use these ports. Empty = any free port (fine without a firewall).">Passive ports <input name="pasv" style="width:120px" placeholder="any"></label>
       <label class="dim" title="Only if FileZilla says it can't connect for listings: the server's public IPv4 for PASV replies.">Public IP <input name="ip" style="width:130px" placeholder="automatic"></label>
       <label class="dim" title="Passwords would cross the internet unencrypted. Leave off: every FTP client does FTPS."><input type="checkbox" name="plain"> Allow plain FTP</label>
+      <label class="dim" title="Admins (Files → ⬆ Upload) and users with FTP access “upload” (⬆ Upload in the web app) can upload in the browser too — the same rules as FTP. Big files go in parts and carry on after a dropped line."><input type="checkbox" name="upOn"> Upload in the browser</label>
+      <label class="dim" title="The largest file one can upload in the browser. Empty = any size (FTP has no limit).">up to <input type="number" name="upGB" min="0" step="0.5" style="width:70px" placeholder="any"> GB</label>
       <span class="sp" style="flex:1"></span>
       <button class="primary">Save</button>
       <span class="dim" id="ftp-state" style="flex-basis:100%;font-size:12.5px"></span>
@@ -1398,7 +1401,7 @@
     }
     if (st.ftp) {
       const ff2 = $('#ftp-form'), x = st.ftp;
-      if (document.activeElement.form !== ff2) { ff2.port.value = x.port || 0; ff2.pasv.value = x.passive || ''; ff2.ip.value = x.publicIP || ''; ff2.plain.checked = !!x.plain; }
+      if (document.activeElement.form !== ff2) { ff2.port.value = x.port || 0; ff2.pasv.value = x.passive || ''; ff2.ip.value = x.publicIP || ''; ff2.plain.checked = !!x.plain; if (st.upload) { ff2.upOn.checked = st.upload.on; ff2.upGB.value = st.upload.maxMB ? +(st.upload.maxMB / 1024).toFixed(1) : ''; } }
       const host = location.hostname;
       $('#ftp-state').innerHTML = !x.port ? 'Off.'
         : x.error ? `<span style="color:var(--bad)">⚠️ Port ${x.port}: ${esc(x.error)}</span>`
@@ -2530,7 +2533,7 @@
     const f = e.target;
     const go = async () => {
       try {
-        renderMeta(await api('admin/settings', { method: 'POST', body: { ftpPort: Math.max(0, parseInt(f.port.value, 10) || 0), ftpPassive: f.pasv.value.trim(), ftpPublicIp: f.ip.value.trim(), ftpPlain: f.plain.checked } }));
+        renderMeta(await api('admin/settings', { method: 'POST', body: { ftpPort: Math.max(0, parseInt(f.port.value, 10) || 0), ftpPassive: f.pasv.value.trim(), ftpPublicIp: f.ip.value.trim(), ftpPlain: f.plain.checked, uploadOn: f.upOn.checked, uploadMaxMB: Math.round((parseFloat(f.upGB.value) || 0) * 1024) } }));
         document.activeElement.blur(); toast('Saved');
       } catch (x) { toast(x.message); }
     };
@@ -3224,7 +3227,7 @@
   function fmSelInfo() {
     const n = FM.sel.size, tot = FM.entries.filter((e) => FM.sel.has(e.name)).reduce((a, e) => a + e.size, 0);
     $('#fm-sel').textContent = n ? `${n} selected · ${size(tot)}` : '';
-    $('#fm-ren').disabled = n !== 1; $('#fm-move').disabled = !n; $('#fm-del').disabled = !n; $('#fm-tr').disabled = !n; $('#fm-stt').disabled = !n;
+    $('#fm-ren').disabled = n !== 1; $('#fm-move').disabled = !n; $('#fm-del').disabled = !n; $('#fm-tr').disabled = !n; $('#fm-stt').disabled = !n; $('#fm-add').disabled = !(n === 1 && FM_VID.test([...FM.sel][0]));
   }
   $('#fm-lib').onchange = (e) => { FM.lib = e.target.value; FM.dir = ''; FM.sel.clear(); FM.page = 0; fmBrowse(); };
   $('#fm-mkdir').onclick = () => modal(`<h3>New folder in ${esc(FM.dir || '/')}</h3><input id="nm" placeholder="Name"><div class="row"><button data-close>Cancel</button><button class="primary" id="ok">Create</button></div>`, (b, close) => {
@@ -3240,6 +3243,95 @@
   $('#fm-del').onclick = () => fmDelete([...FM.sel].map(fmKey));
   $('#fm-tr').onclick = () => { const p = [...FM.sel].map(fmKey); stDialog(p, p.length === 1 ? p[0].split('/').pop() : p.length + ' items'); };
   $('#fm-stt').onclick = () => { const p = [...FM.sel].map(fmKey); sttDialog(p, p.length === 1 ? p[0].split('/').pop() : p.length + ' items'); };
+  // ⬆ uploading in the browser (upload.go, web/upload.js): the files go into the folder shown
+  const FM_VID = /\.(mkv|mp4|m4v|avi|mov|wmv|ts|m2ts|webm|mpe?g|flv|ogv)$/i, FM_AUD = /\.(mka|ac3|eac3|aac|m4a|mp3|flac|dts|opus|ogg|oga|wav|thd|wma)$/i, FM_SUB = /\.(srt|ass|ssa|vtt|sup)$/i;
+  async function fmUploader() {
+    if (!window.DelosUpload) await new Promise((ok) => { const x = document.createElement('script'); x.src = BASE + 'upload.js'; x.onload = ok; x.onerror = ok; document.head.appendChild(x); });
+    if (!window.DelosUpload) throw new Error("couldn't load the uploader");
+  }
+  // send the files into lib/dir, one after the other, each with a row (progress, ✕); done(): after each
+  async function fmUpload(files, lib, dir, box, done) {
+    try { await fmUploader(); } catch (x) { return toast(x.message); }
+    for (const f of files) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:10px;align-items:center;font-size:12.5px;padding:4px 0';
+      row.innerHTML = `<span style="flex:0 1 40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">⬆ ${esc(f.name)}</span><span style="flex:1;height:6px;background:#1d2430;border-radius:3px;overflow:hidden"><i style="display:block;height:100%;width:0;background:#4f8cff"></i></span><span class="dim" data-t style="min-width:150px;text-align:right">waiting…</span><button class="small" title="Stop (what arrived is kept: sending it again carries on)">✕</button>`;
+      box.appendChild(row);
+      f._row = row;
+    }
+    for (const f of files) {
+      const row = f._row, bar = row.querySelector('i'), txt = row.querySelector('[data-t]'), ac = new AbortController();
+      row.querySelector('button').onclick = () => { ac.abort(); };
+      if (row.dataset.gone) continue;
+      let t0 = Date.now(), b0 = 0;
+      const prog = (sent, total) => { bar.style.width = (total ? sent / total * 100 : 100) + '%'; const sec = (Date.now() - t0) / 1000;
+        txt.textContent = `${size(sent)} / ${size(total)}${sec > 2 && sent > b0 ? ' · ' + size((sent - b0) / sec) + '/s' : ''}`; };
+      const go = async (overwrite) => {
+        try {
+          await window.DelosUpload.send(BASE, f, lib + '/' + dir, { overwrite, signal: ac.signal, onProgress: (s, t) => { if (!b0 && s) { b0 = s; t0 = Date.now(); } prog(s, t); } });
+          txt.textContent = '✓ ' + size(f.size); bar.style.background = '#3fb950'; row.querySelector('button').remove();
+          setTimeout(() => row.remove(), 6000);
+          if (done) done(f);
+        } catch (x) {
+          if (x.name === 'AbortError') { txt.textContent = 'stopped'; return; }
+          if (x.status === 409 && /there already/.test(x.message) && !overwrite) {
+            if (confirm(`“${f.name}” is there already. Replace it?`)) return go(true);
+            txt.textContent = 'skipped — there already'; return;
+          }
+          txt.textContent = '✗ ' + x.message; txt.style.color = 'var(--bad)';
+        }
+      };
+      await go(false);
+    }
+  }
+  $('#fm-up').onclick = () => $('#fm-upf').click();
+  $('#fm-upf').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) fmUpload(fs, FM.lib, FM.dir, $('#fm-ups'), () => fmBrowse()); };
+  (() => { // drop files on the list
+    const area = $('#fm-browse');
+    area.addEventListener('dragover', (e) => { if ($('#fm-up').hidden || ![...e.dataTransfer.types].includes('Files')) return; e.preventDefault(); area.style.outline = '2px dashed #4f8cff'; });
+    area.addEventListener('dragleave', () => { area.style.outline = ''; });
+    area.addEventListener('drop', (e) => { area.style.outline = ''; if ($('#fm-up').hidden) return; e.preventDefault();
+      const fs = [...e.dataTransfer.files].filter((f) => f.size || f.type); if (fs.length) fmUpload(fs, FM.lib, FM.dir, $('#fm-ups'), () => fmBrowse()); });
+  })();
+  // ＋ Add track: a sound or subtitle file in this folder put into the video picked (addtrack.go)
+  $('#fm-add').onclick = () => {
+    const video = [...FM.sel][0], vbase = video.replace(/\.[^.]+$/, '');
+    const cands = () => FM.entries.filter((e) => !e.dir && e.name !== video && (FM_AUD.test(e.name) || FM_SUB.test(e.name)));
+    const langOf = (n) => { const m = n.replace(/\.[^.]+$/, '').match(/[._ -]([a-z]{2,3})(?:[._ -](?:forced|sdh|cc))?$/i); return m ? m[1].toLowerCase() : ''; };
+    modal(`<h3>＋ Add a track to ${esc(video)}</h3>
+      <p class="dim" style="margin:0 0 8px">A dub or subtitles from another file, put into the video as one of its own tracks — every player gets it, apps and TVs too. Nothing is encoded again (it's quick; the disk does the work). ${/\.mkv$/i.test(video) ? '' : 'The video becomes an .mkv (watch history and the rest follow it).'}</p>
+      <div><b>The file to add</b> <span class="dim">(in this folder)</span><br><select id="at-f" style="max-width:100%;margin-top:4px"></select> <button id="at-up" class="small" title="Upload one into this folder">⬆ Upload one…</button><input type="file" id="at-upf" hidden accept=".mka,.ac3,.eac3,.aac,.m4a,.mp3,.flac,.dts,.opus,.ogg,.wav,.thd,.srt,.ass,.ssa,.vtt,.sup"></div>
+      <div id="at-ups"></div>
+      <div class="row" style="justify-content:flex-start;gap:12px;flex-wrap:wrap;margin-top:8px">
+        <label>Language <input id="at-lang" list="st-langs" style="width:70px" placeholder="th"></label>
+        <label>Name <input id="at-title" placeholder="Thai dub" style="width:150px"></label>
+        <label title="Move the new track later (+) or earlier (−) to match the picture, in seconds — e.g. 1.5 or -0.4">Shift <input id="at-delay" type="number" step="0.1" value="0" style="width:80px"> s</label></div>
+      <div style="margin-top:8px"><label><input type="checkbox" id="at-def"> make it the one that plays first</label><br>
+        <label title="The video as it was, renamed “…​.bak” beside it (not shown in the libraries) — delete it once the new one plays well"><input type="checkbox" id="at-keep" checked> keep the old video as .bak</label><br>
+        <label><input type="checkbox" id="at-rm"> delete the added file afterwards</label></div>
+      ${FM.entries.find((e) => e.name === video && e.seeding) ? '<p style="color:var(--bad)">This video is seeding — stop the torrent first (Downloads): changing it breaks the torrent.</p>' : ''}
+      <div class="row"><button data-close>Cancel</button><button class="primary" id="at-go">Add</button></div>`, (b, close) => {
+      const sel = b.querySelector('#at-f');
+      const fill = (pick) => { const c = cands();
+        sel.innerHTML = c.length ? c.map((e) => `<option value="${esc(e.name)}"${e.name === pick ? ' selected' : ''}>${FM_AUD.test(e.name) ? '🔊' : '💬'} ${esc(e.name)} · ${size(e.size)}</option>`).join('') : '<option value="">(no sound or subtitle files here — upload one)</option>';
+        if (!pick) { const near = c.find((e) => e.name.startsWith(vbase)); if (near) sel.value = near.name; }
+        sel.onchange(); };
+      sel.onchange = () => { const n = sel.value; if (!n) return; const l = langOf(n); if (l) b.querySelector('#at-lang').value = l; };
+      fill();
+      b.querySelector('#at-up').hidden = $('#fm-up').hidden;
+      b.querySelector('#at-up').onclick = () => b.querySelector('#at-upf').click();
+      b.querySelector('#at-upf').onchange = (e) => { const fs = [...e.target.files]; e.target.value = '';
+        fmUpload(fs, FM.lib, FM.dir, b.querySelector('#at-ups'), async (f) => { await fmBrowse(); fill(f.name); }); };
+      b.querySelector('#at-go').onclick = async () => {
+        if (!sel.value) return toast('Pick the file to add');
+        try {
+          await api('admin/files/addtrack', { method: 'POST', body: { video: fmKey(video), file: fmKey(sel.value), lang: b.querySelector('#at-lang').value.trim(), title: b.querySelector('#at-title').value.trim(),
+            delay: parseFloat(b.querySelector('#at-delay').value) || 0, default: b.querySelector('#at-def').checked, keep: b.querySelector('#at-keep').checked, remove: b.querySelector('#at-rm').checked } });
+        } catch (x) { return toast(x.message); }
+        close(); FM.sel.clear(); fmJob.was = true; fmJob();
+      };
+    });
+  };
 
   // ---------------------------------------------------------- subtitle translation (subtr.go)
   const BRIDGE = 'http://127.0.0.1:26481/v1/';
@@ -3604,7 +3696,8 @@
     if (!j || (j.finished && Date.now() / 1000 - j.finished > 600)) { box.style.display = 'none'; return; }
     box.style.display = '';
     const running = !j.finished;
-    box.innerHTML = `<b>${running ? (j.phase === 'copying' ? '⏳ Copying to the other disk…' : '⏳ Moving…') : j.phase === 'failed' ? '✕ Nothing could be moved' : `✓ Moved ${j.moved}${j.failed ? `, ${j.failed} failed` : ''}`}</b>
+    box.innerHTML = `<b>${j.what === 'add' ? (running ? '⏳ Adding the track…' : j.phase === 'failed' ? '✕ The track couldn\'t be added' : '✓ Track added')
+      : running ? (j.phase === 'copying' ? '⏳ Copying to the other disk…' : '⏳ Moving…') : j.phase === 'failed' ? '✕ Nothing could be moved' : `✓ Moved ${j.moved}${j.failed ? `, ${j.failed} failed` : ''}`}</b>
       ${j.current ? `<span class="dim"> — ${esc(j.current)}</span>` : ''}${j.total ? ` <span class="dim">${size(j.done)} / ${size(j.total)}</span> ${fmBar(j.done, j.total)}` : ''}
       ${j.log.length ? `<pre style="margin:6px 0 0;font-size:12px;max-height:140px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre>` : ''}`;
     if (running) FM.jobT = setTimeout(fmJob, 1000);
@@ -3622,7 +3715,7 @@
     try { localStorage.setItem('admTab', t); } catch {}
     if (t === 'requests') loadRequests();
     if (t === 'settings') { loadTools(); stLoad(); sttLoad(); }
-    if (t === 'files') api('me').then((m) => { $('#fm-stt').hidden = !m.stt; }).catch(() => {});
+    if (t === 'files') api('me').then((m) => { $('#fm-stt').hidden = !m.stt; $('#fm-up').hidden = !m.upload; }).catch(() => {});
     if (t === 'data') loadData();
     if (t === 'files') fmLoad();
     logsOn(t === 'logs');

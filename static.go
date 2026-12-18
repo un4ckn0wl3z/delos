@@ -28,6 +28,7 @@ var staticFiles = map[string]string{ // URL path → embedded file
 	"/tls":                   "web/tls.html",
 	"/emoji.json":            "web/emoji.json",
 	"/ocr.js":                "web/ocr.js",
+	"/upload.js":             "web/upload.js",
 	// full-screen lyrics' metal styles (app.js): free fonts (SIL OFL, licences beside them), Latin only
 	"/fonts/UnifrakturMaguntia.woff2":   "web/fonts/UnifrakturMaguntia.woff2",
 	"/fonts/MetalMania.woff2":           "web/fonts/MetalMania.woff2",

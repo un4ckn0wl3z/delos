@@ -362,6 +362,9 @@ type ServerSettings struct {
 	FTPPassive  string `json:"ftpPassive,omitempty"`
 	FTPPublicIP string `json:"ftpPublicIp,omitempty"`
 	FTPPlain    bool   `json:"ftpPlain,omitempty"`
+	// uploading in the browser (upload.go), for admins and users with FTP "upload"; the largest file
+	UploadOff   bool `json:"uploadOff,omitempty"`
+	UploadMaxMB int  `json:"uploadMaxMB,omitempty"` // 0 = any size
 	// Open house (guest.go): visitors who aren't signed in use the web app as GuestUser
 	// (never an admin), until GuestUntil (unix seconds, 0 = until switched off).
 	GuestOn    bool   `json:"guestOn,omitempty"`
@@ -510,6 +513,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		FTPPassive       *string                  `json:"ftpPassive"`
 		FTPPublicIP      *string                  `json:"ftpPublicIp"`
 		FTPPlain         *bool                    `json:"ftpPlain"`
+		UploadOn         *bool                    `json:"uploadOn"`
+		UploadMaxMB      *int                     `json:"uploadMaxMB"`
 		GuestOn          *bool                    `json:"guestOn"`
 		GuestUser        *string                  `json:"guestUser"`
 		GuestUntil       *int64                   `json:"guestUntil"`
@@ -822,6 +827,12 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, "add the invite link first")
 		return
 	}
+	if b.UploadOn != nil {
+		cur.UploadOff = !*b.UploadOn
+	}
+	if b.UploadMaxMB != nil {
+		cur.UploadMaxMB = max(0, *b.UploadMaxMB)
+	}
 	if b.FTPPort != nil {
 		if p := *b.FTPPort; p != 0 && (p < 1024 || p > 65535) {
 			httpErr(w, 400, "FTP port: 1024–65535, or 0 to turn FTP off")
@@ -914,7 +925,7 @@ func (s *Server) adminSettings() map[string]any {
 		"features": map[string]any{"lyrics": !cur.LyricsOff, "lyricsSource": cur.LyricsSource, "lyricsFull": !cur.LyricsFullOff, "lyricsFullStyles": cur.LyricsFullStyles, "trickplay": !cur.TrickplayOff, "requests": !cur.RequestsOff, "trailers": !cur.TrailersOff,
 			"tvCast": !cur.TVCastOff, "tvConvert": !cur.TVConvertOff, "tvHttp": !cur.TVHTTPSOnly, "tvBase": cur.TVBase, "publicPlaylists": !cur.PublicPlaylistsOff},
 		"chat": map[string]any{"maxMB": cur.ChatMaxMB, "keepDays": cur.ChatKeepDays, "usedBytes": s.chat.filesSize()}, "streams": s.streamUsage(), "update": s.updater.Status(),
-		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "guest": s.guestStatus(), "minClient": s.minClientStatus(), "decor": s.decorAdmin(), "splash": s.splashAdmin(), "playerBg": map[string]any{"on": !cur.PlayerBgOff, "maxMB": playerBgMaxMB(cur.PlayerBgMaxMB)},
+		"discord": s.discordConfig(), "ftp": s.ftp.Status(), "upload": map[string]any{"on": !cur.UploadOff, "maxMB": cur.UploadMaxMB}, "guest": s.guestStatus(), "minClient": s.minClientStatus(), "decor": s.decorAdmin(), "splash": s.splashAdmin(), "playerBg": map[string]any{"on": !cur.PlayerBgOff, "maxMB": playerBgMaxMB(cur.PlayerBgMaxMB)},
 		"webhooks": s.webhookSettings()}
 }
 

@@ -26,7 +26,7 @@ import (
 	"time"
 )
 
-//go:embed web/index.html web/admin.html web/app.js web/player-wasm.mjs web/enhance.mjs web/streammkv.user.js web/manifest.webmanifest web/tls.html web/emoji.json web/ocr.js web/*.png web/vendor/*.mjs web/fonts/*
+//go:embed web/index.html web/admin.html web/app.js web/player-wasm.mjs web/enhance.mjs web/streammkv.user.js web/manifest.webmanifest web/tls.html web/emoji.json web/ocr.js web/upload.js web/*.png web/vendor/*.mjs web/fonts/*
 var webFS embed.FS
 
 var tlsMode string
@@ -66,6 +66,7 @@ type Server struct {
 	avatars     *Avatars
 	tls         *TLSManager
 	ftp         *FTPServer
+	uploads     uploads // upload.go
 	musicStates *MusicStates
 	tools       *Tools
 	playlists   *Playlists
@@ -267,6 +268,7 @@ func main() {
 	mux.HandleFunc("GET /api/admin/splash/search", s.adminOnly(s.handleSplashSearch))
 	s.playerLookRoutes(mux)
 	s.fileRoutes(mux)
+	s.uploadRoutes(mux)
 	s.subtrRoutes(mux)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/me", s.auth(s.handleMe))
@@ -561,6 +563,9 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	me := map[string]any{"user": userOf(r), "admin": isAdmin(r), "roles": s.users.RoleNames(userOf(r)), "editor": s.canEdit(r), "downloader": s.users.IsDownloader(userOf(r)), "offline": s.users.IsOffline(userOf(r)), "playSave": s.users.CanPlaySave(userOf(r)), "avatar": s.avatars.Version(userOf(r)), "version": version, "https": s.tls.Enabled(), "chatMaxMB": s.settings.Get().ChatMaxMB, "features": s.features(), "lyricStyles": s.settings.Get().LyricsFullStyles, "discordAppId": s.settings.Get().DiscordAppID, "discord": s.discordConfig(), "discordInvite": s.discordInvite(), "decor": s.decorFor(), "splash": s.splashFor(r), "look": s.lookFor(r)}
 	if isAdmin(r) {
 		me["stt"] = !s.settings.Get().SubTr.STTOff // 🎙 subtitles from audio links
+	}
+	if s.mayUpload(r) == nil {
+		me["upload"] = true // ⬆ Upload (upload.go)
 	}
 	if isGuest(r) {
 		// a guest only browses and watches: no editing, downloads, saving files or requests

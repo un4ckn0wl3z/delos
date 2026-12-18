@@ -92,6 +92,7 @@ A built-in **FTPS** server for moving files by hand with FileZilla or WinSCP, si
 - **What:** the top folder lists the libraries that user can see. Uploads, renames and deletes start a rescan.
 - **FileZilla:** host = your server, port = the FTP port, *Require explicit FTP over TLS*, your Delos user name and password. It uses the same certificate as https.
 - Personal-library limits apply to uploads; 8 wrong passwords from one address lock it out for 15 minutes.
+- **Upload in the browser** (on by default) — the same people can upload without FileZilla: admins in *Files → ⬆ Upload*, users with **Download and upload** in the web app's **⬆ Upload** (in the menu). The same rules as FTP. Files go in 16 MB parts; a dropped line or a closed tab carries on from what arrived when the same file is sent to the same place again. **up to … GB** caps one file (empty = any size).
 
 ## Discord
 
