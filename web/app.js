@@ -615,12 +615,15 @@
       root.querySelectorAll('.smkv-lpg').forEach((el) => {
         const key = el.dataset.pk, bottom = el.classList.contains('bottom');
         el.querySelectorAll('[data-lp]').forEach((b) => b.onclick = () => {
-          LPG[key].p = +b.dataset.lp; redraw();
-          // back up to the top of this list (just under the toolbar), from the pager at the bottom
-          const top = [...view.querySelectorAll('.smkv-lpg.top')].find((x) => x.dataset.pk === key) || view;
-          const under = toolbar.getBoundingClientRect().bottom + 6, dy = top.getBoundingClientRect().top - under;
-          const box = view.closest('#smkv-browse'), sc = box && box.scrollHeight > box.clientHeight + 1 ? box : document.scrollingElement;
-          if (bottom || dy < 0) sc.scrollBy(0, dy);
+          LPG[key].p = +b.dataset.lp;
+          // back up to the top of this list (just under the toolbar) once the new page is drawn — from the
+          // pager at the bottom, or whenever the list's top is out of sight
+          Promise.resolve(redraw()).then(() => requestAnimationFrame(() => {
+            const top = [...view.querySelectorAll('.smkv-lpg.top')].find((x) => x.dataset.pk === key) || view;
+            const under = toolbar.getBoundingClientRect().bottom + 6, dy = top.getBoundingClientRect().top - under;
+            const box = view.closest('#smkv-browse'), sc = box && box.scrollHeight > box.clientHeight + 1 ? box : document.scrollingElement;
+            if (bottom || dy < 0 || dy > innerHeight - under) sc.scrollBy(0, dy);
+          })).catch(() => {});
         });
         el.querySelector('[data-pgsize]').onchange = (e) => {
           const kind = el.dataset.kind;
@@ -3028,7 +3031,7 @@
         bind(root) {
           const b = root.querySelector(`.smkv-pager[data-pg="${key}"]`);
           if (!b) return;
-          b.querySelectorAll('[data-go]').forEach((x) => x.onclick = () => { st.p = +x.dataset.go; redraw(); root.scrollIntoView({ block: 'start' }); });
+          b.querySelectorAll('[data-go]').forEach((x) => x.onclick = () => { st.p = +x.dataset.go; Promise.resolve(redraw()).then(() => requestAnimationFrame(() => root.isConnected && root.scrollIntoView({ block: 'start' }))).catch(() => {}); });
           b.querySelector('select').onchange = (e) => { st.n = +e.target.value; st.p = 0; lsSet('pg:' + key, st.n); redraw(); };
         },
       };

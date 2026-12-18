@@ -853,14 +853,24 @@
         <select title="Rows per page">${[10, 25, 50, 100, 250].map((n) => `<option value="${n}" ${n === st.n ? 'selected' : ''}>${n} / page</option>`).join('')}</select></div>`,
     };
   }
+  // another page of a list: to the top of that list (just under the sticky header and tabs), so the new
+  // page starts at its first row and not where the old one was scrolled to
+  function toListTop(el) {
+    if (!el || !el.isConnected) return;
+    const head = (document.querySelector('header') || {}).offsetHeight || 0, tabs = (document.querySelector('.tabs') || {}).offsetHeight || 0;
+    const top = el.getBoundingClientRect().top, under = head + tabs + 8;
+    if (Math.abs(top - under) > 4) window.scrollBy(0, top - under);
+  }
+  const afterDraw = (r, f) => Promise.resolve(r).then(() => requestAnimationFrame(f)).catch(() => {});
   function bindPager(root, key) {
     const el = root.querySelector(`.pager[data-pg="${key}"]`), st = PG[key];
     if (!el || !st) return;
-    el.querySelectorAll('button[data-p]').forEach((b) => b.onclick = () => { st.p = +b.dataset.p; st.rerender(); });
+    const listTop = () => { const bar = root.querySelector(`.pager[data-pg="${key}"]`), box = bar && bar.parentElement; toListTop(box && (box.querySelector('table') || box)); };
+    el.querySelectorAll('button[data-p]').forEach((b) => b.onclick = () => { st.p = +b.dataset.p; afterDraw(st.rerender(), listTop); });
     el.querySelector('select').onchange = (e) => {
       st.n = +e.target.value; st.p = 0;
       try { localStorage.setItem('pg:' + key, e.target.value); } catch { /* ignore */ }
-      st.rerender();
+      afterDraw(st.rerender(), listTop);
     };
   }
   const pageReset = (key) => { if (PG[key]) PG[key].p = 0; };
@@ -3135,8 +3145,8 @@
         <td><button data-open="${esc(l.ID)}">Browse</button></td></tr>`).join('')}</table>
       <h3 style="margin:18px 16px 6px">Biggest files</h3>${tbl('fm-big', d.largest, fmPager(d.bigPage, d.largestTotal, d.per, 'bp'))}
       <h3 style="margin:18px 16px 6px">Not watched or played for <select id="fm-stale">${[30, 90, 180, 365].map((n) => `<option value="${n}"${n === d.staleDays ? ' selected' : ''}>${n} days</option>`).join('')}</select> <span class="dim" style="font-weight:normal;font-size:13px">— ${d.staleTotal} files, ${size(d.staleSize)}</span></h3>${tbl('fm-old', d.stale, fmPager(d.stalePage, d.staleTotal, d.per, 'sp'))}`;
-    box.querySelectorAll('[data-bp]').forEach((b) => b.onclick = () => { FM.bigPage = +b.dataset.bp; fmStorage(); });
-    box.querySelectorAll('[data-sp]').forEach((b) => b.onclick = () => { FM.stalePage = +b.dataset.sp; fmStorage(); });
+    box.querySelectorAll('[data-bp]').forEach((b) => b.onclick = () => { FM.bigPage = +b.dataset.bp; afterDraw(fmStorage(), () => toListTop($('#fm-big'))); });
+    box.querySelectorAll('[data-sp]').forEach((b) => b.onclick = () => { FM.stalePage = +b.dataset.sp; afterDraw(fmStorage(), () => toListTop($('#fm-old'))); });
     box.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => { FM.view = 'browse'; FM.lib = b.dataset.open; FM.dir = ''; fmLoad(); });
     box.querySelector('#fm-stale').onchange = (e) => { FM.stale = +e.target.value; FM.stalePage = 0; fmStorage(); };
     box.querySelectorAll('table[id^=fm-]').forEach((t) => {
@@ -3166,7 +3176,7 @@
     if (FM.page >= pages) FM.page = pages - 1;
     const from = FM.page * FM_PER, shown = d.entries.slice(from, from + FM_PER);
     $('#fm-pager').innerHTML = fmPager(FM.page, d.entries.length, FM_PER, 'bpg');
-    $('#fm-pager').querySelectorAll('[data-bpg]').forEach((b) => b.onclick = () => { FM.page = +b.dataset.bpg; fmBrowse(); scrollTo(0, 0); });
+    $('#fm-pager').querySelectorAll('[data-bpg]').forEach((b) => b.onclick = () => { FM.page = +b.dataset.bpg; afterDraw(fmBrowse(), () => toListTop($('#fm-table'))); });
     t.innerHTML = `<tr><th style="width:26px"><input type="checkbox" id="fm-all" title="Select this page"></th><th>Name</th><th>Size</th><th>Media</th><th>Last watched / played</th><th>Changed</th></tr>
       ${FM.dir ? '<tr><td></td><td colspan="5"><a href="#" data-up>⬑ ..</a></td></tr>' : ''}
       ${shown.map((e, j) => { const i = from + j; return `<tr><td><input type="checkbox" data-i="${i}"${FM.sel.has(e.name) ? ' checked' : ''}></td>
