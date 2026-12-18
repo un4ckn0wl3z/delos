@@ -163,17 +163,50 @@ type trStore struct {
 	dir  string
 	m    map[string][]trTrack // "<lib>/<rel>" → tracks
 	pins map[string]srcChoice // "<lib>/<rel>" → the track an admin picked to translate it from (sources.json)
+	snds map[string]int       // "<lib>/<rel>" → the sound track (0:a:N) an admin picked to listen to (sounds.json)
 }
 
 func openTrStore(dataDir string) *trStore {
-	st := &trStore{dir: filepath.Join(dataDir, "subtr"), m: map[string][]trTrack{}, pins: map[string]srcChoice{}}
+	st := &trStore{dir: filepath.Join(dataDir, "subtr"), m: map[string][]trTrack{}, pins: map[string]srcChoice{}, snds: map[string]int{}}
 	if b, err := os.ReadFile(filepath.Join(st.dir, "index.json")); err == nil {
 		json.Unmarshal(b, &st.m)
 	}
 	if b, err := os.ReadFile(filepath.Join(st.dir, "sources.json")); err == nil {
 		json.Unmarshal(b, &st.pins)
 	}
+	if b, err := os.ReadFile(filepath.Join(st.dir, "sounds.json")); err == nil {
+		json.Unmarshal(b, &st.snds)
+	}
 	return st
+}
+
+// sound: the sound track picked for this file, if one was.
+func (st *trStore) sound(key string) (int, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	n, ok := st.snds[key]
+	return n, ok
+}
+
+// setSound picks the sound track to listen to (nil: back to choosing by itself).
+func (st *trStore) setSound(key string, n *int) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if n == nil {
+		delete(st.snds, key)
+	} else {
+		st.snds[key] = *n
+	}
+	st.saveSoundsLocked()
+}
+
+func (st *trStore) saveSoundsLocked() {
+	os.MkdirAll(st.dir, 0o755)
+	b, _ := json.MarshalIndent(st.snds, "", " ")
+	tmp := filepath.Join(st.dir, "sounds.json.tmp")
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		os.Rename(tmp, filepath.Join(st.dir, "sounds.json"))
+	}
 }
 
 // pin: the track picked for this file, if one was.
@@ -345,6 +378,16 @@ func (st *trStore) move(mv func(string) (string, bool)) {
 	if pinned {
 		st.savePinsLocked()
 	}
+	snd := false
+	for k, v := range st.snds {
+		if n, ok := mv(k); ok {
+			delete(st.snds, k)
+			st.snds[n], snd = v, true
+		}
+	}
+	if snd {
+		st.saveSoundsLocked()
+	}
 }
 
 // forget: files deleted — their translations go too.
@@ -373,6 +416,16 @@ func (st *trStore) forget(key string) {
 	}
 	if pinned {
 		st.savePinsLocked()
+	}
+	snd := false
+	for k := range st.snds {
+		if k == key || strings.HasPrefix(k, key+"/") {
+			delete(st.snds, k)
+			snd = true
+		}
+	}
+	if snd {
+		st.saveSoundsLocked()
 	}
 }
 
@@ -493,6 +546,7 @@ func (s *Server) subtrRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/subtr/remove", s.adminOnly(s.handleSubtrRemove))
 	mux.HandleFunc("POST /api/admin/subtr/main", s.adminOnly(s.handleSubtrMain))
 	mux.HandleFunc("POST /api/admin/subtr/pin", s.adminOnly(s.handleSubtrPin))
+	mux.HandleFunc("POST /api/admin/subtr/sound", s.adminOnly(s.handleSubtrSound))
 	mux.HandleFunc("GET /api/admin/subtr/lines", s.adminOnly(s.handleSubtrLines))
 	mux.HandleFunc("POST /api/admin/subtr/lines", s.adminOnly(s.handleSubtrLinesSave))
 	mux.HandleFunc("POST /api/admin/subtr/workertoken", s.adminOnly(s.handleWorkerToken))
@@ -1322,6 +1376,29 @@ func (s *Server) handleSubtrPin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.subtr.store.setPin(key, b.Source)
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// POST /api/admin/subtr/sound {path, track: N | null}: the sound track to make subtitles from
+// (and to hear who is talking in), kept for the file; null: chosen by itself again
+func (s *Server) handleSubtrSound(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Path  string
+		Track *int
+	}
+	if !decodeJSON(w, r, &b) {
+		return
+	}
+	key := strings.Trim(b.Path, "/")
+	if _, _, _, err := s.libDir(key); err != nil || key == "" {
+		httpErr(w, 404, "no such file")
+		return
+	}
+	if b.Track != nil && *b.Track < 0 {
+		httpErr(w, 400, "no such sound track")
+		return
+	}
+	s.subtr.store.setSound(key, b.Track)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -2344,11 +2421,27 @@ func (s *Server) handleSubtrSources(w http.ResponseWriter, r *http.Request) {
 			pins[key] = p
 		}
 	}
+	sounds := map[string]int{} // the sound tracks picked file by file
+	for _, key := range files {
+		if n, ok := s.subtr.store.sound(key); ok {
+			sounds[key] = n
+		}
+	}
+	var audio []AudioInfo // one file: its sound tracks, to pick one to listen to
+	if len(files) == 1 {
+		if _, abs, _, err := s.libDir(files[0]); err == nil {
+			if st, err := os.Stat(abs); err == nil {
+				if info, err := s.media.Probe(r.Context(), abs, st); err == nil {
+					audio = info.Audio
+				}
+			}
+		}
+	}
 	list := files // which they are, to pick file by file (Files tab)
 	if len(list) > 500 {
 		list = list[:500]
 	}
-	writeJSON(w, 200, map[string]any{"files": len(files), "looked": looked, "tracks": out, "done": done, "heard": heard, "pins": pins, "list": list})
+	writeJSON(w, 200, map[string]any{"files": len(files), "looked": looked, "tracks": out, "done": done, "heard": heard, "pins": pins, "sounds": sounds, "audio": audio, "list": list})
 }
 
 // ---------------------------------------------------------------- song lyrics

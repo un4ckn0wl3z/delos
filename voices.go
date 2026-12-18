@@ -45,7 +45,7 @@ func (s *Server) voiceHints(ctx context.Context, key, abs string, cues []subCue,
 	case "pitch":
 		s.subtr.update(func(j *trJob) { j.Phase = "listening" })
 		s.subtr.logf("  voices: listening on the server…")
-		f0, err := s.cuePitch(ctx, abs, cues)
+		f0, err := s.cuePitch(ctx, abs, s.soundFor(ctx, key, abs), cues)
 		if err != nil {
 			return nil, err
 		}
@@ -102,9 +102,9 @@ func genderOf(f0 float64) string {
 
 // cuePitch: the typical pitch (Hz, 0 = not heard) of the voice in each cue — the film's sound
 // read once, start to end, keeping only what falls inside the cues.
-func (s *Server) cuePitch(ctx context.Context, abs string, cues []subCue) ([]float64, error) {
+func (s *Server) cuePitch(ctx context.Context, abs string, track int, cues []subCue) ([]float64, error) {
 	name, args := lowPriority(s.cfg.FFmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", abs,
-		"-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", fmt.Sprint(pitchRate), "-f", "s16le", "-")
+		"-map", fmt.Sprintf("0:a:%d", track), "-vn", "-sn", "-dn", "-ac", "1", "-ar", fmt.Sprint(pitchRate), "-f", "s16le", "-")
 	// stopped once the last line is heard: the rest of the sound (end credits…) isn't read, and
 	// ffmpeg would wait for it to be read forever
 	run, stop := context.WithCancel(ctx)
@@ -262,7 +262,7 @@ func (s *Server) pcVoices(ctx context.Context, key, abs string) (*pcVoicesResult
 	}
 	s.subtr.update(func(j *trJob) { j.Phase = "listening" })
 	s.subtr.logf("  voices: your PC is listening to the film…")
-	id := s.subtr.audio.add(abs)
+	id := s.subtr.audio.add(abs, s.soundFor(ctx, key, abs))
 	defer s.subtr.audio.remove(id)
 	out, err := s.subtr.pc.do(ctx, &pcTask{Kind: "voices", Audio: id, timeout: 3 * time.Hour})
 	if err != nil {
@@ -279,17 +279,22 @@ func (s *Server) pcVoices(ctx context.Context, key, abs string) (*pcVoicesResult
 // audioFiles: the files Delos Bridge may fetch the sound of now (one per voices task).
 type audioFiles struct {
 	mu sync.Mutex
-	m  map[string]string
+	m  map[string]soundRef
 }
 
-func (a *audioFiles) add(abs string) string {
+type soundRef struct {
+	abs   string
+	track int // 0:a:N
+}
+
+func (a *audioFiles) add(abs string, track int) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.m == nil {
-		a.m = map[string]string{}
+		a.m = map[string]soundRef{}
 	}
 	id := fmt.Sprintf("%x", time.Now().UnixNano())
-	a.m[id] = abs
+	a.m[id] = soundRef{abs, track}
 	return id
 }
 
@@ -299,10 +304,67 @@ func (a *audioFiles) remove(id string) {
 	delete(a.m, id)
 }
 
-func (a *audioFiles) get(id string) string {
+func (a *audioFiles) get(id string) (soundRef, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.m[id]
+	r, ok := a.m[id]
+	return r, ok
+}
+
+// soundTrack: which of a video's sound tracks (0:a:N) to listen to — the one an admin picked for
+// it, else one in the language spoken, else the default one, else the first. Also how it was chosen.
+func (s *Server) soundTrack(key string, audio []AudioInfo, lang string) (int, string) {
+	if n, ok := s.subtr.store.sound(key); ok && n < len(audio) {
+		return n, "picked"
+	}
+	if lang != "" {
+		want := iso3(lang)
+		for _, a := range audio {
+			if strings.EqualFold(a.Language, want) || strings.EqualFold(a.Language, lang) {
+				return a.Index, "its language"
+			}
+		}
+	}
+	for _, a := range audio {
+		if a.Default {
+			return a.Index, "the default"
+		}
+	}
+	return 0, "the first"
+}
+
+// soundName: "2. JPN · ac3 5.1 · Commentary", as the log says it.
+func soundName(audio []AudioInfo, n int) string {
+	for _, a := range audio {
+		if a.Index == n {
+			l := fmt.Sprintf("%d. %s · %s", n+1, strings.ToUpper(cmpOr(a.Language, "und")), a.Codec)
+			if a.Layout != "" {
+				l += " " + a.Layout
+			}
+			if a.Title != "" {
+				l += " · " + a.Title
+			}
+			return l
+		}
+	}
+	return fmt.Sprint(n + 1)
+}
+
+// soundFor: the track to hear who is talking in (translations: no language to go by).
+func (s *Server) soundFor(ctx context.Context, key, abs string) int {
+	st, err := os.Stat(abs)
+	if err != nil {
+		return 0
+	}
+	info, err := s.media.Probe(ctx, abs, st)
+	if err != nil || len(info.Audio) < 2 {
+		return 0
+	}
+	n, _ := s.soundTrack(key, info.Audio, "")
+	if n != 0 {
+		s.subtr.logf("  voices: sound track %s", soundName(info.Audio, n))
+	}
+	return n
 }
 
 // GET /api/subtr/audio?wt=<worker token>&id= — the film's sound for Delos Bridge's voices
@@ -312,13 +374,13 @@ func (s *Server) handleSubtrAudio(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 401, "unauthorized")
 		return
 	}
-	abs := s.subtr.audio.get(r.URL.Query().Get("id"))
-	if abs == "" {
+	snd, ok := s.subtr.audio.get(r.URL.Query().Get("id"))
+	if !ok {
 		httpErr(w, 404, "no such sound")
 		return
 	}
-	name, args := lowPriority(s.cfg.FFmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", abs,
-		"-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "32k", "-f", "ogg", "-")
+	name, args := lowPriority(s.cfg.FFmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-i", snd.abs,
+		"-map", fmt.Sprintf("0:a:%d", snd.track), "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-c:a", "libopus", "-b:a", "32k", "-f", "ogg", "-")
 	cmd := exec.CommandContext(r.Context(), name, args...)
 	out, err := cmd.StdoutPipe()
 	if err != nil {

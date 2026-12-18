@@ -76,7 +76,7 @@ func TestCuePitchStopsEarly(t *testing.T) {
 	s := &Server{cfg: Config{FFmpeg: ff}}
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.cuePitch(context.Background(), film, []subCue{{Start: 1, End: 2}, {Start: 3, End: 4}})
+		_, err := s.cuePitch(context.Background(), film, 0, []subCue{{Start: 1, End: 2}, {Start: 3, End: 4}})
 		done <- err
 	}()
 	select {

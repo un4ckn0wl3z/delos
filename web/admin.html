@@ -3326,6 +3326,7 @@
           ${eng('pc', 'Your PC', t.pc, t.pc ? '· ' + esc(t.model) : d.pc.online ? "· set Delos Bridge's transcribe program first" : '· not connected')}
           ${eng('api', 'Speech-to-text API', t.api, t.api ? '· ' + esc(t.apiModel) : '· not set up')}</div>
         <div style="margin-top:8px"><b>Language spoken</b> <input id="stt-lang" list="st-langs" placeholder="${t.lang ? esc(t.lang) : 'heard'}" style="width:80px" title="en, ja… — empty: ${t.lang ? 'as in Settings' : 'worked out from the sound'}"></div>
+        <div id="stt-sndw" style="margin-top:8px" hidden><b>Sound track</b> <span class="dim">(kept for this video)</span><br><select id="stt-snd" style="margin-top:4px;max-width:100%"></select></div>
         <div style="margin-top:8px"><label title="Your PC also works out who speaks when; kept for translating these videos later"><input type="checkbox" id="stt-dia"> who is talking too <span class="dim">(your PC only)</span></label><br>
           <label title="Skip the videos that have any subtitles already"><input type="checkbox" id="stt-bare" checked> only videos without subtitles</label><br>
           <label title="Also the videos heard before — that track is replaced"><input type="checkbox" id="stt-redo"> make them again</label></div>
@@ -3337,6 +3338,14 @@
       const engChanged = () => { dia.disabled = engNow() !== 'pc'; if (dia.disabled) dia.checked = false; };
       body.querySelectorAll('input[name=eng]').forEach((r) => r.addEventListener('change', engChanged)); engChanged();
       const st = body.querySelector('#stt-st'), go = body.querySelector('#stt-go'), stop = body.querySelector('#stt-stop');
+      // one video: which sound track to listen to (by itself: one in the language spoken, else the default one)
+      if (paths.length === 1) api('admin/subtr/sources', { method: 'POST', body: { paths } }).then((s) => {
+        if (!s.audio || s.audio.length < 2) return;
+        const sel = body.querySelector('#stt-snd'), cur = (s.sounds || {})[paths[0]];
+        sel.innerHTML = `<option value="">by itself</option>${s.audio.map((a) => `<option value="${a.index}"${cur === a.index ? ' selected' : ''}>${a.index + 1}. ${esc((a.language || 'und').toUpperCase())} · ${esc(a.codec)}${a.layout ? ' ' + esc(a.layout) : ''}${a.title ? ' · ' + esc(a.title) : ''}${a.default ? ' · default' : ''}</option>`).join('')}`;
+        body.querySelector('#stt-sndw').hidden = false;
+        sel.onchange = async () => { try { await api('admin/subtr/sound', { method: 'POST', body: { path: paths[0], track: sel.value === '' ? null : +sel.value } }); toast('Saved'); } catch (x) { toast(x.message); } };
+      }).catch(() => {});
       const logOpen = (box) => { const x = box && box.querySelector('details.log'); return x ? x.open : null; };
       const stepOf = (j) => { const l = (j.log || []).slice(-1)[0] || ''; return /^\s/.test(l) ? ' · ' + esc(l.trim()) : ''; };
       async function poll() {
@@ -3346,7 +3355,7 @@
         go.disabled = !!running || !first; stop.hidden = !(running && mine);
         if (j && (mine || running)) {
           const pct = j.lines ? Math.round(j.linesDone / j.lines * 100) : 0;
-          st.innerHTML = `<div class="dim">${running ? (mine ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · part ${j.linesDone + 1} of ${j.lines}` : stepOf(j)}` : `Busy with ${esc(j.title)} — this can start when it's done.`)
+          st.innerHTML = `<div class="dim">${running ? (mine ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · part ${j.linesDone + 1} of ${j.lines}` : ''}${j.phase === 'waiting' || !j.lines ? stepOf(j) : ''}` : `Busy with ${esc(j.title)} — this can start when it's done.`)
             : `Done — ${j.translated} made${j.skipped ? `, ${j.skipped} skipped` : ''}${j.failed ? `, ${j.failed} failed` : ''}${j.cancelled ? ' (cancelled)' : ''}`}</div>
             ${running && mine ? `<div style="height:6px;background:#1d2430;border-radius:3px;margin:6px 0;overflow:hidden"><i style="display:block;height:100%;width:${pct}%;background:#4f8cff"></i></div>` : ''}
             ${(mine && j.log.length) ? `<details class="log"${(logOpen(st) ?? !running) ? ' open' : ''}><summary class="dim" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:180px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}`;

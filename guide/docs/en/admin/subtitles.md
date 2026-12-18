@@ -99,6 +99,9 @@ In the box:
 - **who is talking too** (your PC only) — also works out who speaks when, with pyannote. That's kept for the video: translating it later with *Your PC — who speaks when* uses it straight away (ครับ/ค่ะ, ผม/ฉัน) without listening again.
 - **only videos without subtitles** — skips the ones that have any (their own, a .srt beside them, or translated). The 🎙 next to one episode does that episode whatever it has.
 - **make them again** — replaces the track made before.
+- **Sound track** (a video with several, e.g. a Thai dub and the Japanese original) — **by itself** listens to the one in the language spoken (as said in the box or in Settings), else the one marked default, else the first. Pick one to keep it for that video; for a series, in the **Sound** column of the episodes. *Who is talking* is heard in the same track, for translations too. The log says which was used (`sound: 2. JPN · ac3 5.1 (its language)`).
+
+With the API, each 10-minute part heard is kept until the video is done: stopped half way (cancelled, an error, a restart), it carries on from that part next time. When the API says to wait (its limit — e.g. Groq's free 30 minutes of sound an hour), Delos waits as long as it says and goes on by itself; the box shows until when.
 
 The track shows under 💬 as **From audio · <model>**, and (unless turned off in Settings) is written as `<video>.<lang>.srt` next to the video — or `….delos.srt` when a file of that name is already there. Lines are cut to two of at most 42 characters (Settings) and 7 seconds; stretches Whisper made up over music or silence ("Thanks for watching!") are left out, and **Skip music and silence** (on by default) keeps most of them from happening. Fix wrong words with [✎ while watching](#fix), as for translations.
 

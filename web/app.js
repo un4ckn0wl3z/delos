@@ -1653,6 +1653,7 @@
             ${eng('api', 'Speech-to-text API', t.api, t.api ? '· ' + esc(t.apiModel) : '· not set up')}</div>
           <div style="margin:0 0 10px"><b>Language spoken</b><br><select id="st-lang" style="margin-top:4px;max-width:100%"><option value="">${t.lang ? 'As in Settings (' + esc(t.lang) + ')' : 'Work it out from the sound'}</option>${langs.map(([c, n]) => `<option value="${esc(c)}">${esc(n)} (${esc(c)})</option>`).join('')}</select>
             <div class="smkv-dim2" style="margin-top:3px">Saying it is better: a quiet start or a song can make it guess wrong.</div></div>
+          <div id="st-sndw" style="margin:0 0 10px" hidden><b>Sound track</b> <span class="smkv-dim2">(kept for this video; who is talking is heard in it too)</span><br><select id="st-snd" style="margin-top:4px;max-width:100%"></select></div>
           <div style="margin:0 0 10px"><label class="smkv-check" title="Your PC also works out who speaks when (pyannote, as for translations). It's kept for this video, so translating it later knows who is talking (ครับ/ค่ะ…) without listening again."><input type="checkbox" id="st-dia"${t.pc ? '' : ' disabled'}> who is talking too <span class="smkv-dim2">(your PC only — helps translating it later)</span></label><br>
             <label class="smkv-check" title="Skip the videos that have any subtitles already (their own, a .srt beside them, or translated)"><input type="checkbox" id="st-bare" checked> only videos without subtitles</label><br>
             <label class="smkv-check" title="Also the videos heard before — that track is replaced"><input type="checkbox" id="st-redo"> make them again</label></div>
@@ -1665,22 +1666,48 @@
         body.querySelectorAll('input[name=st-eng]').forEach((r) => r.addEventListener('change', engChanged)); engChanged();
         const req = (ep) => ({ transcribe: true, lib: o.lib || '', show: o.show || '', paths: ep ? [ep.path] : o.paths || [], title: '🎙 ' + (ep ? `${o.title} — ${epName(ep)}` : o.title),
           engine: engNow(), spoken: body.querySelector('#st-lang').value, diarize: dia.checked, bare: !ep && body.querySelector('#st-bare').checked, redo: body.querySelector('#st-redo').checked });
-        let heard = {}, epSeason = o.season, jobRunning = false;
+        let heard = {}, sounds = {}, epSeason = o.season, jobRunning = false;
+        // which sound track to listen to: by itself (one in the language spoken, else the default one,
+        // else the first) or picked for the video — kept on the server
+        const sndName = (a) => `${a.index + 1}. ${esc((a.language || 'und').toUpperCase())} · ${esc(a.codec)}${a.layout ? ' ' + esc(a.layout) : ''}${a.title ? ' · ' + esc(a.title) : ''}${a.default ? ' · default' : ''}`;
+        const sndOpts = (audio, cur) => `<option value="">by itself</option>${audio.map((a) => `<option value="${a.index}"${cur === a.index ? ' selected' : ''}>${sndName(a)}</option>`).join('')}`;
+        async function sndPin(p, v) {
+          try { await apiPost('admin/subtr/sound', { path: p, track: v === '' ? null : +v }); } catch (x) { return toast(x.message); }
+          if (v === '') delete sounds[p]; else sounds[p] = +v;
+          toast(v === '' ? 'Chosen by itself: the language spoken, else the default track' : 'This video will be listened to on that track', 2200);
+        }
+        if (!o.show && o.paths && o.paths.length === 1) apiPost('admin/subtr/sources', { paths: o.paths }).then((s) => {
+          if (!s.audio || s.audio.length < 2) return;
+          const sel = body.querySelector('#st-snd'), p = o.paths[0];
+          sel.innerHTML = sndOpts(s.audio, (s.sounds || {})[p]);
+          body.querySelector('#st-sndw').hidden = false;
+          sel.onchange = () => sndPin(p, sel.value);
+        }).catch(() => {});
+        async function epSnd(sel) {
+          if (sel.dataset.loaded) return;
+          sel.dataset.loaded = '1';
+          const p = sel.closest('tr').dataset.p;
+          let d; try { d = await apiPost('admin/subtr/sources', { paths: [p] }); } catch (x) { return toast(x.message); }
+          sel.innerHTML = sndOpts(d.audio || [], sounds[p]);
+          if ((d.audio || []).length < 2) sel.insertAdjacentHTML('beforeend', '<option disabled>(only one sound track)</option>');
+        }
         const epsBox = body.querySelector('#st-epsbox');
         function drawEps() {
           if (!epsBox) return;
           const seasons = [...new Set(o.eps.map((e) => e.season))].sort((a, b) => a - b);
           if (!seasons.includes(epSeason)) epSeason = seasons[0];
           epsBox.innerHTML = `${seasons.length > 1 ? `<select id="st-epseason" style="margin-top:6px">${seasons.map((n) => `<option value="${n}"${n === epSeason ? ' selected' : ''}>${n ? 'Season ' + n : 'No season'}</option>`).join('')}</select>` : ''}
-            <table class="smkv-intro-t"><tr><th>Episode</th><th>From audio</th><th></th></tr>${o.eps.filter((e) => e.season === epSeason).map((e) => { const h = heard[e.path];
+            <table class="smkv-intro-t"><tr><th>Episode</th><th title="The sound track to listen to — “by itself”: one in the language spoken, else the default one; a pick is kept">Sound</th><th>From audio</th><th></th></tr>${o.eps.filter((e) => e.season === epSeason).map((e) => { const h = heard[e.path];
               return `<tr data-p="${esc(e.path)}"><td>${esc(epName(e))}${e.episodeTitle ? `<div class="smkv-dim2">${esc(e.episodeTitle)}</div>` : ''}</td>
+                <td><select class="st-ep-snd" style="max-width:150px">${sounds[e.path] != null ? `<option value="${sounds[e.path]}" selected>📌 track ${sounds[e.path] + 1}</option>` : ''}<option value="">by itself</option>${sounds[e.path] == null ? '<option value="" disabled>(click to see its tracks)</option>' : ''}</select></td>
                 <td>${h ? `✓ ${esc((h.lang || '').toUpperCase())} · ${h.lines} lines <span class="smkv-dim2">· ${esc(h.model || h.engine)}</span>` : '<span class="smkv-dim2">—</span>'}</td>
                 <td><button class="smkv-btn2 st-ep-go" title="This episode only (made again only with “make them again”)"${first ? '' : ' disabled'}>🎙</button></td></tr>`; }).join('')}</table>`;
           const sel = epsBox.querySelector('#st-epseason');
           if (sel) sel.onchange = () => { epSeason = +sel.value; drawEps(); };
           epsBox.querySelectorAll('.st-ep-go').forEach((b) => { b.disabled = jobRunning || !first; b.onclick = () => start(o.eps.find((e) => e.path === b.closest('tr').dataset.p)); });
+          epsBox.querySelectorAll('.st-ep-snd').forEach((x) => { x.onfocus = x.onmousedown = x.onmouseenter = () => epSnd(x); x.onchange = () => sndPin(x.closest('tr').dataset.p, x.value); });
         }
-        const loadHeard = () => apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.show ? [] : o.paths || [] }).then((s) => { heard = s.heard || {}; drawEps(); }).catch(() => {});
+        const loadHeard = () => apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.show ? [] : o.paths || [] }).then((s) => { heard = s.heard || {}; sounds = s.sounds || {}; drawEps(); }).catch(() => {});
         if (epsBox) loadHeard();
         const st = body.querySelector('#st-st'), go = body.querySelector('#st-go'), stop = body.querySelector('#st-stop');
         const isMine = (j) => j && j.heard && (o.show ? j.lib === o.lib && j.show === o.show : j.title === '🎙 ' + o.title);
@@ -1698,7 +1725,7 @@
           else if (!mine) st.innerHTML = `<div class="smkv-dim2">Busy with ${esc(j.title)} — this one can start when it's done.</div>`;
           else {
             const pct = j.lines ? Math.round(j.linesDone / j.lines * 100) : 0;
-            st.innerHTML = `<div class="smkv-dim2">${running ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · part ${j.linesDone + 1} of ${j.lines}` : stepOf(j)}`
+            st.innerHTML = `<div class="smkv-dim2">${running ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · part ${j.linesDone + 1} of ${j.lines}` : ''}${j.phase === 'waiting' || !j.lines ? stepOf(j) : ''}`
               : `Done — ${j.translated} made${j.skipped ? `, ${j.skipped} skipped` : ''}${j.failed ? `, ${j.failed} failed` : ''}${j.cancelled ? ' (cancelled)' : ''}. Pick “From audio” under 💬 in the player.`}</div>
               ${running ? `<div class="smkv-pbar" style="position:relative;height:6px;border-radius:3px;margin:6px 0"><i style="width:${pct}%"></i></div>` : ''}
               ${j.log && j.log.length ? `<details class="log"${(logOpen(st) ?? !running) ? ' open' : ''} style="margin:6px 0"><summary class="smkv-dim2" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:180px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}`;

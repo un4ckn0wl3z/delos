@@ -28,6 +28,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -137,13 +139,17 @@ func (s *Server) transcribeFile(ctx context.Context, key string, run *trRun) (st
 	if ctx.Value(ctxKeyPreview{}) != nil {
 		return "", previewNote("Its sound goes to " + map[string]string{"pc": "your PC (Delos Bridge's transcribe program, " + c.sttModelPC() + ")", "api": "the speech-to-text API (" + c.sttModelAPI() + ")"}[run.engine] + " — nothing is translated.")
 	}
+	track, why := s.soundTrack(key, info.Audio, cmpOr(run.spoken, c.STTLang))
+	if len(info.Audio) > 1 {
+		s.subtr.logf("  sound: %s (%s)", soundName(info.Audio, track), why)
+	}
 	s.subtr.update(func(j *trJob) { j.Phase = "listening" })
 	var res *sttResult
 	switch run.engine {
 	case "pc":
-		res, err = s.sttPC(ctx, abs, run)
+		res, err = s.sttPC(ctx, abs, track, run)
 	case "api":
-		res, err = s.sttAPI(ctx, abs, info.Duration, run)
+		res, err = s.sttAPI(ctx, key, abs, st, track, info.Duration, run)
 	default:
 		return "", errors.New("who listens: pc or api")
 	}
@@ -188,7 +194,7 @@ func (s *Server) voicesCache(key, abs string, st os.FileInfo) string {
 }
 
 // sttPC: Delos Bridge's transcribe program, on the sound it fetches.
-func (s *Server) sttPC(ctx context.Context, abs string, run *trRun) (*sttResult, error) {
+func (s *Server) sttPC(ctx context.Context, abs string, track int, run *trRun) (*sttResult, error) {
 	if on, _, _ := s.subtr.pc.state(); !on {
 		return nil, errors.New("your PC isn't connected (Delos Bridge)")
 	}
@@ -207,7 +213,7 @@ func (s *Server) sttPC(ctx context.Context, abs string, run *trRun) (*sttResult,
 		args = append(args, "--diarize")
 	}
 	s.subtr.logf("  your PC is listening to it (%s)…", c.sttModelPC())
-	id := s.subtr.audio.add(abs)
+	id := s.subtr.audio.add(abs, track)
 	defer s.subtr.audio.remove(id)
 	out, err := s.subtr.pc.do(ctx, &pcTask{Kind: "transcribe", Audio: id, Args: args, timeout: 4 * time.Hour})
 	if err != nil {
@@ -220,8 +226,10 @@ func (s *Server) sttPC(ctx context.Context, abs string, run *trRun) (*sttResult,
 	return &res, nil
 }
 
-// sttAPI: the sound in parts of up to 10 minutes (about 2.4 MB each), one request each.
-func (s *Server) sttAPI(ctx context.Context, abs string, dur float64, run *trRun) (*sttResult, error) {
+// sttAPI: the sound in parts of up to 10 minutes (about 2.4 MB each), one request each. Each part
+// heard is kept until the whole file is done, so a job stopped half way (cancelled, an error, a
+// restart) carries on from there; an API that says to wait (429: its limit) is waited for.
+func (s *Server) sttAPI(ctx context.Context, key, abs string, st os.FileInfo, track int, dur float64, run *trRun) (*sttResult, error) {
 	c := run.c
 	if c.STTAPIURL == "" || c.STTAPIKey == "" {
 		return nil, errors.New("set up the speech-to-text API first (Settings → Subtitles from audio)")
@@ -231,24 +239,46 @@ func (s *Server) sttAPI(ctx context.Context, abs string, dur float64, run *trRun
 	if dur <= 0 {
 		n = 1000 // unknown: until a part comes back empty
 	}
+	lang := cmpOr(run.spoken, c.STTLang)
+	parts := s.sttPartsDir(key, st, track, c.STTAPIURL, c.sttModelAPI(), lang)
 	all := &sttResult{}
+	kept := 0
 	for i := 0; i < n; i++ {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		at := float64(i) * part
 		s.subtr.update(func(j *trJob) { j.Phase = "listening"; j.Lines, j.LinesDone = n, i })
-		snd, err := s.sttAudioPart(ctx, abs, at, part)
-		if err != nil {
-			return nil, err
+		pf := filepath.Join(parts, fmt.Sprintf("%04d.json", i))
+		var r *sttResult
+		if b, err := os.ReadFile(pf); err == nil {
+			var x sttResult
+			if json.Unmarshal(b, &x) == nil {
+				r = &x
+				kept++
+			}
 		}
-		if len(snd) < 2000 {
-			break
-		}
-		s.subtr.logf("  the API is listening: part %d of %d…", i+1, n)
-		r, err := sttRequest(ctx, c, cmpOr(run.spoken, c.STTLang), snd)
-		if err != nil {
-			return nil, err
+		if r == nil {
+			if kept > 0 {
+				s.subtr.logf("  %d parts heard before — carrying on from part %d", kept, i+1)
+				kept = 0
+			}
+			snd, err := s.sttAudioPart(ctx, abs, track, at, part)
+			if err != nil {
+				return nil, err
+			}
+			if len(snd) < 2000 {
+				break
+			}
+			s.subtr.logf("  the API is listening: part %d of %d…", i+1, n)
+			r, err = s.sttAsk(ctx, c, lang, snd)
+			if err != nil {
+				return nil, err
+			}
+			if b, err := json.Marshal(r); err == nil {
+				os.MkdirAll(parts, 0o755)
+				os.WriteFile(pf, b, 0o644)
+			}
 		}
 		if all.Language == "" {
 			all.Language = r.Language
@@ -271,13 +301,94 @@ func (s *Server) sttAPI(ctx context.Context, abs string, dur float64, run *trRun
 			all.Segments = append(all.Segments, sg)
 		}
 	}
+	os.RemoveAll(parts) // all heard: the parts aren't needed any more
 	return all, nil
 }
 
-// sttAudioPart: [at, at+length) of the sound as small mono MP3.
-func (s *Server) sttAudioPart(ctx context.Context, abs string, at, length float64) ([]byte, error) {
+// sttPartsDir: where the parts heard of a file are kept until it's done (same file, sound track,
+// API, model and language only); parts left from a week ago are cleared.
+func (s *Server) sttPartsDir(key string, st os.FileInfo, track int, url, model, lang string) string {
+	root := filepath.Join(s.cfg.DataDir, "subtr", "sttparts")
+	if es, err := os.ReadDir(root); err == nil {
+		for _, e := range es {
+			if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > 7*24*time.Hour {
+				os.RemoveAll(filepath.Join(root, e.Name()))
+			}
+		}
+	}
+	sum := sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d|%d|%s|%s|%s", key, st.Size(), st.ModTime().Unix(), track, url, model, lang)))
+	return filepath.Join(root, hex.EncodeToString(sum[:10]))
+}
+
+// sttAsk: one part to the API; told to wait (429, its limit), it waits as long as it says and
+// asks again; a server error or a dropped line is tried again a few times.
+func (s *Server) sttAsk(ctx context.Context, c SubTrSettings, lang string, snd []byte) (*sttResult, error) {
+	fails := 0
+	for waits := 0; ; {
+		r, err := sttRequest(ctx, c, lang, snd)
+		if err == nil || ctx.Err() != nil {
+			return r, err
+		}
+		var he *sttHTTPError
+		isHTTP := errors.As(err, &he)
+		switch {
+		case isHTTP && he.code == 429:
+			if waits++; waits > 30 {
+				return nil, err
+			}
+			d := he.wait
+			if d <= 0 {
+				d = time.Minute
+			}
+			d = min(d+5*time.Second, 2*time.Hour)
+			s.subtr.update(func(j *trJob) { j.Phase = "waiting" })
+			s.subtr.logf("  the API asks to wait %s (its limit) — carrying on at %s", d.Round(time.Second), time.Now().Add(d).Format("15:04"))
+			if sleepCtx(ctx, d) != nil {
+				return nil, ctx.Err()
+			}
+			s.subtr.update(func(j *trJob) { j.Phase = "listening" })
+		case !isHTTP || he.code >= 500: // a dropped line, or a problem at their end
+			if fails++; fails > 3 {
+				return nil, err
+			}
+			s.subtr.logf("  %v — trying again in 30 s", err)
+			if sleepCtx(ctx, 30*time.Second) != nil {
+				return nil, ctx.Err()
+			}
+		default:
+			return nil, err
+		}
+	}
+}
+
+// sttHTTPError: the API answered with an error; for 429 (its limit), how long it said to wait.
+type sttHTTPError struct {
+	code int
+	wait time.Duration
+	msg  string
+}
+
+func (e *sttHTTPError) Error() string { return e.msg }
+
+var reTryIn = regexp.MustCompile(`(?i)try again in ((?:\d+(?:\.\d+)?(?:h|ms|m|s))+)`)
+
+// waitOf: how long a 429 says to wait — Retry-After (seconds) or "try again in 19m24s".
+func waitOf(h http.Header, body string) time.Duration {
+	if n, err := strconv.Atoi(strings.TrimSpace(h.Get("Retry-After"))); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	if m := reTryIn.FindStringSubmatch(body); m != nil {
+		if d, err := time.ParseDuration(m[1]); err == nil {
+			return d
+		}
+	}
+	return 0
+}
+
+// sttAudioPart: [at, at+length) of a sound track as small mono MP3.
+func (s *Server) sttAudioPart(ctx context.Context, abs string, track int, at, length float64) ([]byte, error) {
 	name, args := lowPriority(s.cfg.FFmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", fmt.Sprintf("%.3f", at), "-i", abs,
-		"-t", fmt.Sprintf("%.3f", length), "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "32k", "-f", "mp3", "-")
+		"-t", fmt.Sprintf("%.3f", length), "-map", fmt.Sprintf("0:a:%d", track), "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "32k", "-f", "mp3", "-")
 	var out, errb bytes.Buffer
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -317,7 +428,11 @@ func sttRequest(ctx context.Context, c SubTrSettings, lang string, snd []byte) (
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("the speech-to-text API answered %s: %s", resp.Status, clip(strings.TrimSpace(string(b)), 300))
+		e := &sttHTTPError{code: resp.StatusCode, msg: fmt.Sprintf("the speech-to-text API answered %s: %s", resp.Status, clip(strings.TrimSpace(string(b)), 300))}
+		if e.code == 429 {
+			e.wait = waitOf(resp.Header, string(b))
+		}
+		return nil, e
 	}
 	var r sttResult
 	if err := json.Unmarshal(b, &r); err != nil {
