@@ -59,6 +59,16 @@ type SubTrSettings struct {
 	// translating one), for the API and for the PC
 	APIVisionModel string `json:"apiVisionModel,omitempty"`
 	PCVisionModel  string `json:"pcVisionModel,omitempty"`
+	// subtitles from the sound (transcribe.go)
+	STTOff      bool   `json:"sttOff,omitempty"`
+	STTModel    string `json:"sttModel,omitempty"`   // the PC's Whisper model (large-v3-turbo)
+	STTLang     string `json:"sttLang,omitempty"`    // the language spoken, "" = heard
+	STTNoVAD    bool   `json:"sttNoVad,omitempty"`   // keep music and silence in (Whisper makes words up there)
+	STTMaxLine  int    `json:"sttMaxLine,omitempty"` // characters a line (42)
+	STTNoSrt    bool   `json:"sttNoSrt,omitempty"`   // don't write .<lang>.srt next to the video
+	STTAPIURL   string `json:"sttApiUrl,omitempty"`  // OpenAI-compatible, …/v1
+	STTAPIKey   string `json:"sttApiKey,omitempty"`
+	STTAPIModel string `json:"sttApiModel,omitempty"` // whisper-1, whisper-large-v3…
 }
 
 func (c SubTrSettings) lang() string { return cmpOr(strings.ToLower(strings.TrimSpace(c.Lang)), "th") }
@@ -396,6 +406,7 @@ type trJob struct {
 	Failed     int      `json:"failed"`
 	Finished   bool     `json:"finished"`
 	Cancelled  bool     `json:"cancelled,omitempty"`
+	Heard      bool     `json:"heard,omitempty"` // subtitles from the sound, not a translation
 	Started    int64    `json:"started"`
 	Log        []string `json:"log"`
 	cancel     context.CancelFunc
@@ -512,7 +523,9 @@ func (s *Server) subtrAdmin() map[string]any {
 		"engines":        map[string]bool{"api": c.APIURL != "" && c.APIModel != "", "deepl": c.DeepLKey != "", "pc": pcOn && c.PCModel != ""},
 		"ocr":            map[string]bool{"api": c.APIURL != "" && cmpOr(c.APIVisionModel, c.APIModel) != "", "pc": pcOn && c.PCVisionModel != "", "browser": true},
 		"apiVisionModel": c.APIVisionModel, "pcVisionModel": c.PCVisionModel,
-		"pc":  map[string]any{"online": pcOn, "models": models, "seen": seen, "voices": pcOn && s.subtr.pc.hasVoices()},
+		"pc": map[string]any{"online": pcOn, "models": models, "seen": seen, "voices": pcOn && s.subtr.pc.hasVoices(), "transcribe": pcOn && s.subtr.pc.hasTranscribe()},
+		"stt": map[string]any{"on": !c.STTOff, "model": c.sttModelPC(), "lang": c.STTLang, "vad": !c.STTNoVAD, "maxLine": c.sttLine(), "srt": !c.STTNoSrt,
+			"apiUrl": c.STTAPIURL, "apiKeySet": c.STTAPIKey != "", "apiModel": c.sttModelAPI(), "api": c.STTAPIURL != "" && c.STTAPIKey != "", "pc": pcOn && s.subtr.pc.hasTranscribe()},
 		"job": job, "kept": map[string]int{"files": files, "tracks": tracks},
 	}
 }
@@ -523,6 +536,11 @@ func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 		Lang, APIURL, APIKey, APIModel, DeepLKey, PCModel, Notes *string
 		APIVisionModel, PCVisionModel                            *string
 		Batch, Context, PCCtx                                    *int
+		STT                                                      *struct {
+			On, VAD, Srt                          *bool
+			Model, Lang, APIURL, APIKey, APIModel *string
+			MaxLine                               *int
+		}
 	}
 	if !decodeJSON(w, r, &b) {
 		return
@@ -600,6 +618,35 @@ func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 	if b.APIVisionModel != nil {
 		c.APIVisionModel = strings.TrimSpace(*b.APIVisionModel)
 	}
+	if x := b.STT; x != nil { // subtitles from the sound
+		if x.On != nil {
+			c.STTOff = !*x.On
+		}
+		if x.VAD != nil {
+			c.STTNoVAD = !*x.VAD
+		}
+		if x.Srt != nil {
+			c.STTNoSrt = !*x.Srt
+		}
+		if x.Model != nil {
+			c.STTModel = strings.TrimSpace(*x.Model)
+		}
+		if x.Lang != nil {
+			c.STTLang = langCode(*x.Lang)
+		}
+		if x.APIURL != nil {
+			c.STTAPIURL = strings.TrimRight(strings.TrimSpace(*x.APIURL), "/")
+		}
+		if x.APIKey != nil && *x.APIKey != "" {
+			c.STTAPIKey = strings.TrimSpace(*x.APIKey)
+		}
+		if x.APIModel != nil {
+			c.STTAPIModel = strings.TrimSpace(*x.APIModel)
+		}
+		if x.MaxLine != nil {
+			c.STTMaxLine = *x.MaxLine
+		}
+	}
 	if b.PCVisionModel != nil {
 		c.PCVisionModel = strings.TrimSpace(*b.PCVisionModel)
 	}
@@ -612,18 +659,20 @@ func (s *Server) handleSubtrSettings(w http.ResponseWriter, r *http.Request) {
 
 // trRun: what a translation job was asked for.
 type trRun struct {
-	lang, engine, model string
-	redo                bool
-	eng                 translateFunc
-	rd                  *picReader
-	choice, fallback    *srcChoice // the job's pick, and what to use where a file hasn't got it
-	c                   SubTrSettings
-	lyricsMode          string                                           // songs: how they show by default (orig | both | tr); "" = keep / orig
-	voices              string                                           // "" | pitch | pc: hints of who says each line (voices.go)
-	sheet, rebuild      bool                                             // the characters sheet first (made again when rebuild)
-	rebuilt             map[string]bool                                  // sheets made again in this job: once each, not per episode
-	story, whole        bool                                             // read the whole story first (notes kept per file) / send the whole script with every part
-	chat                func(context.Context, []chatMsg) (string, error) // nil for DeepL
+	lang, engine, model       string
+	redo                      bool
+	eng                       translateFunc
+	rd                        *picReader
+	choice, fallback          *srcChoice // the job's pick, and what to use where a file hasn't got it
+	c                         SubTrSettings
+	lyricsMode                string                                           // songs: how they show by default (orig | both | tr); "" = keep / orig
+	voices                    string                                           // "" | pitch | pc: hints of who says each line (voices.go)
+	sheet, rebuild            bool                                             // the characters sheet first (made again when rebuild)
+	rebuilt                   map[string]bool                                  // sheets made again in this job: once each, not per episode
+	story, whole              bool                                             // read the whole story first (notes kept per file) / send the whole script with every part
+	chat                      func(context.Context, []chatMsg) (string, error) // nil for DeepL
+	transcribe, diarize, bare bool                                             // subtitles from the sound instead (transcribe.go); who is talking too
+	spoken                    string                                           // … the language spoken, "" = the setting's / heard
 }
 
 type subtrReq struct {
@@ -639,11 +688,42 @@ type subtrReq struct {
 	Rebuild           bool   // … even if there is one (and the story notes)
 	Story             bool   // read the whole script first: notes on the story, who is who to whom, names
 	Whole             bool   // send the whole script with every part (many more tokens)
+	Transcribe        bool   // subtitles from the sound instead (engine pc | api)
+	Spoken            string // … the language spoken ("" = the setting's, or heard)
+	Diarize           bool   // … and who is talking (the PC's program)
+	Bare              bool   // … only videos with no subtitles at all
 }
 
 // subtrPrepare: the job a start (or a preview) asks for, and its files; code+message on a problem.
 func (s *Server) subtrPrepare(b subtrReq, preview bool) (*trRun, []string, int, error) {
 	c := s.settings.Get().SubTr
+	if b.Transcribe { // subtitles from the sound
+		if c.STTOff {
+			return nil, nil, 403, errors.New("subtitles from the sound are turned off (Settings → Subtitles from audio)")
+		}
+		run := &trRun{engine: b.Engine, redo: b.Redo, c: c, transcribe: true, diarize: b.Diarize && b.Engine == "pc", spoken: langCode(b.Spoken), bare: b.Bare}
+		switch b.Engine {
+		case "pc":
+			if !preview {
+				if on, _, _ := s.subtr.pc.state(); !on || !s.subtr.pc.hasTranscribe() {
+					return nil, nil, 400, errors.New("your PC isn't ready: Delos Bridge running there, with its transcribe program set (on the bridge's page)")
+				}
+			}
+			run.model = c.sttModelPC()
+		case "api":
+			if c.STTAPIURL == "" || c.STTAPIKey == "" {
+				return nil, nil, 400, errors.New("set up the speech-to-text API first (Settings → Subtitles from audio)")
+			}
+			run.model = c.sttModelAPI()
+		default:
+			return nil, nil, 400, errors.New("who listens: pc or api")
+		}
+		files := s.subtrFiles(b.Paths, b.Lib, b.Show)
+		if len(files) == 0 {
+			return nil, nil, 400, errors.New("no videos there")
+		}
+		return run, files, 0, nil
+	}
 	if c.Off {
 		return nil, nil, 403, errors.New("subtitle translation is turned off (Settings → Subtitle translation)")
 	}
@@ -714,16 +794,20 @@ func (s *Server) handleSubtrStart(w http.ResponseWriter, r *http.Request) {
 		busy := s.subtr.job.Title
 		s.subtr.mu.Unlock()
 		cancel()
-		httpErr(w, 409, "busy translating "+busy+" — wait for it or cancel it")
+		httpErr(w, 409, "busy with "+busy+" — wait for it or cancel it")
 		return
 	}
 	title := cmpOr(b.Title, filepath.Base(files[0]))
 	if b.Title == "" && len(files) > 1 {
 		title = fmt.Sprintf("%d files", len(files))
 	}
-	s.subtr.job = &trJob{Title: title, Lib: b.Lib, Show: b.Show, Lang: lang, Engine: b.Engine, Files: len(files), Started: time.Now().Unix(), Log: []string{}, cancel: cancel}
+	s.subtr.job = &trJob{Title: title, Lib: b.Lib, Show: b.Show, Lang: lang, Engine: b.Engine, Files: len(files), Heard: run.transcribe, Started: time.Now().Unix(), Log: []string{}, cancel: cancel}
 	s.subtr.mu.Unlock()
-	log.Printf("subtitles: %s started translating %s into %s (%s, %d files)", userOf(r), title, lang, b.Engine, len(files))
+	if run.transcribe {
+		log.Printf("subtitles: %s started making subtitles from the sound of %s (%s, %d files)", userOf(r), title, b.Engine, len(files))
+	} else {
+		log.Printf("subtitles: %s started translating %s into %s (%s, %d files)", userOf(r), title, lang, b.Engine, len(files))
+	}
 	go s.runSubtr(ctx, files, run)
 	writeJSON(w, 200, map[string]any{"files": len(files)})
 }
@@ -825,6 +909,9 @@ func (s *Server) runSubtr(ctx context.Context, files []string, run *trRun) {
 
 // translateOne: a video's subtitles or a song's lyrics; "" when translated, else why it was skipped.
 func (s *Server) translateOne(ctx context.Context, key string, run *trRun) (string, error) {
+	if run.transcribe {
+		return s.transcribeFile(ctx, key, run)
+	}
 	if lib, _, _, err := s.libDir(key); err == nil && lib.Type == LibMusic {
 		return s.translateLyrics(ctx, key, run)
 	}
@@ -1599,7 +1686,8 @@ type pcTask struct {
 	Messages []chatMsg `json:"messages,omitempty"`
 	Lang     string    `json:"lang,omitempty"`   // ocr: Tesseract's language
 	Images   []string  `json:"images,omitempty"` // ocr: PNG, base64
-	Audio    string    `json:"audio,omitempty"`  // voices: the sound to fetch (GET /api/subtr/audio?id=)
+	Audio    string    `json:"audio,omitempty"`  // voices / transcribe: the sound to fetch (GET /api/subtr/audio?id=)
+	Args     []string  `json:"args,omitempty"`   // transcribe: for the program (--model, --language, --diarize…)
 	Ctx      int       `json:"ctx,omitempty"`    // chat: Ollama's context length (num_ctx); 0 = its own
 	done     chan pcResult
 	timeout  time.Duration // 0 = 10 minutes
@@ -1612,20 +1700,27 @@ type pcResult struct {
 
 // pcWorker: the bridge asks for work (long poll); a translation waits for its answer.
 type pcWorker struct {
-	voices  bool   // Delos Bridge has a voices program set (voices.go)
-	who     string // in messages: "your PC", "the browser"
-	mu      sync.Mutex
-	seen    time.Time
-	models  []string
-	queue   []*pcTask
-	pending map[string]*pcTask
-	wake    chan struct{}
+	voices     bool   // Delos Bridge has a voices program set (voices.go)
+	transcribe bool   // … and a transcribe program (transcribe.go)
+	who        string // in messages: "your PC", "the browser"
+	mu         sync.Mutex
+	seen       time.Time
+	models     []string
+	queue      []*pcTask
+	pending    map[string]*pcTask
+	wake       chan struct{}
 }
 
 func (p *pcWorker) hasVoices() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.voices
+}
+
+func (p *pcWorker) hasTranscribe() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.transcribe
 }
 
 func (p *pcWorker) state() (bool, []string, int64) {
@@ -1708,8 +1803,9 @@ func serveWork(w http.ResponseWriter, r *http.Request, p *pcWorker) {
 		Result *struct {
 			ID, Content, Error string
 		}
-		Models []string
-		Voices *bool
+		Models     []string
+		Voices     *bool
+		Transcribe *bool
 	}
 	if !decodeJSONMax(w, r, &b, 32<<20) {
 		return
@@ -1719,6 +1815,9 @@ func serveWork(w http.ResponseWriter, r *http.Request, p *pcWorker) {
 	p.seen = time.Now()
 	if b.Voices != nil {
 		p.voices = *b.Voices
+	}
+	if b.Transcribe != nil {
+		p.transcribe = *b.Transcribe
 	}
 	if b.Models != nil {
 		if len(b.Models) > 100 {
@@ -2229,11 +2328,13 @@ func (s *Server) handleSubtrSources(w http.ResponseWriter, r *http.Request) {
 		out = []*track{}
 	}
 	// what each file has been translated into already (kept translations only: nothing probed)
-	done := map[string][]trTrack{}
+	done, heard := map[string][]trTrack{}, map[string]trTrack{} // translations; subtitles from the sound
 	for _, key := range files {
 		for _, t := range s.subtr.store.list(key) {
 			if t.Kind == "" {
 				done[key] = append(done[key], t)
+			} else if t.Kind == "stt" {
+				heard[key] = t
 			}
 		}
 	}
@@ -2247,7 +2348,7 @@ func (s *Server) handleSubtrSources(w http.ResponseWriter, r *http.Request) {
 	if len(list) > 500 {
 		list = list[:500]
 	}
-	writeJSON(w, 200, map[string]any{"files": len(files), "looked": looked, "tracks": out, "done": done, "pins": pins, "list": list})
+	writeJSON(w, 200, map[string]any{"files": len(files), "looked": looked, "tracks": out, "done": done, "heard": heard, "pins": pins, "list": list})
 }
 
 // ---------------------------------------------------------------- song lyrics

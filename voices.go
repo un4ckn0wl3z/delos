@@ -17,9 +17,7 @@ package main
 
 import (
 	"context"
-	"crypto/sha1"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -250,8 +248,7 @@ func (s *Server) pcVoices(ctx context.Context, key, abs string) (*pcVoicesResult
 	if err != nil {
 		return nil, err
 	}
-	sum := sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d", key, st.Size(), st.ModTime().Unix())))
-	cache := filepath.Join(s.cfg.DataDir, "subtr", "voices", hex.EncodeToString(sum[:10])+".json")
+	cache := s.voicesCache(key, abs, st) // also written when the sound was made subtitles of (transcribe.go)
 	var v pcVoicesResult
 	if b, err := os.ReadFile(cache); err == nil && json.Unmarshal(b, &v) == nil && len(v.Segments) > 0 {
 		s.subtr.logf("  voices: worked out before (%d stretches of speech)", len(v.Segments))

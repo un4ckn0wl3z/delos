@@ -96,7 +96,8 @@ type workTask struct {
 	Kind     string            `json:"kind"` // "" = chat, "voices" = who speaks when in a film's sound
 	Model    string            `json:"model"`
 	Messages []json.RawMessage `json:"messages"`
-	Audio    string            `json:"audio"` // voices: the sound's id on the server
+	Audio    string            `json:"audio"` // voices / transcribe: the sound's id on the server
+	Args     []string          `json:"args"`  // transcribe: what Delos asks of the program (--model …)
 	Ctx      int               `json:"ctx"`   // chat: the context length Delos asks for (num_ctx); 0 = Ollama's own
 }
 
@@ -186,7 +187,7 @@ func work(ctx context.Context, st *Store, origin, u string) {
 	var result map[string]string
 	quiet := false
 	for ctx.Err() == nil {
-		o := map[string]any{"voices": st.Voices() != ""}
+		o := map[string]any{"voices": st.Voices() != "", "transcribe": st.Transcribe() != ""}
 		if m, err := ollamaTags(); err == nil {
 			o["models"] = m
 		} else {
@@ -236,6 +237,10 @@ func work(ctx context.Context, st *Store, origin, u string) {
 			tctx, cancel := context.WithTimeout(ctx, 3*time.Hour)
 			out, err = runVoices(tctx, st.Voices(), u, r.Task.Audio)
 			cancel()
+		} else if r.Task.Kind == "transcribe" {
+			tctx, cancel := context.WithTimeout(ctx, 4*time.Hour)
+			out, err = runSound(tctx, "transcribe", st.Transcribe(), u, r.Task.Audio, safeArgs(r.Task.Args))
+			cancel()
 		} else {
 			tctx, cancel := context.WithTimeout(ctx, 9*time.Minute)
 			out, err = ollamaChat(tctx, *r.Task)
@@ -259,9 +264,45 @@ func sleepCtx(ctx context.Context, d time.Duration) {
 // worker token) into a temporary file and runs the voices program on it (its last argument);
 // what it prints is the answer. The program is only ever the one set on the bridge's own page.
 func runVoices(ctx context.Context, cmdline, workURL, id string) (string, error) {
+	return runSound(ctx, "voices", cmdline, workURL, id, nil)
+}
+
+// safeArgs: only the options Delos may add to the transcribe program, with plain values — the
+// program itself is the one set on this page, never one the server names.
+func safeArgs(in []string) []string {
+	flags := map[string]bool{"--model": true, "--language": true}
+	sw := map[string]bool{"--diarize": true, "--no-vad": true}
+	var out []string
+	for i := 0; i < len(in); i++ {
+		switch a := in[i]; {
+		case sw[a]:
+			out = append(out, a)
+		case flags[a] && i+1 < len(in) && plainArg(in[i+1]):
+			out = append(out, a, in[i+1])
+			i++
+		}
+	}
+	return out
+}
+
+func plainArg(v string) bool {
+	if v == "" || len(v) > 64 || strings.HasPrefix(v, "-") {
+		return false
+	}
+	for _, r := range v {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._-/:", r)) {
+			return false
+		}
+	}
+	return true
+}
+
+// runSound: the film's sound to a program set on this page (voices, transcribe), with extra
+// options before the sound file; what it prints is the answer.
+func runSound(ctx context.Context, what, cmdline, workURL, id string, extra []string) (string, error) {
 	args := splitArgs(cmdline)
 	if len(args) == 0 {
-		return "", errors.New("no voices program set on Delos Bridge's page")
+		return "", fmt.Errorf("no %s program set on Delos Bridge's page", what)
 	}
 	x, err := url.Parse(workURL)
 	if err != nil {
@@ -280,7 +321,7 @@ func runVoices(ctx context.Context, cmdline, workURL, id string) (string, error)
 	if resp.StatusCode != 200 {
 		return "", fmt.Errorf("the server answered %s for the sound", resp.Status)
 	}
-	f, err := os.CreateTemp("", "delos-voices-*.ogg")
+	f, err := os.CreateTemp("", "delos-"+what+"-*.ogg")
 	if err != nil {
 		return "", err
 	}
@@ -290,8 +331,8 @@ func runVoices(ctx context.Context, cmdline, workURL, id string) (string, error)
 		return "", err
 	}
 	f.Close()
-	log.Printf("voices: %s on %s", args[0], filepath.Base(f.Name()))
-	cmd := exec.CommandContext(ctx, args[0], append(args[1:], f.Name())...)
+	log.Printf("%s: %s on %s", what, args[0], filepath.Base(f.Name()))
+	cmd := exec.CommandContext(ctx, args[0], append(append(args[1:], extra...), f.Name())...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -300,7 +341,7 @@ func runVoices(ctx context.Context, cmdline, workURL, id string) (string, error)
 		if i := strings.LastIndexByte(msg, '\n'); i >= 0 {
 			msg = msg[i+1:]
 		}
-		return "", fmt.Errorf("the voices program failed: %v %s", err, msg)
+		return "", fmt.Errorf("the %s program failed: %v %s", what, err, msg)
 	}
 	return string(out), nil
 }

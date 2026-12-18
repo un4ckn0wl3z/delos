@@ -82,6 +82,35 @@ DeepL takes no instructions, so with DeepL the voices aren't listened to (the ch
 
 **Your PC — who speaks when** is then offered in the translate box (with the PC connected). Only the program set on the bridge's own page ever runs — the server can't choose what runs on your PC.
 
+## Subtitles from audio {#from-audio}
+
+A video with **no subtitles at all** can get some from its sound: the words spoken are written down as a subtitle track **in the language spoken** (no translation — translate that track afterwards like any other, if you like). Turn it on in **Admin → Settings → 🎙 Subtitles from audio**, set up who listens, then on a film's or series' page click **🎙 From audio…** (or pick files in Admin → **Files** → **🎙 From audio…**).
+
+Who listens:
+
+- **Your PC** — free; Delos Bridge runs [faster-whisper](https://github.com/SYSTRAN/faster-whisper) or WhisperX on your graphics card ([set up below](#from-audio-pc)). Pick the Whisper model in Settings: **large-v3-turbo** is fast and nearly as good as **large-v3**. A film takes a few minutes on a modern card; on the CPU it works but is much slower.
+- **Speech-to-text API** — any OpenAI-compatible `/audio/transcriptions` (OpenAI `whisper-1`, Groq `whisper-large-v3-turbo`…), paid by the minute. The sound goes in 10-minute parts as small mp3 files.
+
+The server only cuts the sound out of the video (low priority); the listening happens on your PC or at the API.
+
+In the box:
+
+- **Language spoken** — say it when you know it. Left to guess, a quiet start or an opening song can make it guess wrong.
+- **who is talking too** (your PC only) — also works out who speaks when, with pyannote. That's kept for the video: translating it later with *Your PC — who speaks when* uses it straight away (ครับ/ค่ะ, ผม/ฉัน) without listening again.
+- **only videos without subtitles** — skips the ones that have any (their own, a .srt beside them, or translated). The 🎙 next to one episode does that episode whatever it has.
+- **make them again** — replaces the track made before.
+
+The track shows under 💬 as **From audio · <model>**, and (unless turned off in Settings) is written as `<video>.<lang>.srt` next to the video — or `….delos.srt` when a file of that name is already there. Lines are cut to two of at most 42 characters (Settings) and 7 seconds; stretches Whisper made up over music or silence ("Thanks for watching!") are left out, and **Skip music and silence** (on by default) keeps most of them from happening. Fix wrong words with [✎ while watching](#fix), as for translations.
+
+### Set up faster-whisper / WhisperX on your PC {#from-audio-pc}
+
+1. Install Python 3.10+; for an NVIDIA card, the CUDA 12 runtime with cuDNN 9 (faster-whisper's page explains it), or PyTorch with CUDA for WhisperX.
+2. `pip install faster-whisper` (or `pip install whisperx librosa`). For **who is talking too**, also what [delos-voices.py](#voices-pc) needs (pyannote and a Hugging Face token).
+3. Download [`delos-transcribe.py`](https://github.com/un4ckn0wl3z/delos/blob/main/tools/delos-transcribe.py) into the same folder as `delos-voices.py` (it uses it for who is talking), and try it: `python delos-transcribe.py --model small --language en film.ogg` — it prints JSON. The first run downloads the model.
+4. On **Delos Bridge's page** (`http://127.0.0.1:26481`), under **Subtitles from the sound**, set the program: `python C:\path\delos-transcribe.py` (add `--engine whisperx`, and `--hf-token hf_…` for who is talking) → **Save**.
+
+Delos adds `--model`, `--language`, `--diarize` and `--no-vad` from its settings and the box, then the sound file; the bridge passes on only those options, with plain values.
+
 ## Picture subtitles (PGS / VobSub) {#picture-subtitles}
 
 Blu-ray (PGS) and DVD (VobSub) subtitles are pictures of words. A video that has only those gets them **read first** — if you choose how under **Picture subtitles** in the translate box:

@@ -186,6 +186,9 @@ func (s *Server) extraSubs(key, abs string) []extraSub {
 				title += " · " + t.Model
 			}
 		}
+		if t.Kind == "stt" {
+			kind, title = "stt", "From audio · "+t.translator()
+		}
 		out = append(out, extraSub{SubInfo: SubInfo{Codec: "webvtt", Language: iso3(t.Lang), Title: title,
 			Text: true, Extra: kind, Ref: t.ID}, vtt: s.subtr.store.file(t.ID)})
 	}

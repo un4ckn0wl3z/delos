@@ -19,6 +19,7 @@ Pick a library, open folders (the path at the top goes back up). Folder sizes co
 - **✎ Rename** one file or folder (not while it's seeding — move it instead).
 - **＋ New folder**.
 - **🌐 Subtitles…** — translate the subtitles of the videos picked (a folder: every video inside); with one video, its translations are listed to remove. See [Subtitle translation](subtitles.md).
+- **🎙 From audio…** — make subtitles from the sound of the videos picked, when it's turned on. See [Subtitles from audio](subtitles.md#from-audio).
 - **🗑 Delete** — files, or folders with everything in them, from the disk. Torrents seeding them are removed. It can't be undone.
 
 ## What moves with the files {#what-moves}

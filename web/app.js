@@ -1128,7 +1128,7 @@
           ${canDelete(lib) ? '<button class="smkv-del" title="Delete this file from the server">🗑</button>' : ''}</div>`).join('')}</div>
         ${libOf(lib).owner ? `<div class="smkv-dim2" style="margin-top:8px">📦 From ${libOf(lib).owner === BR.me.user ? 'your' : esc(libOf(lib).owner) + "'s"} library “${esc(libOf(lib).name)}”</div>` : ''}
         ${lib !== '_legacy' ? '<button class="smkv-sharebtn">📤 Send to a friend</button>' : ''}
-        ${canEditLib(lib) && lib !== '_legacy' ? `<div class="smkv-admin-row">${m && m.id > 0 ? `TMDB #${m.id}` : m ? 'Edited manually' : 'Not matched'} · <a href="#" class="smkv-fix">✎ Edit / fix match…</a></div>` : ''}${BR.me && BR.me.admin && lib !== '_legacy' ? '<div class="smkv-admin-row">🌐 Subtitles · <a href="#" class="smkv-subtr">Translate…</a></div>' : ''}`,
+        ${canEditLib(lib) && lib !== '_legacy' ? `<div class="smkv-admin-row">${m && m.id > 0 ? `TMDB #${m.id}` : m ? 'Edited manually' : 'Not matched'} · <a href="#" class="smkv-fix">✎ Edit / fix match…</a></div>` : ''}${BR.me && BR.me.admin && lib !== '_legacy' ? `<div class="smkv-admin-row">🌐 Subtitles · <a href="#" class="smkv-subtr">Translate…</a>${BR.me.stt ? ' · <a href="#" class="smkv-stt">🎙 From audio…</a>' : ''}</div>` : ''}`,
         (root, close) => {
           trailerButton(root.querySelector('.smkv-trlslot'), { lib, movie: String(key) }, t);
           if (m && /^-?\d+$/.test(String(key))) wlButton(root.querySelector('.smkv-wlslot'), { lib, movie: +key });
@@ -1160,6 +1160,8 @@
           });
           const str = root.querySelector('.smkv-subtr');
           if (str) str.onclick = (e) => { e.preventDefault(); subtrDialog({ paths: items.map((i) => i.path), title: t }); };
+          const stt = root.querySelector('.smkv-stt');
+          if (stt) stt.onclick = (e) => { e.preventDefault(); sttDialog({ paths: items.map((i) => i.path), title: t }); };
           const sb = root.querySelector('.smkv-sharebtn');
           if (sb) sb.onclick = () => { close(); shareDialog({ path: items[0].path, title: t, sub: String(m?.year || items[0].year || ''), image: m?.poster || '', kind: 'video' }); };
           const fix = root.querySelector('.smkv-fix');
@@ -1504,7 +1506,7 @@
         let done = {}, epSeason = o.season, jobRunning = false, pins = {};
         const fbv = () => { const f = body.querySelector('#sd-fb'); return f ? f.value : ''; };
         // a track, as it reads in the pickers
-        const trKind = (t) => t.extra === 'file' ? '.srt file' : t.extra === 'ocr' ? 'read from pictures' : (t.text || /^(subrip|ass|ssa|webvtt|mov_text|srt|text)$/i.test(t.codec || '')) ? t.codec : /pgs/i.test(t.codec) ? 'picture (PGS)' : t.codec === 'dvd_subtitle' ? 'picture (VobSub)' : 'picture';
+        const trKind = (t) => t.extra === 'file' ? '.srt file' : t.extra === 'ocr' ? 'read from pictures' : t.extra === 'stt' ? 'from audio' : (t.text || /^(subrip|ass|ssa|webvtt|mov_text|srt|text)$/i.test(t.codec || '')) ? t.codec : /pgs/i.test(t.codec) ? 'picture (PGS)' : t.codec === 'dvd_subtitle' ? 'picture (VobSub)' : 'picture';
         const trVal = (t) => JSON.stringify({ index: t.index, lang: t.language != null ? t.language : t.lang, title: t.title || '', codec: t.codec, extra: t.extra || '' });
         const trName = (t, num) => `${num ? t.index + 1 + '. ' : ''}${esc(((t.language != null ? t.language : t.lang) || 'und').toUpperCase())}${t.title ? ' · ' + esc(t.title) : ''} · ${esc(trKind(t))}${t.forced ? ' · forced' : ''}`;
         // the track to translate one episode from, picked for it alone (kept on the server; wins over the choice above)
@@ -1631,6 +1633,88 @@
       });
     }
 
+    // 🎙 subtitles from the sound: your PC (Delos Bridge + Whisper) or a speech-to-text API writes down
+    // what's said, as a subtitle track in the language spoken (no translation; translate it after if you like)
+    function sttDialog(o) {
+      let timer = null, closed = false;
+      detailModal(`<h2>🎙 Subtitles from audio — ${esc(o.title)}</h2><div id="st-body" class="smkv-dim2">Loading…</div>`, async (root) => {
+        const body = root.querySelector('#st-body');
+        let d; try { d = await api('admin/subtr'); } catch (x) { body.textContent = x.message; return; }
+        const t = d.stt || {};
+        body.className = '';
+        if (!t.on) { body.innerHTML = '<p class="smkv-dim2">Subtitles from audio are turned off — Admin → Settings → Subtitles from audio.</p>'; return; }
+        const gone = () => !body.isConnected || !$('#smkv-detail').classList.contains('show');
+        const first = t.pc ? 'pc' : t.api ? 'api' : '';
+        const eng = (k, name, ok, why) => `<label class="smkv-check" style="display:block;margin:5px 0;${ok ? '' : 'opacity:.5'}"><input type="radio" name="st-eng" value="${k}"${ok ? '' : ' disabled'}${k === first ? ' checked' : ''}> ${name} <span class="smkv-dim2">${why}</span></label>`;
+        const langs = Object.entries(d.langs || {}).sort((a, b) => a[1].localeCompare(b[1]));
+        body.innerHTML = `<p class="smkv-dim2">The sound of each ${o.show ? 'episode' : 'file'} is listened to and written down as a subtitle track in the language spoken — for videos that have no subtitles. It shows under 💬 for everyone${t.srt ? ' and is saved as a .srt next to the video' : ''}; you can fix lines with ✎ while watching, and translate it like any other track. ${first ? '' : 'Set up who listens first: Admin → Settings → Subtitles from audio.'}</p>
+          <div style="margin:10px 0"><b>Who listens</b>
+            ${eng('pc', 'Your PC', t.pc, t.pc ? '· ' + esc(t.model) + ' (Delos Bridge)' : d.pc.online ? "· set Delos Bridge's transcribe program first" : '· not connected')}
+            ${eng('api', 'Speech-to-text API', t.api, t.api ? '· ' + esc(t.apiModel) : '· not set up')}</div>
+          <div style="margin:0 0 10px"><b>Language spoken</b><br><select id="st-lang" style="margin-top:4px;max-width:100%"><option value="">${t.lang ? 'As in Settings (' + esc(t.lang) + ')' : 'Work it out from the sound'}</option>${langs.map(([c, n]) => `<option value="${esc(c)}">${esc(n)} (${esc(c)})</option>`).join('')}</select>
+            <div class="smkv-dim2" style="margin-top:3px">Saying it is better: a quiet start or a song can make it guess wrong.</div></div>
+          <div style="margin:0 0 10px"><label class="smkv-check" title="Your PC also works out who speaks when (pyannote, as for translations). It's kept for this video, so translating it later knows who is talking (ครับ/ค่ะ…) without listening again."><input type="checkbox" id="st-dia"${t.pc ? '' : ' disabled'}> who is talking too <span class="smkv-dim2">(your PC only — helps translating it later)</span></label><br>
+            <label class="smkv-check" title="Skip the videos that have any subtitles already (their own, a .srt beside them, or translated)"><input type="checkbox" id="st-bare" checked> only videos without subtitles</label><br>
+            <label class="smkv-check" title="Also the videos heard before — that track is replaced"><input type="checkbox" id="st-redo"> make them again</label></div>
+          <div style="display:flex;gap:8px;justify-content:flex-end"><button class="smkv-btn2" id="st-stop" hidden>Cancel</button><button class="smkv-primary" id="st-go"${first ? '' : ' disabled'}>🎙 Make subtitles</button></div>
+          <div id="st-st" style="margin-top:12px"></div>
+          ${o.eps && o.eps.length ? `<details id="st-eps" style="margin-top:12px"><summary style="cursor:pointer"><b>Episodes</b> <span class="smkv-dim2">— one at a time, with the options above</span></summary><div id="st-epsbox"></div></details>` : ''}`;
+        const engNow = () => (body.querySelector('input[name=st-eng]:checked') || {}).value;
+        const dia = body.querySelector('#st-dia');
+        const engChanged = () => { dia.disabled = engNow() !== 'pc'; if (dia.disabled) dia.checked = false; };
+        body.querySelectorAll('input[name=st-eng]').forEach((r) => r.addEventListener('change', engChanged)); engChanged();
+        const req = (ep) => ({ transcribe: true, lib: o.lib || '', show: o.show || '', paths: ep ? [ep.path] : o.paths || [], title: '🎙 ' + (ep ? `${o.title} — ${epName(ep)}` : o.title),
+          engine: engNow(), spoken: body.querySelector('#st-lang').value, diarize: dia.checked, bare: !ep && body.querySelector('#st-bare').checked, redo: body.querySelector('#st-redo').checked });
+        let heard = {}, epSeason = o.season, jobRunning = false;
+        const epsBox = body.querySelector('#st-epsbox');
+        function drawEps() {
+          if (!epsBox) return;
+          const seasons = [...new Set(o.eps.map((e) => e.season))].sort((a, b) => a - b);
+          if (!seasons.includes(epSeason)) epSeason = seasons[0];
+          epsBox.innerHTML = `${seasons.length > 1 ? `<select id="st-epseason" style="margin-top:6px">${seasons.map((n) => `<option value="${n}"${n === epSeason ? ' selected' : ''}>${n ? 'Season ' + n : 'No season'}</option>`).join('')}</select>` : ''}
+            <table class="smkv-intro-t"><tr><th>Episode</th><th>From audio</th><th></th></tr>${o.eps.filter((e) => e.season === epSeason).map((e) => { const h = heard[e.path];
+              return `<tr data-p="${esc(e.path)}"><td>${esc(epName(e))}${e.episodeTitle ? `<div class="smkv-dim2">${esc(e.episodeTitle)}</div>` : ''}</td>
+                <td>${h ? `✓ ${esc((h.lang || '').toUpperCase())} · ${h.lines} lines <span class="smkv-dim2">· ${esc(h.model || h.engine)}</span>` : '<span class="smkv-dim2">—</span>'}</td>
+                <td><button class="smkv-btn2 st-ep-go" title="This episode only (made again only with “make them again”)"${first ? '' : ' disabled'}>🎙</button></td></tr>`; }).join('')}</table>`;
+          const sel = epsBox.querySelector('#st-epseason');
+          if (sel) sel.onchange = () => { epSeason = +sel.value; drawEps(); };
+          epsBox.querySelectorAll('.st-ep-go').forEach((b) => { b.disabled = jobRunning || !first; b.onclick = () => start(o.eps.find((e) => e.path === b.closest('tr').dataset.p)); });
+        }
+        const loadHeard = () => apiPost('admin/subtr/sources', { lib: o.lib || '', show: o.show || '', paths: o.show ? [] : o.paths || [] }).then((s) => { heard = s.heard || {}; drawEps(); }).catch(() => {});
+        if (epsBox) loadHeard();
+        const st = body.querySelector('#st-st'), go = body.querySelector('#st-go'), stop = body.querySelector('#st-stop');
+        const isMine = (j) => j && j.heard && (o.show ? j.lib === o.lib && j.show === o.show : j.title === '🎙 ' + o.title);
+        let ended;
+        async function poll() {
+          if (closed) return;
+          if (gone()) { closed = true; if (o.done) o.done(); return; }
+          let j = null; try { j = (await api('admin/subtr')).job; } catch (_) {}
+          const mine = isMine(j), running = j && !j.finished;
+          go.disabled = !!running || !first; stop.hidden = !(running && mine); jobRunning = !!running;
+          if (epsBox) epsBox.querySelectorAll('.st-ep-go').forEach((b) => { b.disabled = jobRunning || !first; });
+          if (ended === undefined) ended = j && !running ? j.started : null;
+          else if (j && mine && !running && j.started !== ended) { ended = j.started; loadHeard(); }
+          if (!j || (!mine && !running)) st.innerHTML = '';
+          else if (!mine) st.innerHTML = `<div class="smkv-dim2">Busy with ${esc(j.title)} — this one can start when it's done.</div>`;
+          else {
+            const pct = j.lines ? Math.round(j.linesDone / j.lines * 100) : 0;
+            st.innerHTML = `<div class="smkv-dim2">${running ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · part ${j.linesDone + 1} of ${j.lines}` : stepOf(j)}`
+              : `Done — ${j.translated} made${j.skipped ? `, ${j.skipped} skipped` : ''}${j.failed ? `, ${j.failed} failed` : ''}${j.cancelled ? ' (cancelled)' : ''}. Pick “From audio” under 💬 in the player.`}</div>
+              ${running ? `<div class="smkv-pbar" style="position:relative;height:6px;border-radius:3px;margin:6px 0"><i style="width:${pct}%"></i></div>` : ''}
+              ${j.log && j.log.length ? `<details class="log"${(logOpen(st) ?? !running) ? ' open' : ''} style="margin:6px 0"><summary class="smkv-dim2" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:180px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}`;
+          }
+          timer = setTimeout(poll, running ? 1500 : 3000);
+        }
+        async function start(ep) {
+          try { await apiPost('admin/subtr/start', req(ep)); } catch (x) { return toast(x.message); }
+          clearTimeout(timer); poll();
+        }
+        go.onclick = () => start();
+        stop.onclick = async () => { try { await apiPost('admin/subtr/cancel', {}); } catch (_) {} };
+        poll();
+      });
+    }
+
     function splitDialog(lib, d, key, eps, sh) {
       const p = splitParts(d, key, eps, sh);
       const where = (list) => esc([...new Set(list.map((e) => e.dir || '/'))].join(', '));
@@ -1700,7 +1784,7 @@
               ${sh.overview ? `<p class="smkv-ov">${esc(sh.overview)}</p>` : ''}
               <div class="smkv-raw">${esc(tmdbTag(sh.tmdbId || 0))} · series key “${esc(key)}” · parsed title “${esc(eps[0]?.title || '')}”</div>
               <div class="smkv-showbtns">${next ? `<button class="smkv-primary" id="smkv-next">▶ ${next.pos ? 'Resume' : 'Play'} S${next.season}E${next.episode}${next.episodeTitle ? ' · ' + esc(next.episodeTitle) : ''}</button>` : ''}<span class="smkv-trlslot"></span></div>
-              ${canEditLib(lib) ? `<div class="smkv-admin-row">${sh.tmdbId ? 'TMDB #' + sh.tmdbId : 'Not matched'} · <a href="#" class="smkv-fix">✎ Edit show / fix match…</a>${splitParts(d, key, eps, sh).any ? ' · <a href="#" class="smkv-split">⇆ Split / join…</a>' : ''}</div>` : ''}${BR.me && BR.me.admin ? `<div class="smkv-admin-row">⏭ Skip intro: ${(() => { const n = eps.filter((e) => e.introEnd).length, c = eps.filter((e) => e.creditsStart).length; return n || c ? `intro in ${n} of ${eps.length}, credits in ${c}` : 'not looked for yet'; })()} · <a href="#" class="smkv-intro">Find intros &amp; credits…</a></div><div class="smkv-admin-row">🌐 Subtitles · <a href="#" class="smkv-subtr">Translate…</a></div>` : ''}
+              ${canEditLib(lib) ? `<div class="smkv-admin-row">${sh.tmdbId ? 'TMDB #' + sh.tmdbId : 'Not matched'} · <a href="#" class="smkv-fix">✎ Edit show / fix match…</a>${splitParts(d, key, eps, sh).any ? ' · <a href="#" class="smkv-split">⇆ Split / join…</a>' : ''}</div>` : ''}${BR.me && BR.me.admin ? `<div class="smkv-admin-row">⏭ Skip intro: ${(() => { const n = eps.filter((e) => e.introEnd).length, c = eps.filter((e) => e.creditsStart).length; return n || c ? `intro in ${n} of ${eps.length}, credits in ${c}` : 'not looked for yet'; })()} · <a href="#" class="smkv-intro">Find intros &amp; credits…</a></div><div class="smkv-admin-row">🌐 Subtitles · <a href="#" class="smkv-subtr">Translate…</a>${BR.me.stt ? ' · <a href="#" class="smkv-stt">🎙 From audio…</a>' : ''}</div>` : ''}
             </div>
           </div>
           ${castRow(sh.cast)}
@@ -1743,6 +1827,8 @@
         if (intro) intro.onclick = (ev) => { ev.preventDefault(); introDialog(lib, key, sh.title || key, () => showView(lib, key)); };
         const str = view.querySelector('.smkv-subtr');
         if (str) str.onclick = (ev) => { ev.preventDefault(); subtrDialog({ lib, show: key, title: sh.title || key, eps, season, done: () => showView(lib, key) }); };
+        const stt = view.querySelector('.smkv-stt');
+        if (stt) stt.onclick = (ev) => { ev.preventDefault(); sttDialog({ lib, show: key, title: sh.title || key, eps, season, done: () => showView(lib, key) }); };
         const fix = view.querySelector('.smkv-fix');
         if (fix) fix.onclick = (ev) => {
           ev.preventDefault();
@@ -5432,7 +5518,7 @@
 
     // ✎ fixing a translation Delos made, while watching (admins): the line on screen, find & replace,
     // every line; saved lines show at once, and stay when the same translator translates it again
-    const subRef = () => { const t = S.info && S.sub && S.info.subs[S.sub.idx]; return t && t.extra === 'translated' && t.ref ? t : null; };
+    const subRef = () => { const t = S.info && S.sub && S.info.subs[S.sub.idx]; return t && (t.extra === 'translated' || t.extra === 'stt') && t.ref ? t : null; };
     function subEditBtn() { $('#smkv-sedit').hidden = !(BR.me && BR.me.admin && subRef()); }
     async function subEdit() {
       const tr = subRef();

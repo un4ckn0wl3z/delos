@@ -151,3 +151,27 @@ func TestRunVoices(t *testing.T) {
 		t.Fatal("no program: an error")
 	}
 }
+
+// Only Delos's own options reach the transcribe program, with plain values.
+func TestSafeArgs(t *testing.T) {
+	got := strings.Join(safeArgs([]string{"--model", "large-v3-turbo", "--language", "ja", "--diarize", "--no-vad",
+		"--model", "-x", "--exec", "rm", "--language", "en;rm -rf", "--hf-token", "x"}), " ")
+	if got != "--model large-v3-turbo --language ja --diarize --no-vad" {
+		t.Fatal(got)
+	}
+}
+
+// The transcribe program gets Delos's options, then the sound file last.
+func TestRunTranscribe(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("OggS-sound")) }))
+	defer srv.Close()
+	prog := filepath.Join(t.TempDir(), "tr.sh")
+	os.WriteFile(prog, []byte("#!/bin/sh\n[ \"$1 $2 $3 $4\" = \"--engine x --model small\" ] && [ \"$5\" = --diarize ] && grep -q OggS \"$6\" && echo '{\"language\":\"en\",\"segments\":[]}'\n"), 0o755)
+	out, err := runSound(context.Background(), "transcribe", "sh "+prog+" --engine x", srv.URL+"/api/subtr/work?wt=tok", "a1", safeArgs([]string{"--model", "small", "--diarize"}))
+	if err != nil || !strings.Contains(out, `"language":"en"`) {
+		t.Fatal(out, err)
+	}
+}

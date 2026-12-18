@@ -227,7 +227,7 @@
       <div class="add" style="border-top:none;display:flex;flex-direction:row;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 16px;font-size:13px">
         <select id="fm-lib"></select><div id="fm-crumbs" style="flex:1;min-width:200px"></div>
         <span class="dim" id="fm-sel"></span>
-        <button id="fm-mkdir">＋ New folder</button><button id="fm-ren" disabled>✎ Rename</button><button id="fm-move" disabled>➜ Move to…</button><button id="fm-tr" disabled title="Translate the subtitles of the videos picked (folders: every video inside)">🌐 Subtitles…</button><button id="fm-del" class="danger" disabled>🗑 Delete</button>
+        <button id="fm-mkdir">＋ New folder</button><button id="fm-ren" disabled>✎ Rename</button><button id="fm-move" disabled>➜ Move to…</button><button id="fm-tr" disabled title="Translate the subtitles of the videos picked (folders: every video inside)">🌐 Subtitles…</button><button id="fm-stt" disabled title="Make subtitles from the sound of the videos picked (folders: every video inside)" hidden>🎙 From audio…</button><button id="fm-del" class="danger" disabled>🗑 Delete</button>
       </div>
       <table id="fm-table"></table>
       <div id="fm-pager" style="padding:8px 16px"></div>
@@ -504,6 +504,32 @@
       <div style="margin:4px 16px 0;font-weight:600">Notes for the translator</div>
       <div class="add st-row" style="border-top:none"><textarea name="notes" rows="2" style="flex:1;min-width:220px" placeholder="e.g. Keep character names in English. Use casual Thai (ครับ/ค่ะ only when polite)."></textarea></div>
       <div class="add st-row" style="border-top:none;align-items:center"><span id="st-kept" class="dim"></span><span class="sp" style="flex:1"></span><button class="primary">Save</button></div>
+    </form>
+  </section>
+
+  <section data-tab="settings">
+    <h2>🎙 Subtitles from audio</h2>
+    <div class="dim" style="font-size:13px;margin:0 0 6px">For videos with no subtitles: the sound is listened to and written down as a subtitle track in the language spoken. Admins start it from a film's or series' page (🎙 From audio…) or the Files tab. Nothing runs on this server but cutting the sound — your PC or the API does the listening.</div>
+    <form id="stt-form" style="font-size:13px">
+      <div class="add st-row" style="border-top:none;flex-wrap:wrap;gap:10px 18px">
+        <label title="Admins can make subtitles from the sound. Ones made already stay either way."><input type="checkbox" name="on"> Subtitles from audio</label>
+        <label title="Save each as &lt;video&gt;.&lt;lang&gt;.srt next to the video too (as translations do)"><input type="checkbox" name="srt"> Write a .srt next to the video</label>
+        <label title="Skip music and silence before listening. Whisper tends to make words up where nobody talks — keep this on."><input type="checkbox" name="vad"> Skip music and silence</label>
+        <label>Language spoken <input name="lang" list="st-langs" placeholder="heard" style="width:80px" title="The usual language of your videos (en, ja…) — empty: worked out from each video's sound. The 🎙 box can say another one."></label>
+        <label>Characters a line <input name="maxLine" type="number" min="20" max="80" placeholder="42" style="width:64px"></label>
+      </div>
+      <div style="margin:4px 16px 0;font-weight:600">Your PC <span class="dim" style="font-weight:normal">— Delos Bridge with a transcribe program (faster-whisper / WhisperX, free; a graphics card helps a lot)</span></div>
+      <div class="add st-row" style="border-top:none;flex-wrap:wrap;gap:8px 14px;align-items:center">
+        <label>Whisper model <select name="model"><option value="large-v3-turbo">large-v3-turbo — fast, nearly as good</option><option value="large-v3">large-v3 — the best, slower</option><option value="medium">medium</option><option value="small">small — quick, weaker</option><option value="distil-large-v3">distil-large-v3 — English only</option></select></label>
+        <span id="stt-pc" class="dim"></span>
+      </div>
+      <div style="margin:4px 16px 0;font-weight:600">Speech-to-text API <span class="dim" style="font-weight:normal">— OpenAI-compatible (OpenAI, Groq…); paid by the minute</span></div>
+      <div class="add st-row" style="border-top:none;flex-wrap:wrap;gap:8px">
+        <input name="apiUrl" placeholder="https://api.openai.com/v1" style="flex:2;min-width:200px" title="The address up to /v1 — Delos sends to …/audio/transcriptions">
+        <input name="apiKey" type="password" autocomplete="off" placeholder="API key" style="flex:2;min-width:160px">
+        <input name="apiModel" placeholder="whisper-1" style="flex:1;min-width:120px" title="whisper-1 (OpenAI), whisper-large-v3 or whisper-large-v3-turbo (Groq)…">
+      </div>
+      <div class="add st-row" style="border-top:none;align-items:center"><span class="dim">The sound goes in 10-minute parts, small (32 kbps mp3).</span><span class="sp" style="flex:1"></span><button class="primary">Save</button></div>
     </form>
   </section>
 
@@ -3196,7 +3222,7 @@
   function fmSelInfo() {
     const n = FM.sel.size, tot = FM.entries.filter((e) => FM.sel.has(e.name)).reduce((a, e) => a + e.size, 0);
     $('#fm-sel').textContent = n ? `${n} selected · ${size(tot)}` : '';
-    $('#fm-ren').disabled = n !== 1; $('#fm-move').disabled = !n; $('#fm-del').disabled = !n; $('#fm-tr').disabled = !n;
+    $('#fm-ren').disabled = n !== 1; $('#fm-move').disabled = !n; $('#fm-del').disabled = !n; $('#fm-tr').disabled = !n; $('#fm-stt').disabled = !n;
   }
   $('#fm-lib').onchange = (e) => { FM.lib = e.target.value; FM.dir = ''; FM.sel.clear(); FM.page = 0; fmBrowse(); };
   $('#fm-mkdir').onclick = () => modal(`<h3>New folder in ${esc(FM.dir || '/')}</h3><input id="nm" placeholder="Name"><div class="row"><button data-close>Cancel</button><button class="primary" id="ok">Create</button></div>`, (b, close) => {
@@ -3211,6 +3237,7 @@
   $('#fm-move').onclick = () => fmMoveDialog([...FM.sel].map(fmKey));
   $('#fm-del').onclick = () => fmDelete([...FM.sel].map(fmKey));
   $('#fm-tr').onclick = () => { const p = [...FM.sel].map(fmKey); stDialog(p, p.length === 1 ? p[0].split('/').pop() : p.length + ' items'); };
+  $('#fm-stt').onclick = () => { const p = [...FM.sel].map(fmKey); sttDialog(p, p.length === 1 ? p[0].split('/').pop() : p.length + ' items'); };
 
   // ---------------------------------------------------------- subtitle translation (subtr.go)
   const BRIDGE = 'http://127.0.0.1:26481/v1/';
@@ -3234,6 +3261,22 @@
     $('#st-pc').innerHTML = d.pc.online ? `🟢 your PC is connected${d.pc.models && d.pc.models.length ? ' · ' + d.pc.models.length + ' models in Ollama' : ' · no models in Ollama yet'}` : d.pc.seen > 0 ? `⚪ not connected now (last seen ${ago(d.pc.seen)})` : '⚪ not connected';
     $('#st-kept').textContent = d.kept.tracks ? `${d.kept.tracks} translated tracks in ${d.kept.files} files` : '';
   }
+  // 🎙 subtitles from audio (transcribe.go)
+  async function sttLoad() {
+    let d; try { d = await api('admin/subtr'); } catch { return; }
+    const t = d.stt || {}, f = $('#stt-form');
+    f.on.checked = t.on; f.srt.checked = t.srt; f.vad.checked = t.vad; f.lang.value = t.lang || ''; f.maxLine.value = t.maxLine && t.maxLine !== 42 ? t.maxLine : '';
+    if (![...f.model.options].some((o) => o.value === t.model)) f.model.insertAdjacentHTML('beforeend', `<option value="${esc(t.model)}">${esc(t.model)}</option>`);
+    f.model.value = t.model; f.apiUrl.value = t.apiUrl || ''; f.apiModel.value = t.apiModel === 'whisper-1' && !t.apiUrl ? '' : t.apiModel || '';
+    f.apiKey.value = ''; f.apiKey.placeholder = t.apiKeySet ? 'API key — saved (type to change, - to remove)' : 'API key';
+    $('#stt-pc').innerHTML = t.pc ? '🟢 your PC is connected, with a transcribe program' : d.pc.online ? "🟡 your PC is connected — set its transcribe program on Delos Bridge's page" : '⚪ your PC isn\'t connected (Subtitle translation → Connect this PC)';
+  }
+  $('#stt-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target, stt = { on: f.on.checked, srt: f.srt.checked, vad: f.vad.checked, lang: f.lang.value, maxLine: +f.maxLine.value || 0, model: f.model.value, apiUrl: f.apiUrl.value, apiModel: f.apiModel.value };
+    if (f.apiKey.value) stt.apiKey = f.apiKey.value === '-' ? '' : f.apiKey.value;
+    try { await api('admin/subtr/settings', { method: 'POST', body: { stt } }); toast('Saved'); sttLoad(); } catch (x) { toast(x.message); }
+  };
   $('#st-form').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target, body = { on: f.on.checked, noSidecars: !f.side.checked, writeSrt: f.srt.checked, lang: f.lang.value, batch: +f.batch.value || 40,
@@ -3267,6 +3310,60 @@
       setTimeout(stLoad, 2500);
     } catch (x) { toast(x.message); }
   };
+
+  // 🎙 subtitles from the sound, for files / folders picked in Files (the film / series pages have their own, web/app.js)
+  function sttDialog(paths, title) {
+    let timer = 0, closed = false, mine = false;
+    modal(`<h3>🎙 Subtitles from audio — ${esc(title)}</h3><div id="stt-body" class="dim">Loading…</div>`, async (b, close) => {
+      const body = b.querySelector('#stt-body');
+      let d; try { d = await api('admin/subtr'); } catch (x) { body.textContent = x.message; return; }
+      const t = d.stt || {}, first = t.pc ? 'pc' : t.api ? 'api' : '';
+      const eng = (k, name, ok, why) => `<label style="display:block;margin:4px 0;${ok ? '' : 'opacity:.55'}"><input type="radio" name="eng" value="${k}"${ok ? '' : ' disabled'}${k === first ? ' checked' : ''}> ${name} <span class="dim">${why}</span></label>`;
+      body.className = '';
+      body.innerHTML = !t.on ? '<p>Subtitles from audio are turned off — Settings → Subtitles from audio.</p><div class="row"><button data-close>Close</button></div>' : `
+        <p class="dim" style="margin:0 0 8px">Each video's sound is listened to and written down as a subtitle track in the language spoken${t.srt ? ' (and a .srt next to it)' : ''}. Fix lines with ✎ while watching; translate it like any other track. ${first ? '' : 'Set up who listens first: Settings → Subtitles from audio.'}</p>
+        <div><b>Who listens</b>
+          ${eng('pc', 'Your PC', t.pc, t.pc ? '· ' + esc(t.model) : d.pc.online ? "· set Delos Bridge's transcribe program first" : '· not connected')}
+          ${eng('api', 'Speech-to-text API', t.api, t.api ? '· ' + esc(t.apiModel) : '· not set up')}</div>
+        <div style="margin-top:8px"><b>Language spoken</b> <input id="stt-lang" list="st-langs" placeholder="${t.lang ? esc(t.lang) : 'heard'}" style="width:80px" title="en, ja… — empty: ${t.lang ? 'as in Settings' : 'worked out from the sound'}"></div>
+        <div style="margin-top:8px"><label title="Your PC also works out who speaks when; kept for translating these videos later"><input type="checkbox" id="stt-dia"> who is talking too <span class="dim">(your PC only)</span></label><br>
+          <label title="Skip the videos that have any subtitles already"><input type="checkbox" id="stt-bare" checked> only videos without subtitles</label><br>
+          <label title="Also the videos heard before — that track is replaced"><input type="checkbox" id="stt-redo"> make them again</label></div>
+        <div id="stt-st" style="margin-top:10px"></div>
+        <div class="row"><button data-close>Close</button><button id="stt-stop" hidden>Cancel</button><button class="primary" id="stt-go"${first ? '' : ' disabled'}>🎙 Make subtitles</button></div>`;
+      b.querySelectorAll('[data-close]').forEach((el) => el.onclick = () => { closed = true; clearTimeout(timer); close(); });
+      if (!t.on) return;
+      const engNow = () => (body.querySelector('input[name=eng]:checked') || {}).value, dia = body.querySelector('#stt-dia');
+      const engChanged = () => { dia.disabled = engNow() !== 'pc'; if (dia.disabled) dia.checked = false; };
+      body.querySelectorAll('input[name=eng]').forEach((r) => r.addEventListener('change', engChanged)); engChanged();
+      const st = body.querySelector('#stt-st'), go = body.querySelector('#stt-go'), stop = body.querySelector('#stt-stop');
+      const logOpen = (box) => { const x = box && box.querySelector('details.log'); return x ? x.open : null; };
+      const stepOf = (j) => { const l = (j.log || []).slice(-1)[0] || ''; return /^\s/.test(l) ? ' · ' + esc(l.trim()) : ''; };
+      async function poll() {
+        if (closed || !st.isConnected || !$('#modal').classList.contains('show')) return;
+        let j = null; try { j = (await api('admin/subtr')).job; } catch {}
+        const running = j && !j.finished;
+        go.disabled = !!running || !first; stop.hidden = !(running && mine);
+        if (j && (mine || running)) {
+          const pct = j.lines ? Math.round(j.linesDone / j.lines * 100) : 0;
+          st.innerHTML = `<div class="dim">${running ? (mine ? `File ${j.done + 1} of ${j.files}${j.current ? ' — ' + esc(j.current.split('/').pop()) : ''}${j.lines ? ` · part ${j.linesDone + 1} of ${j.lines}` : stepOf(j)}` : `Busy with ${esc(j.title)} — this can start when it's done.`)
+            : `Done — ${j.translated} made${j.skipped ? `, ${j.skipped} skipped` : ''}${j.failed ? `, ${j.failed} failed` : ''}${j.cancelled ? ' (cancelled)' : ''}`}</div>
+            ${running && mine ? `<div style="height:6px;background:#1d2430;border-radius:3px;margin:6px 0;overflow:hidden"><i style="display:block;height:100%;width:${pct}%;background:#4f8cff"></i></div>` : ''}
+            ${(mine && j.log.length) ? `<details class="log"${(logOpen(st) ?? !running) ? ' open' : ''}><summary class="dim" style="cursor:pointer">Log</summary><pre style="font-size:11.5px;max-height:180px;overflow:auto;white-space:pre-wrap">${esc(j.log.join('\n'))}</pre></details>` : ''}`;
+        }
+        timer = setTimeout(poll, running ? 1500 : 4000);
+      }
+      go.onclick = async () => {
+        const r = { transcribe: true, paths, title: '🎙 ' + title, engine: engNow(), spoken: body.querySelector('#stt-lang').value, diarize: dia.checked,
+          bare: body.querySelector('#stt-bare').checked, redo: body.querySelector('#stt-redo').checked };
+        try { await api('admin/subtr/start', { method: 'POST', body: r }); mine = true; } catch (x) { return toast(x.message); }
+        clearTimeout(timer); poll();
+      };
+      stop.onclick = async () => { try { await api('admin/subtr/cancel', { method: 'POST' }); } catch {} };
+      try { const j = (await api('admin/subtr')).job; mine = !!(j && !j.finished && j.title === '🎙 ' + title); } catch {}
+      poll();
+    });
+  }
 
   // the translate dialog: for files / folders picked in Files (the film / series pages have their own, web/app.js)
   function stDialog(paths, title) {
@@ -3318,7 +3415,7 @@
           if (!b || (x.main && !b.main) || (!b.main && !x.main && x.at > b.at)) b = x; } return b; };
         const mark = (x) => { if (x.kind) return ''; const n = tr.filter((y) => !y.kind && y.lang === x.lang).length;
           return mainOf(x.lang) === x ? (n > 1 ? '<span title="The main one: first in the players, and the .srt next to the video">★</span> ' : '') : `<a href="#" data-main="${esc(x.id)}" title="Make this the main one">☆</a> `; };
-        box.innerHTML = tr.length ? `<div style="margin-top:10px"><b>Made by Delos</b>${tr.map((x) => `<div class="fm-row" style="padding:4px 0">${mark(x)}${x.kind === 'ocr' ? 'Read from pictures: ' + esc(x.lang.toUpperCase()) : esc(langNameOf(x.lang, d))} · ${esc(who(x))} · from ${esc(x.from)} · ${x.lines} lines · ${ago(x.at)}${x.srt ? ' · ' + esc(x.srt) : ''} <a href="#" data-rm="${esc(x.id)}" style="margin-left:8px">✕ remove</a></div>`).join('')}</div>` : '';
+        box.innerHTML = tr.length ? `<div style="margin-top:10px"><b>Made by Delos</b>${tr.map((x) => `<div class="fm-row" style="padding:4px 0">${mark(x)}${x.kind === 'ocr' ? 'Read from pictures: ' + esc(x.lang.toUpperCase()) : x.kind === 'stt' ? '🎙 From audio: ' + esc(langNameOf(x.lang, d)) : esc(langNameOf(x.lang, d))} · ${esc(who(x))} · from ${esc(x.from)} · ${x.lines} lines · ${ago(x.at)}${x.srt ? ' · ' + esc(x.srt) : ''} <a href="#" data-rm="${esc(x.id)}" style="margin-left:8px">✕ remove</a></div>`).join('')}</div>` : '';
         box.querySelectorAll('[data-rm]').forEach((a) => a.onclick = async (e) => {
           e.preventDefault();
           try { await api('admin/subtr/remove', { method: 'POST', body: { path: paths[0], id: a.dataset.rm } }); tracks(); } catch (x) { toast(x.message); }
@@ -3394,7 +3491,7 @@
   // the subtitle tracks to translate from (one file: its own; several: those of the first few)
   async function srcOptions(sel, what) {
     let d; try { d = await api('admin/subtr/sources', { method: 'POST', body: what }); } catch { return; }
-    const kind = (t) => t.extra === 'file' ? '.srt file' : t.extra === 'ocr' ? 'read from pictures' : (t.text || /^(subrip|ass|ssa|webvtt|mov_text|srt|text)$/i.test(t.codec || '')) ? t.codec : /pgs/i.test(t.codec) ? 'picture (PGS)' : t.codec === 'dvd_subtitle' ? 'picture (VobSub)' : 'picture';
+    const kind = (t) => t.extra === 'file' ? '.srt file' : t.extra === 'ocr' ? 'read from pictures' : t.extra === 'stt' ? 'from audio' : (t.text || /^(subrip|ass|ssa|webvtt|mov_text|srt|text)$/i.test(t.codec || '')) ? t.codec : /pgs/i.test(t.codec) ? 'picture (PGS)' : t.codec === 'dvd_subtitle' ? 'picture (VobSub)' : 'picture';
     const val = (t) => JSON.stringify({ index: t.index, lang: t.language != null ? t.language : t.lang, title: t.title || '', codec: t.codec, extra: t.extra || '' });
     const name = (t, num) => `${num ? t.index + 1 + '. ' : ''}${esc(((t.language != null ? t.language : t.lang) || 'und').toUpperCase())}${t.title ? ' · ' + esc(t.title) : ''} · ${esc(kind(t))}${t.forced ? ' · forced' : ''}`;
     // several files: a fallback for those without the pick, and a pick for any one of them (kept on the server, wins over both)
@@ -3511,7 +3608,8 @@
     if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t);
     try { localStorage.setItem('admTab', t); } catch {}
     if (t === 'requests') loadRequests();
-    if (t === 'settings') { loadTools(); stLoad(); }
+    if (t === 'settings') { loadTools(); stLoad(); sttLoad(); }
+    if (t === 'files') api('me').then((m) => { $('#fm-stt').hidden = !m.stt; }).catch(() => {});
     if (t === 'data') loadData();
     if (t === 'files') fmLoad();
     logsOn(t === 'logs');

@@ -82,6 +82,35 @@ DeepL รับคำสั่งพิเศษไม่ได้ ถ้าเ�
 
 จากนั้นตัวเลือก **Your PC — who speaks when** จะใช้ได้ในกล่องแปล (เมื่อคอมเชื่อมอยู่) Bridge รันเฉพาะโปรแกรมที่ตั้งในหน้าของมันเองเท่านั้น server เลือกไม่ได้ว่าจะให้รันอะไรบนคอมของคุณ
 
+## ทำ subtitle จากเสียง {#from-audio}
+
+วิดีโอที่**ไม่มี subtitle เลย** ทำซับจากเสียงได้: คำพูดในหนังจะถูกถอดเป็น subtitle **ในภาษาที่พูด** (ไม่แปล — ถ้าอยากได้ภาษาอื่น ค่อยเอาซับนี้ไปแปลต่อเหมือนซับอื่น) เปิดที่ **Admin → Settings → 🎙 Subtitles from audio** ตั้งว่าใครเป็นคนฟัง แล้วในหน้าหนังหรือซีรีส์กด **🎙 From audio…** (หรือเลือกไฟล์ใน Admin → **Files** → **🎙 From audio…**)
+
+ใครเป็นคนฟัง:
+
+- **คอมของคุณ (Your PC)** — ฟรี Delos Bridge รัน [faster-whisper](https://github.com/SYSTRAN/faster-whisper) หรือ WhisperX บนการ์ดจอ ([วิธีติดตั้งด้านล่าง](#from-audio-pc)) เลือก model ใน Settings: **large-v3-turbo** เร็วและเกือบดีเท่า **large-v3** หนังหนึ่งเรื่องใช้ไม่กี่นาทีบนการ์ดรุ่นใหม่ ใช้ CPU ก็ได้แต่ช้ากว่ามาก
+- **Speech-to-text API** — อะไรก็ได้ที่เป็น `/audio/transcriptions` แบบ OpenAI (OpenAI `whisper-1`, Groq `whisper-large-v3-turbo`…) จ่ายตามนาที เสียงถูกส่งเป็นท่อนละ 10 นาที เป็น mp3 ไฟล์เล็ก
+
+server แค่ตัดเสียงออกจากวิดีโอ (แบบ priority ต่ำ) การฟังทำบนคอมของคุณหรือที่ API
+
+ในกล่อง:
+
+- **Language spoken** — ถ้ารู้ให้เลือก ถ้าปล่อยให้เดา ช่วงต้นที่เงียบหรือเพลงเปิดอาจทำให้เดาผิด
+- **who is talking too** (คอมเท่านั้น) — หาด้วยว่าใครพูดตอนไหน (pyannote) เก็บไว้กับวิดีโอนั้น ตอนเอาไปแปลด้วย *Your PC — who speaks when* จะใช้ข้อมูลนี้เลย (ครับ/ค่ะ, ผม/ฉัน) ไม่ต้องฟังใหม่
+- **only videos without subtitles** — ข้ามวิดีโอที่มีซับอยู่แล้ว (ในไฟล์, .srt ข้างๆ หรือที่แปลไว้) ปุ่ม 🎙 ของแต่ละตอนจะทำตอนนั้นเสมอ
+- **make them again** — ทำใหม่ทับของเดิม
+
+ซับจะขึ้นใน 💬 ชื่อ **From audio · <model>** และ (ถ้าไม่ได้ปิดใน Settings) เขียนเป็น `<video>.<lang>.srt` ข้างวิดีโอ — หรือ `….delos.srt` ถ้ามีไฟล์ชื่อนั้นอยู่แล้ว แต่ละบรรทัดยาวไม่เกิน 2 แถว แถวละ 42 ตัวอักษร (ตั้งได้) และไม่เกิน 7 วินาที ประโยคที่ Whisper แต่งขึ้นเองตอนมีแต่เพลงหรือเงียบ ("Thanks for watching!") จะถูกตัดทิ้ง และ **Skip music and silence** (เปิดไว้เป็นค่าเริ่มต้น) ช่วยกันไม่ให้เกิดได้เกือบหมด คำไหนผิดแก้ได้ด้วย [✎ ระหว่างดู](#fix) เหมือนซับที่แปล
+
+### ติดตั้ง faster-whisper / WhisperX บนคอม {#from-audio-pc}
+
+1. ลง Python 3.10 ขึ้นไป ถ้ามีการ์ด NVIDIA ให้ลง CUDA 12 กับ cuDNN 9 (ดูหน้าของ faster-whisper) หรือ PyTorch แบบ CUDA ถ้าใช้ WhisperX
+2. `pip install faster-whisper` (หรือ `pip install whisperx librosa`) ถ้าจะใช้ **who is talking too** ให้ลงของที่ [delos-voices.py](#voices-pc) ต้องใช้ด้วย (pyannote กับ Hugging Face token)
+3. โหลด [`delos-transcribe.py`](https://github.com/un4ckn0wl3z/delos/blob/main/tools/delos-transcribe.py) ไว้โฟลเดอร์เดียวกับ `delos-voices.py` (ใช้ตัวนั้นหาว่าใครพูด) แล้วลอง: `python delos-transcribe.py --model small --language en film.ogg` — จะพิมพ์ JSON ออกมา ครั้งแรกจะโหลด model ก่อน
+4. ใน**หน้าของ Delos Bridge** (`http://127.0.0.1:26481`) หัวข้อ **Subtitles from the sound** ใส่คำสั่ง: `python C:\path\delos-transcribe.py` (เติม `--engine whisperx` และ `--hf-token hf_…` ถ้าจะหาว่าใครพูด) → **Save**
+
+Delos จะเติม `--model`, `--language`, `--diarize`, `--no-vad` ตาม Settings และกล่อง แล้วตามด้วยไฟล์เสียง Bridge ส่งต่อเฉพาะ option พวกนี้ที่ค่าเป็นคำธรรมดาเท่านั้น
+
 ## subtitle แบบรูปภาพ (PGS / VobSub) {#picture-subtitles}
 
 subtitle จาก Blu-ray (PGS) และ DVD (VobSub) เป็นรูปของตัวหนังสือ วิดีโอที่มีแต่แบบนี้จะถูก**อ่านก่อน** — ถ้าเลือกวิธีไว้ในช่อง **Picture subtitles** ของกล่องแปล:

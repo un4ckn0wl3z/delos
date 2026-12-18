@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -44,7 +45,7 @@ func (st *trStore) edit(key, id string, vtt []byte, lines int, edits map[string]
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	for i, t := range st.m[key] {
-		if t.ID != id || t.Kind != "" {
+		if t.ID != id || (t.Kind != "" && t.Kind != "stt") {
 			continue
 		}
 		if os.WriteFile(st.fileOf(t), vtt, 0o644) != nil {
@@ -62,7 +63,7 @@ func (st *trStore) edit(key, id string, vtt []byte, lines int, edits map[string]
 
 func (st *trStore) get(key, id string) (trTrack, bool) {
 	for _, t := range st.list(key) {
-		if t.ID == id && t.Kind == "" {
+		if t.ID == id && (t.Kind == "" || t.Kind == "stt") { // translations, and subtitles from the sound
 			return t, true
 		}
 	}
@@ -159,7 +160,11 @@ func (s *Server) handleSubtrLinesSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, abs, _, err := s.libDir(key); err == nil {
-			s.syncSrt(key, abs, t.Lang, false) // the .srt next to the video, when it's this one
+			if t.Kind == "stt" && t.Srt != "" { // its own .srt
+				os.WriteFile(filepath.Join(filepath.Dir(abs), t.Srt), writeSRT(out), 0o644)
+			} else {
+				s.syncSrt(key, abs, t.Lang, false) // the .srt next to the video, when it's this one
+			}
 		}
 		log.Printf("subtitles: %s fixed %d line(s) of %s's %s translation of %s", userOf(r), changed, t.translator(), t.Lang, key)
 	}
